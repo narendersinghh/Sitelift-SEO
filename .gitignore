@@ -1,0 +1,10 @@
+node_modules/
+build/
+coverage/
+.DS_Store
+*.log
+.env
+.env.local
+.env.production
+!.env.example
+writable/install.lock
