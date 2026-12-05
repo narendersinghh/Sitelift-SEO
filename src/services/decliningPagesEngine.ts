@@ -654,6 +654,13 @@ export function computeDecliningPages(
     highCount: number;
     mediumCount: number;
     lowCount: number;
+    /** The windows the engine actually used (after presets, YoY and custom comparison are resolved). */
+    dateRangeLabel: string;
+    comparisonPeriodLabel: string;
+    curStartStr: string;
+    curEndStr: string;
+    prevStartStr: string;
+    prevEndStr: string;
   };
 } {
   const pageMetrics = storage.getPageMetrics(websiteId);

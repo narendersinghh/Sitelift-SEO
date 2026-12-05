@@ -129,9 +129,103 @@ function oauth_refresh_token(array $o): array
     return [$json['access_token'], time() + (int) ($json['expires_in'] ?? 3600) - 120];
 }
 
+/* ---------- Per-project connections ----------
+ * A project (website) can use its own Google credentials instead of the workspace connection:
+ * its own service-account key, or its own Google sign-in (using the workspace OAuth client).
+ * Stored in google-sites.json: ['sites' => [siteId => entry], 'pending' => [state => [siteId, exp]]].
+ */
+function google_sites(): array
+{
+    return read_json('google-sites.json', []) + ['sites' => [], 'pending' => []];
+}
+
+function save_google_sites(array $d): void
+{
+    write_json('google-sites.json', $d);
+}
+
+/** Use this project's own connection (if it has one) for the rest of the request. */
+function google_use_site(?string $siteId): void
+{
+    $GLOBALS['sl_google_site'] = $siteId !== null && $siteId !== '' ? $siteId : null;
+}
+
+/** The current project's own connection entry, or null when it uses the workspace connection. */
+function google_site_entry(): ?array
+{
+    $id = $GLOBALS['sl_google_site'] ?? null;
+    if ($id === null) {
+        return null;
+    }
+    $e = google_sites()['sites'][$id] ?? null;
+    if (!is_array($e)) {
+        return null;
+    }
+    $ok = ($e['mode'] ?? '') === 'service_account' ? !empty($e['serviceAccount']) : !empty($e['oauth']['refreshToken']);
+    return $ok ? $e : null;
+}
+
+/** Browser-safe status of one project's own connection. */
+function google_site_public(string $siteId): array
+{
+    $e = google_sites()['sites'][$siteId] ?? null;
+    if (!is_array($e)) {
+        return ['override' => false, 'mode' => null, 'identity' => '', 'connectedAt' => null];
+    }
+    $sa = $e['serviceAccount'] ?? null;
+    $isSa = ($e['mode'] ?? '') === 'service_account';
+    return [
+        'override' => true,
+        'mode' => $e['mode'],
+        'identity' => $isSa ? ($sa['client_email'] ?? '') : ($e['oauth']['email'] ?? ''),
+        'projectId' => $isSa ? ($sa['project_id'] ?? '') : '',
+        'connectedAt' => $isSa ? ($sa['_savedAt'] ?? null) : ($e['oauth']['connectedAt'] ?? null),
+    ];
+}
+
+/** The Google identity used for the current request (project connection first, then workspace). */
+function google_effective_identity(): string
+{
+    $e = google_site_entry();
+    if ($e) {
+        return ($e['mode'] === 'service_account' ? 'sa:' . ($e['serviceAccount']['client_email'] ?? '') : 'oauth:' . ($e['oauth']['email'] ?? '')) . '@site';
+    }
+    $cfg = google_config();
+    return $cfg['mode'] . ':' . (google_public_status()['identity'] ?? '');
+}
+
 /** Returns a valid access token for the active connection, or throws. */
 function google_access_token(bool $forceRefresh = false): string
 {
+    $site = google_site_entry();
+    if ($site) {
+        $id = $GLOBALS['sl_google_site'];
+        $mode = $site['mode'];
+        if ($mode === 'service_account') {
+            $identity = 'sa:' . $site['serviceAccount']['client_email'];
+        } else {
+            $w = google_config()['oauth'];
+            if (empty($w['clientId']) || empty($w['clientSecret'])) {
+                throw new RuntimeException('This project signs in with its own Google account, but the OAuth client was removed from Settings → Google Connection. Add it again, or switch this project to a service account.');
+            }
+            $identity = 'oauth:' . $w['clientId'] . ':' . ($site['oauth']['email'] ?? '');
+        }
+        $cache = $site['tokenCache'] ?? [];
+        if (!$forceRefresh && ($cache['identity'] ?? '') === $identity && ($cache['exp'] ?? 0) > time()) {
+            return $cache['token'];
+        }
+        [$token, $exp] = $mode === 'service_account'
+            ? service_account_token($site['serviceAccount'])
+            : oauth_refresh_token(['refreshToken' => $site['oauth']['refreshToken'], 'clientId' => $w['clientId'], 'clientSecret' => $w['clientSecret']]);
+        with_lock('google-sites', function () use ($id, $identity, $token, $exp) {
+            $all = google_sites();
+            if (isset($all['sites'][$id])) {
+                $all['sites'][$id]['tokenCache'] = ['identity' => $identity, 'token' => $token, 'exp' => $exp];
+                save_google_sites($all);
+            }
+        });
+        return $token;
+    }
     $cfg = google_config();
     $mode = $cfg['mode'];
     if ($mode === 'service_account') {
@@ -362,4 +456,82 @@ function ga4_run_report(string $propertyId, array $req): array
 function gsc_query(string $siteUrl, array $req): array
 {
     return google_api('POST', 'https://searchconsole.googleapis.com/webmasters/v3/sites/' . rawurlencode($siteUrl) . '/searchAnalytics/query', $req, 120);
+}
+
+/**
+ * Run several Google API calls in parallel with the stored credentials.
+ * $reqs: key => [method, url, body|null, timeout]. Returns key => [status, json].
+ * Falls back to sequential google_api() calls when curl_multi is unavailable; 401s are retried once with a fresh token.
+ */
+function google_api_multi(array $reqs): array
+{
+    if (!$reqs) {
+        return [];
+    }
+    if (!function_exists('curl_multi_init')) {
+        $out = [];
+        foreach ($reqs as $k => [$m, $u, $b, $t]) {
+            $out[$k] = google_api($m, $u, $b, $t);
+        }
+        return $out;
+    }
+    $token = google_access_token();
+    $mh = curl_multi_init();
+    $handles = [];
+    foreach ($reqs as $k => [$m, $u, $b, $t]) {
+        $h = ['Authorization: Bearer ' . $token, 'Accept: application/json'];
+        $ch = curl_init($u);
+        $opts = [CURLOPT_CUSTOMREQUEST => $m, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $t, CURLOPT_CONNECTTIMEOUT => 15, CURLOPT_FOLLOWLOCATION => false];
+        if ($b !== null) {
+            $h[] = 'Content-Type: application/json';
+            $opts[CURLOPT_POSTFIELDS] = is_string($b) ? $b : json_encode($b);
+        }
+        $opts[CURLOPT_HTTPHEADER] = $h;
+        curl_setopt_array($ch, $opts);
+        curl_multi_add_handle($mh, $ch);
+        $handles[$k] = $ch;
+    }
+    do {
+        $st = curl_multi_exec($mh, $running);
+        if ($running) {
+            curl_multi_select($mh, 1.0);
+        }
+    } while ($running && $st === CURLM_OK);
+    $out = [];
+    $retry = [];
+    foreach ($handles as $k => $ch) {
+        $raw = curl_multi_getcontent($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $err = curl_error($ch);
+        curl_multi_remove_handle($mh, $ch);
+        curl_close($ch);
+        if ($code === 401) {
+            $retry[] = $k;
+            continue;
+        }
+        $json = json_decode((string) $raw, true);
+        if ($code === 0 && !is_array($json)) {
+            $json = ['error' => ['message' => $err ?: 'network error']];
+        }
+        $out[$k] = [$code, $json];
+    }
+    curl_multi_close($mh);
+    if ($retry) {
+        google_access_token(true);
+        foreach ($retry as $k) {
+            [$m, $u, $b, $t] = $reqs[$k];
+            $out[$k] = google_api($m, $u, $b, $t);
+        }
+    }
+    return $out;
+}
+
+function gsc_query_url(string $siteUrl): string
+{
+    return 'https://searchconsole.googleapis.com/webmasters/v3/sites/' . rawurlencode($siteUrl) . '/searchAnalytics/query';
+}
+
+function ga4_report_url(string $propertyId): string
+{
+    return "https://analyticsdata.googleapis.com/v1beta/properties/{$propertyId}:runReport";
 }

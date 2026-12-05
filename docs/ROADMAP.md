@@ -19,7 +19,11 @@ This is based on a full code audit and a browser test of every screen on desktop
 | Honest data | Removed numbers and labels the app made up (pipeline page details, fallback positions, "detected" SERP features, "Data-verified" badges, rank #15 for unranked keywords). Index status is now "not checked" instead of a fake 100%. |
 | Automation | Insights and tasks are generated once per site per month instead of on every run, with no more duplicates. AI suggestions arrive as "suggested". |
 | Dates and maths | Month windows are correct in IST. Average positions are weighted by impressions. Brand detection falls back to the domain name. |
-| Security | Login lockout per account, counting failed attempts only. Sessions are revoked when a password changes. File locking on sessions and throttling. No internal errors leak to the browser. Limits on rank-check API calls. |
+| Security | Login lockout per account, counting failed attempts only. Sessions are revoked when a password changes. File locking on sessions and throttling. No internal errors leak to the browser. Limits on rank-check API calls. Content-Security-Policy, HSTS and Permissions-Policy headers. Config and backup files are blocked from the web. |
+| Project access | "Project access" on a user is now enforced on the server. A user limited to some websites only receives and can only change those websites' data. Workspace settings, users, Google connection, App Updates and reset need an administrator with access to all projects. |
+| Safe saving | Saves are merged per record on the server, so two people (or two tabs) editing different items no longer overwrite each other. A small indicator shows "Saving…" and any failed save with a Retry button. Unsaved changes are kept in the browser and re-sent after a sign-in or network problem. |
+| Speed | Screens load on demand, so the first load is about half the size it was. The API Connection page caches the Google property list for 15 minutes and no longer re-matches GA4 and Search Console on every visit. Use "Change properties" or "Test access again" to refresh. |
+| Report wording | Reports contain no em dashes. Missing values show "n/a". |
 
 ## 2. What the report now contains
 
@@ -44,10 +48,7 @@ Each section can be turned on or off, reordered, and given your own commentary. 
    - Sessions are summed from page-level GA4 rows, which over-counts sessions that view several pages.
    - Search Console totals are summed from query rows, which under-counts because Google hides anonymised queries.
    Fetch the totals separately. _Effort: S–M._
-4. **Roles and per-client access.**
-   - Everyone is an admin today, and the "project access" setting is shown but not enforced.
-   - Add Admin / Manager / Viewer roles and filter data by assigned websites on the server.
-   _Effort: M._
+4. **Roles.** Per-website access is now enforced (see §1). Still to do: Manager and read-only Viewer roles. _Effort: S–M._
 5. **Keep API keys on the server.**
    - SERP and AI keys are currently sent to the browser.
    - Store them server-side and send AI calls through the server.

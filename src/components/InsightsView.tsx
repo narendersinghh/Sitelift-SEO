@@ -135,10 +135,10 @@ export const InsightsView: React.FC<InsightsViewProps> = ({ website, onNavigateT
           <div className="p-3.5 bg-purple-50/70 border border-purple-200 rounded-xl space-y-1 text-xs">
             <div className="font-bold text-purple-900 flex items-center gap-1.5">
               <Sparkles className="w-4 h-4 text-purple-600 shrink-0" />
-              <span>Automated Weekly AI Generation (GA4 & GSC)</span>
+              <span>Automated insights (GA4 & GSC)</span>
             </div>
             <p className="text-slate-600 leading-relaxed">
-              Diagnostic insights and activity suggestions based on <strong>GA4 traffic</strong> and <strong>Google Search Console clicks/impressions</strong> generate automatically every week via the background AI engine.
+              Insights are refreshed from <strong>GA4 traffic</strong> and <strong>Search Console clicks and impressions</strong> on each daily automation run while Sitelift is open. With AI turned on in Settings, AI task suggestions are added once a month.
             </p>
           </div>
 

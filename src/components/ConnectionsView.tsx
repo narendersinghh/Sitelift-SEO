@@ -5,6 +5,7 @@ import { storage } from '../services/storage';
 import { googleApi, GoogleStatus, GooglePropertiesResult, GoogleApiError, cleanPropertyId, syncWebsiteGoogleData } from '../services/google';
 import { CopyButton, ErrorNote } from './GoogleConnectionPanel';
 import { api } from '../services/api';
+import { ProjectGoogleAccount } from './ProjectGoogleAccount';
 
 // Property lists rarely change; keep them for 10 minutes so revisiting this page is instant.
 const propsCache = new Map<string, { at: number; data: GooglePropertiesResult }>();
@@ -41,6 +42,8 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
   const [editing, setEditing] = useState(needsSetup(savedGsc, savedGa));
   const [loadingProps, setLoadingProps] = useState(false);
   const [propsError, setPropsError] = useState('');
+  // The Google account this project uses: its own, or the workspace connection.
+  const conn = googleApi.forProject(status, website.id);
 
   const [gscValue, setGscValue] = useState(savedGsc?.siteUrl || website.gscSiteUrl || '');
   const [gaValue, setGaValue] = useState(cleanPropertyId(savedGa?.propertyId || website.gaPropertyId || ''));
@@ -54,15 +57,16 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
   const [, force] = useState(0);
 
   const loadProps = async (refresh = false) => {
-    const hit = propsCache.get(website.domain);
+    const cacheKey = `${website.id}|${website.domain}|${googleApi.forProject(googleApi.cachedStatus(), website.id).identity}`;
+    const hit = propsCache.get(cacheKey);
     setPropsError('');
     let r: GooglePropertiesResult;
     if (!refresh && hit && Date.now() - hit.at < 600000) r = hit.data;
     else {
       setLoadingProps(true);
       try {
-        r = await api<GooglePropertiesResult>(`google/properties?domain=${encodeURIComponent(website.domain)}${refresh ? '&refresh=1' : ''}`);
-        propsCache.set(website.domain, { at: Date.now(), data: r });
+        r = await api<GooglePropertiesResult>(`google/properties?domain=${encodeURIComponent(website.domain)}&websiteId=${encodeURIComponent(website.id)}${refresh ? '&refresh=1' : ''}`);
+        propsCache.set(cacheKey, { at: Date.now(), data: r });
       } catch (e: any) {
         setPropsError(e?.message || 'Could not load your Google properties.');
         setLoadingProps(false);
@@ -98,7 +102,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
       .status(!googleApi.cachedStatus())
       .then(s => {
         setStatus(s);
-        if (s.connected && edit) loadProps();
+        if (googleApi.forProject(s, website.id).connected && edit) loadProps();
       })
       .catch(e => setStatusError(e?.message || 'Could not load Google status.'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -114,7 +118,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
 
   const persist = (gsc: string, ga: string, gscOk?: boolean, gaOk?: boolean, gscErr?: string, gaErr?: string) => {
     const now = new Date().toISOString();
-    const identity = status?.identity || '';
+    const identity = conn.identity;
     if (gsc) {
       storage.saveGscConnection({
         ...(savedGsc || {}),
@@ -123,7 +127,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
         siteUrl: gsc,
         propertyType: gsc.startsWith('sc-domain:') ? 'domain' : 'url_prefix',
         connectedAccountEmail: identity,
-        authSource: 'global',
+        authSource: conn.own ? 'custom' : 'global',
         status: gscOk ? 'connected' : gscOk === false ? 'error' : savedGsc?.siteUrl === gsc ? savedGsc.status : 'disconnected',
         lastError: gscOk === false ? gscErr : undefined,
         autoSyncEnabled: true,
@@ -140,7 +144,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
         propertyId: ga,
         propertyName: p?.displayName || savedGa?.propertyName,
         connectedAccountEmail: identity,
-        authSource: 'global',
+        authSource: conn.own ? 'custom' : 'global',
         status: gaOk ? 'connected' : gaOk === false ? 'error' : savedGa?.propertyId === ga ? savedGa.status : 'disconnected',
         lastError: gaOk === false ? gaErr : undefined,
         autoSyncEnabled: true,
@@ -153,7 +157,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
 
   const testOne = async (type: 'gsc' | 'ga4', value: string): Promise<TestState> => {
     try {
-      const r = await googleApi.test(type, value);
+      const r = await googleApi.test(type, value, website.id);
       return r.success ? { ok: true, message: r.message } : { ok: false, error: r };
     } catch (e: any) {
       return { ok: false, error: { message: e?.message || 'Test failed.' } };
@@ -193,12 +197,16 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
   const gaConn = storage.getGaConnections()[website.id];
   const gscConn = storage.getGscConnections()[website.id];
   const hasSaved = !!(gscConn?.siteUrl || gaConn?.propertyId);
-  const identity = status?.identity || '';
+  const identity = conn.identity;
   const selectCls = 'w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100';
 
+  // Saved properties can't be "Connected" while the workspace Google account itself is disconnected.
+  const googleDisconnected = !!status && !conn.connected;
   const Badge = ({ conn }: { conn?: { status: string; lastError?: string } }) =>
     !conn ? (
       <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">Not set</span>
+    ) : googleDisconnected ? (
+      <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold whitespace-nowrap" title="The saved property is kept, but Google is not connected, so no data can be synced.">Google not connected</span>
     ) : conn.status === 'connected' ? (
       <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">Connected</span>
     ) : conn.status === 'error' ? (
@@ -226,36 +234,25 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
       </div>
 
       {/* Step 1: account */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
-          <div className="flex items-start gap-3 min-w-0">
-            <span className={`w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-xs font-bold text-white ${status?.connected ? 'bg-emerald-500' : 'bg-blue-600'}`}>
-              {status?.connected ? <CheckCircle2 className="w-4 h-4" /> : 1}
-            </span>
-            <div className="min-w-0">
-              <h2 className="text-sm font-bold text-slate-900">Google account</h2>
-              {!status && !statusError && <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-1"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Checking…</p>}
-              {statusError && <p className="text-xs text-rose-700 mt-1">{statusError}</p>}
-              {status?.connected && (
-                <div className="text-xs text-slate-600 mt-1 flex flex-wrap items-center gap-2">
-                  <span>Using {status.mode === 'service_account' ? 'service account' : 'Google sign-in'}:</span>
-                  <code className="font-semibold text-slate-900 break-all">{identity}</code>
-                  {status.mode === 'service_account' && <CopyButton value={identity} label="Copy" />}
-                </div>
-              )}
-              {status && !status.connected && <p className="text-xs text-slate-600 mt-1">Connect Google once in Settings (takes about 3 minutes with a service account). All websites share it.</p>}
-            </div>
-          </div>
-          {status && (
-            <button type="button" onClick={onNavigateToSettings} className={`shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold ${status.connected ? 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50' : 'bg-blue-600 text-white hover:bg-blue-700'}`}>
-              <SettingsIcon className="w-3.5 h-3.5" /> {status.connected ? 'Manage connection' : 'Connect Google'}
-            </button>
-          )}
-        </div>
-      </div>
+      <ProjectGoogleAccount
+        website={website}
+        status={status}
+        statusError={statusError}
+        onNavigateToSettings={onNavigateToSettings}
+        onChanged={s => {
+          setStatus(s);
+          setProps(null);
+          setGscTest({});
+          setGaTest({});
+          if (googleApi.forProject(s, website.id).connected) {
+            setEditing(true);
+            loadProps(true);
+          }
+        }}
+      />
 
       {/* Step 2: properties */}
-      <div className={`bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5 ${status && !status.connected ? 'opacity-60 pointer-events-none select-none' : ''}`} aria-disabled={status ? !status.connected : undefined}>
+      <div className={`bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5 ${status && !conn.connected ? 'opacity-60 pointer-events-none select-none' : ''}`} aria-disabled={status ? !conn.connected : undefined}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
             <span className="w-7 h-7 shrink-0 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-bold">2</span>
@@ -265,7 +262,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
             </div>
           </div>
           {editing && (
-            <button type="button" onClick={() => loadProps(true)} disabled={loadingProps || !status?.connected} className="self-start inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:text-blue-800 disabled:opacity-50">
+            <button type="button" onClick={() => loadProps(true)} disabled={loadingProps || !conn.connected} className="self-start inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:text-blue-800 disabled:opacity-50">
               <RefreshCw className={`w-3.5 h-3.5 ${loadingProps ? 'animate-spin' : ''}`} /> Refresh list
             </button>
           )}
@@ -291,8 +288,8 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
               ))}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => { setEditing(true); if (status?.connected) loadProps(); }} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50">Change properties</button>
-              <button type="button" onClick={handleSaveAndTest} disabled={saving || !status?.connected} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50">
+              <button type="button" onClick={() => { setEditing(true); if (conn.connected) loadProps(); }} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50">Change properties</button>
+              <button type="button" onClick={handleSaveAndTest} disabled={saving || !conn.connected} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50">
                 {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}{saving ? 'Testing…' : 'Test access again'}
               </button>
             </div>
@@ -384,7 +381,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
         </div>
 
         <div className="flex flex-wrap items-center gap-3 pt-1">
-          <button type="button" onClick={handleSaveAndTest} disabled={saving || !status?.connected || (!gscValue.trim() && !gaValue.trim())} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold disabled:opacity-50">
+          <button type="button" onClick={handleSaveAndTest} disabled={saving || !conn.connected || (!gscValue.trim() && !gaValue.trim())} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold disabled:opacity-50">
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
             {saving ? 'Saving & testing…' : 'Save & test connection'}
           </button>
@@ -405,7 +402,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
               <p className="text-xs text-slate-500 mt-0.5">Data refreshes automatically once a day when Sitelift is opened. You can also sync now.</p>
             </div>
           </div>
-          <button type="button" onClick={handleSync} disabled={syncing || !hasSaved || !status?.connected} className="self-start inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-black text-white text-sm font-semibold disabled:opacity-50">
+          <button type="button" onClick={handleSync} disabled={syncing || !hasSaved || !conn.connected} className="self-start inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-black text-white text-sm font-semibold disabled:opacity-50">
             <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
             {syncing ? 'Importing from Google…' : 'Sync data now'}
           </button>

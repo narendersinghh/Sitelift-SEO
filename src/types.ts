@@ -790,7 +790,7 @@ export interface SyncJob {
   id: string;
   websiteId: string;
   jobType: 'ga4_daily_sync' | 'gsc_daily_sync' | 'brightdata_rank_check' | 'serp_rank_check' | 'monthly_activity_gen' | 'monthly_report_gen' | 'data_cleanup';
-  status: 'pending' | 'running' | 'completed' | 'failed';
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
   startedAt: string;
   endedAt?: string;
   lastSyncedDate?: string;
@@ -899,3 +899,56 @@ export interface UserAccount {
   createdAt: string;
 }
 
+
+/* ---------- AI & search visibility (extra Google data) ---------- */
+
+/** One GA4 row of traffic referred by an AI assistant (ChatGPT, Gemini, Perplexity, Copilot, Claude…). */
+export interface AiReferralRow {
+  date: string; // YYYY-MM-DD
+  source: string; // sessionSource, e.g. chatgpt.com
+  landingPage: string; // path
+  sessions: number;
+  engagedSessions: number;
+  keyEvents: number;
+}
+
+/** Daily Search Console totals for one search type or segment. */
+export interface SearchDaily {
+  date: string;
+  clicks: number;
+  impressions: number;
+  position?: number; // impression-weighted average when available
+}
+
+export type ExtraSearchType = 'discover' | 'googleNews' | 'news' | 'image' | 'video' | 'webMultimodal';
+
+/** A row of Search Console's "Generative AI" (AI Overviews + AI Mode) report, imported from its CSV/XLSX export. */
+export interface GscAiImportRow {
+  key: string; // the value of the exported dimension (a date, page URL, country or device)
+  clicks: number;
+  impressions: number;
+  ctr: number; // percent, 0-100
+}
+
+export interface SearchExtras {
+  websiteId: string;
+  syncedAt?: string;
+  startDate?: string;
+  endDate?: string;
+  /** GA4: AI assistant referrals (built-in "AI Assistant" channel or known AI referrer domains). */
+  aiReferrals?: AiReferralRow[];
+  aiReferralsError?: string;
+  /** Search Console: daily totals per extra search type (web is the main sync). */
+  searchTypes?: Partial<Record<ExtraSearchType, SearchDaily[]>>;
+  searchTypesError?: string;
+  /** Search Console's own branded / non-branded classification (brandedClassification). */
+  branded?: { eligible: boolean; branded: SearchDaily[]; nonBranded: SearchDaily[] };
+  brandedError?: string;
+  /** Search Console Generative AI report (AI Overviews + AI Mode), imported by the user from the Search Console UI. */
+  aiOverview?: {
+    importedAt: string;
+    fileName: string;
+    dimension: 'date' | 'page' | 'country' | 'device' | 'query' | 'other';
+    rows: GscAiImportRow[];
+  };
+}

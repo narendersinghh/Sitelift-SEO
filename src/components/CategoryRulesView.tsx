@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useId } from 'react';
 import {
   Layers,
   Plus,
@@ -29,7 +29,18 @@ import {
 import { Website, CategoryRule, MatchType } from '../types';
 import { storage } from '../services/storage';
 import { th, td } from './ui/metrics';
-import { evaluateRuleMatch } from '../services/decliningPagesEngine';
+import { evaluateRuleMatch, resolveKeywordCategory, resolvePageCategory } from '../services/decliningPagesEngine';
+import { Modal } from './ui/Modal';
+
+/** Returns an error message when a regex pattern does not compile, else ''. */
+const regexError = (pattern: string) => {
+  try {
+    new RegExp(pattern.trim(), 'i');
+    return '';
+  } catch (e: any) {
+    return `Invalid regular expression: ${e?.message || 'it could not be parsed'}.`;
+  }
+};
 
 const CATEGORY_HEADER_THEMES = [
   { bg: 'bg-[#0f1d3a]', border: 'border-slate-800', tagBg: 'bg-blue-500/20', tagText: 'text-blue-300 border border-blue-400/30', titleText: 'text-white', subtitleText: 'text-slate-300', accent: 'text-blue-400', badge: 'bg-blue-900/60 text-blue-200 border border-blue-500/40', btnBg: 'bg-blue-600 hover:bg-blue-500 text-white' },
@@ -80,7 +91,9 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
   const [testInput, setTestInput] = useState(`/blog/seo-best-practices`);
   const [testResult, setTestResult] = useState<{ matchedRule?: CategoryRule; category: string; trace: string[] } | null>(null);
   const [isReclassifying, setIsReclassifying] = useState(false);
-  const [reclassifyToast, setReclassifyToast] = useState(false);
+  const [reclassifyToast, setReclassifyToast] = useState<string | null>(null);
+  const [patternError, setPatternError] = useState('');
+  const ruleModalTitleId = useId();
 
   // Collapsible category state (all open by default)
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
@@ -220,6 +233,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
     const highestPriority = rules.length > 0 ? Math.max(...rules.map(r => r.priority)) : 0;
     setPriority(highestPriority + 10);
     setIsActive(true);
+    setPatternError('');
     setShowAddModal(true);
   };
 
@@ -232,12 +246,21 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
     setPattern(rule.pattern);
     setPriority(rule.priority);
     setIsActive(rule.isActive !== false);
+    setPatternError('');
     setShowAddModal(true);
   };
 
   const handleSaveRule = (e: React.FormEvent) => {
     e.preventDefault();
     if (!ruleName.trim() || !categoryName.trim() || !pattern.trim()) return;
+    if (matchType === 'regex') {
+      const err = regexError(pattern);
+      if (err) {
+        setPatternError(err);
+        return;
+      }
+    }
+    setPatternError('');
 
     const newRule: CategoryRule = {
       id: editingRule ? editingRule.id : `rule-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -261,6 +284,8 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
   };
 
   const handleDeleteRule = (ruleId: string) => {
+    const rule = rules.find(r => r.id === ruleId);
+    if (!window.confirm(`Delete the rule "${rule?.name || 'this rule'}"${rule?.category ? ` (${rule.category})` : ''}? This cannot be undone.`)) return;
     storage.deleteCategoryRule(ruleId);
     const updated = storage.getCategoryRules(website.id);
     setRules(updated);
@@ -301,10 +326,34 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
     onRefresh();
   };
 
+  /** A preset counts as added when this site already has a rule with the same target, match type, pattern and category. */
+  const isPresetAdded = (preset: RulePreset) =>
+    rules.some(
+      r =>
+        (r.targetType || 'url') === preset.targetType &&
+        r.matchType === preset.matchType &&
+        r.pattern.trim().toLowerCase() === preset.pattern.trim().toLowerCase() &&
+        r.category.trim().toLowerCase() === preset.category.trim().toLowerCase()
+    );
+
   const handleApplyPreset = (preset: RulePreset) => {
+    // Read fresh from storage so a fast double click cannot add the preset twice.
+    const current = storage.getCategoryRules(website.id);
+    if (
+      current.some(
+        r =>
+          (r.targetType || 'url') === preset.targetType &&
+          r.matchType === preset.matchType &&
+          r.pattern.trim().toLowerCase() === preset.pattern.trim().toLowerCase() &&
+          r.category.trim().toLowerCase() === preset.category.trim().toLowerCase()
+      )
+    ) {
+      setRules(current);
+      return;
+    }
     const highestPriority = rules.length > 0 ? Math.max(...rules.map(r => r.priority)) : 0;
     const newRule: CategoryRule = {
-      id: `rule-preset-${Date.now()}`,
+      id: `rule-preset-${preset.id}-${Date.now()}`,
       websiteId: website.id,
       name: preset.name,
       category: preset.category,
@@ -357,15 +406,69 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
     return list.filter(item => evaluateRuleMatch(item, rule.pattern, rule.matchType)).length;
   };
 
-  // Re-classify all data across the platform
+  // Re-classify stored data: re-apply the current rules to every stored keyword and GA4 / GSC row.
   const handleReclassifyAll = () => {
+    if (isReclassifying) return;
     setIsReclassifying(true);
+    // Let the spinner paint before the (synchronous) pass over the data.
     setTimeout(() => {
-      setIsReclassifying(false);
-      setReclassifyToast(true);
-      onRefresh();
-      setTimeout(() => setReclassifyToast(false), 3000);
-    }, 400);
+      let updated = 0;
+      try {
+        // Page / URL categories (GA4 page rows and Search Console rows are keyed by page).
+        // Rows that no rule matches fall back to "General", the category sync gives them.
+        const pageCache = new Map<string, string>();
+        const pageCategory = (path: string, url: string) => {
+          const k = `${path}\u0000${url}`;
+          let c = pageCache.get(k);
+          if (c === undefined) {
+            c = resolvePageCategory(path, url, website.id, 'General');
+            pageCache.set(k, c);
+          }
+          return c;
+        };
+
+        let pageChanged = 0;
+        const pageRows = storage.getPageMetrics(website.id).map(m => {
+          const c = pageCategory(m.cleanPath || m.pagePath, m.fullUrl || '');
+          if (c === m.category) return m;
+          pageChanged++;
+          return { ...m, category: c };
+        });
+        if (pageChanged) storage.savePageMetrics(website.id, pageRows);
+
+        let gscChanged = 0;
+        const gscRows = storage.getGscMetrics(website.id).map(g => {
+          const c = pageCategory(g.cleanPath, g.pageUrl || '');
+          if (c === g.category) return g;
+          gscChanged++;
+          return { ...g, category: c };
+        });
+        if (gscChanged) storage.saveGscQueries(website.id, gscRows);
+
+        // Tracked keywords: only rules can change a category; a manually chosen one is kept when no rule matches.
+        let kwChanged = 0;
+        storage.getKeywords(website.id).forEach(k => {
+          const c = resolveKeywordCategory(k.keyword, website.id, k.category || 'General');
+          if (c !== k.category) {
+            storage.saveKeyword({ ...k, category: c });
+            kwChanged++;
+          }
+        });
+
+        updated = pageChanged + gscChanged + kwChanged;
+        setReclassifyToast(
+          updated
+            ? `Re-classified ${updated.toLocaleString()} record${updated === 1 ? '' : 's'}: ${kwChanged.toLocaleString()} keyword${kwChanged === 1 ? '' : 's'}, ${pageChanged.toLocaleString()} GA4 page row${pageChanged === 1 ? '' : 's'}, ${gscChanged.toLocaleString()} Search Console row${gscChanged === 1 ? '' : 's'}.`
+            : 'All stored keywords and pages already match the current rules. Nothing to update.'
+        );
+      } catch (e: any) {
+        setReclassifyToast(`Re-classification failed: ${e?.message || 'unknown error'}`);
+      } finally {
+        setIsReclassifying(false);
+        onRefresh();
+        setTimeout(() => setReclassifyToast(null), 5000);
+      }
+    }, 30);
   };
 
   // Filtered rules
@@ -472,9 +575,9 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
         </div>
 
         {reclassifyToast && (
-          <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-medium flex items-center gap-2 animate-in fade-in">
+          <div role="status" className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-medium flex items-center gap-2 animate-in fade-in">
             <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>Rules re-evaluated! All URLs, keywords, and pipeline buckets have been updated.</span>
+            <span>{reclassifyToast}</span>
           </div>
         )}
       </div>
@@ -590,8 +693,14 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                     <div className="flex items-center gap-3">
                       <button
                         type="button"
+                        onClick={e => {
+                          e.stopPropagation();
+                          toggleCategoryCollapse(group.category);
+                        }}
                         className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 text-white transition"
                         title={isCollapsed ? 'Expand category rules' : 'Collapse category rules'}
+                        aria-label={`${isCollapsed ? 'Expand' : 'Collapse'} ${group.category} rules`}
+                        aria-expanded={!isCollapsed}
                       >
                         {isCollapsed ? (
                           <ChevronRight className="w-4 h-4 text-white" />
@@ -679,6 +788,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                                   onClick={() => handlePriorityShift(rule, 'up')}
                                   className="p-1.5 hover:bg-slate-100 text-slate-600 hover:text-slate-900 transition"
                                   title="Increase priority (evaluate earlier)"
+                                  aria-label={`Move ${rule.name} up (evaluate earlier)`}
                                 >
                                   <ArrowUp className="w-3.5 h-3.5" />
                                 </button>
@@ -686,6 +796,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                                   onClick={() => handlePriorityShift(rule, 'down')}
                                   className="p-1.5 hover:bg-slate-100 text-slate-600 hover:text-slate-900 transition border-l border-slate-200"
                                   title="Decrease priority (evaluate later)"
+                                  aria-label={`Move ${rule.name} down (evaluate later)`}
                                 >
                                   <ArrowDown className="w-3.5 h-3.5" />
                                 </button>
@@ -694,6 +805,8 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                               {/* Active Toggle */}
                               <button
                                 onClick={() => handleToggleActive(rule)}
+                                aria-pressed={isRuleActive}
+                                title={isRuleActive ? 'Pause this rule' : 'Activate this rule'}
                                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition border ${
                                   isRuleActive
                                     ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
@@ -707,6 +820,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                                 onClick={() => handleOpenEdit(rule)}
                                 className="p-2 bg-white hover:bg-slate-100 text-slate-700 hover:text-slate-900 border border-slate-300 rounded-lg transition shadow-2xs"
                                 title="Edit rule expression"
+                                aria-label={`Edit rule ${rule.name}`}
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
                               </button>
@@ -715,6 +829,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                                 onClick={() => handleDeleteRule(rule.id)}
                                 className="p-2 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-700 border border-slate-300 hover:border-rose-200 rounded-lg transition shadow-2xs"
                                 title="Delete rule"
+                                aria-label={`Delete rule ${rule.name}`}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -818,21 +933,36 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
             <Sparkles className="w-4 h-4 text-amber-600" />
             Quick-Starter Rule Presets
           </div>
-          <span className="text-[11px] text-slate-500 font-medium">Click any preset to add instantly</span>
+          <span className="text-[11px] text-slate-500 font-medium">Click a preset to add it (each can be added once)</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {presets.map(p => (
-            <div
+          {presets.map(p => {
+            const added = isPresetAdded(p);
+            return (
+            <button
               key={p.id}
+              type="button"
               onClick={() => handleApplyPreset(p)}
-              className="p-3.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 hover:border-blue-300 rounded-xl cursor-pointer transition group"
+              disabled={added}
+              aria-label={added ? `${p.name}: already added` : `Add preset rule: ${p.name}`}
+              className={`w-full text-left p-3.5 border rounded-xl transition group focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                added
+                  ? 'bg-emerald-50/60 border-emerald-200 cursor-default'
+                  : 'bg-slate-50 hover:bg-slate-100 border-slate-200 hover:border-blue-300 cursor-pointer'
+              }`}
             >
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-xs font-bold text-slate-900 group-hover:text-blue-700 transition">
+              <div className="flex items-center justify-between mb-1 gap-2">
+                <span className={`text-xs font-bold transition ${added ? 'text-slate-700' : 'text-slate-900 group-hover:text-blue-700'}`}>
                   {p.name}
                 </span>
-                <Plus className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 transition" />
+                {added ? (
+                  <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700">
+                    <Check className="w-3.5 h-3.5" /> Added
+                  </span>
+                ) : (
+                  <Plus className="w-3.5 h-3.5 shrink-0 text-slate-400 group-hover:text-blue-600 transition" />
+                )}
               </div>
               <div className="text-[11px] text-slate-500 line-clamp-1">{p.description}</div>
               <div className="mt-2 flex items-center gap-2">
@@ -841,8 +971,9 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                 </span>
                 <code className="text-[10px] text-slate-600 font-mono font-semibold">{p.pattern}</code>
               </div>
-            </div>
-          ))}
+            </button>
+            );
+          })}
         </div>
       </div>
 
@@ -895,15 +1026,20 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
 
       {/* ADD / EDIT RULE MODAL */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-lg bg-indigo-50 text-indigo-600 border border-indigo-200">
+        <Modal
+          onClose={() => setShowAddModal(false)}
+          labelledBy={ruleModalTitleId}
+          className="bg-white border border-slate-200 rounded-2xl max-w-xl shadow-2xl"
+          bodyClassName="p-4 sm:p-6 space-y-4"
+          closeButtonClassName="top-4 right-4 sm:top-6 sm:right-6"
+        >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 pr-10">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="shrink-0 p-2 rounded-lg bg-indigo-50 text-indigo-600 border border-indigo-200">
                   <Tag className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">
+                <div className="min-w-0">
+                  <h3 id={ruleModalTitleId} className="text-sm font-bold text-slate-900">
                     {editingRule ? 'Edit Classification Rule' : 'Create Classification Rule'}
                   </h3>
                   <p className="text-[11px] text-slate-500">
@@ -911,12 +1047,6 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                   </p>
                 </div>
               </div>
-              <button
-                onClick={() => setShowAddModal(false)}
-                className="text-slate-400 hover:text-slate-600 p-1"
-              >
-                ✕
-              </button>
             </div>
 
             <form onSubmit={handleSaveRule} className="space-y-4">
@@ -987,7 +1117,10 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                   </label>
                   <select
                     value={matchType}
-                    onChange={e => setMatchType(e.target.value as any)}
+                    onChange={e => {
+                      setMatchType(e.target.value as any);
+                      setPatternError('');
+                    }}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-500"
                   >
                     <option value="starts_with">Starts with prefix (e.g. /blog/)</option>
@@ -1018,9 +1151,22 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                     'pricing'
                   }
                   value={pattern}
-                  onChange={e => setPattern(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-blue-500"
+                  onChange={e => {
+                    setPattern(e.target.value);
+                    setPatternError('');
+                  }}
+                  onBlur={() => matchType === 'regex' && pattern.trim() && setPatternError(regexError(pattern))}
+                  aria-invalid={!!patternError}
+                  aria-describedby={patternError ? `${ruleModalTitleId}-pattern-error` : undefined}
+                  className={`w-full bg-slate-50 border rounded-xl px-3.5 py-2 text-xs font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white ${
+                    patternError ? 'border-rose-400 focus:border-rose-500' : 'border-slate-300 focus:border-blue-500'
+                  }`}
                 />
+                {patternError && (
+                  <p id={`${ruleModalTitleId}-pattern-error`} role="alert" className="mt-1 text-[11px] font-semibold text-rose-700">
+                    {patternError}
+                  </p>
+                )}
               </div>
 
               {/* Priority & Status */}
@@ -1070,8 +1216,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </Modal>
       )}
 
     </div>

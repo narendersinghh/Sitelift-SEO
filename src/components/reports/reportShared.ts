@@ -2,9 +2,17 @@ import { CompanyProfile, MonthlyReport, ReportMetricPair, ReportSectionId, Repor
 import { fmt, signed, compact } from '../ui/metrics';
 import { defaultIntro } from '../../services/reportGenerator';
 
+/** Reports never show em dashes: titles get a colon, other text a comma. */
+export const cleanTitle = (t: string) => (t || '').replace(/\s*\u2014\s*/g, ': ');
+export const noDash = (t: string) => t.replace(/\s*\u2014\s*/g, ', ');
+const deepClean = (v: unknown): unknown =>
+  typeof v === 'string' ? noDash(v) : Array.isArray(v) ? v.map(deepClean) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deepClean(x)])) : v;
+/** A copy of a stored report with em dashes removed from every text (older reports were saved with them). */
+export const cleanReport = (r: MonthlyReport): MonthlyReport => ({ ...(deepClean({ ...r, title: cleanTitle(r.title) }) as MonthlyReport) });
+
 /** Escape text for HTML element content and attribute values. */
 export const esc = (v: unknown) =>
-  String(v ?? '')
+  noDash(String(v ?? ''))
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -76,7 +84,7 @@ export const kpiCards = (report: MonthlyReport): KpiCard[] => {
         ? ds.gscConnected ? 'No Search Console data' : 'Search Console not connected'
         : k.trackedKeywords ? 'No rank check this month' : 'No keywords tracked';
   const count = (key: string, label: string, p: ReportMetricPair, source: 'ga' | 'gsc' | 'rank', mode: 'pct' | 'abs', compactValue = false): KpiCard => {
-    if (p.cur === null) return { key, label, value: '—', delta: null, tone: 'none', sub: missing(source) };
+    if (p.cur === null) return { key, label, value: 'n/a', delta: null, tone: 'none', sub: missing(source) };
     const value = compactValue ? compact(p.cur) : fmt(p.cur);
     if (p.prev === null) return { key, label, value, delta: null, tone: 'none', sub: `No data for ${prevName}` };
     const diff = p.cur - p.prev;
@@ -85,14 +93,14 @@ export const kpiCards = (report: MonthlyReport): KpiCard[] => {
   };
   const ctr = (): KpiCard => {
     const p = k.ctr;
-    if (p.cur === null) return { key: 'ctr', label: 'CTR', value: '—', delta: null, tone: 'none', sub: missing('gsc') };
+    if (p.cur === null) return { key: 'ctr', label: 'CTR', value: 'n/a', delta: null, tone: 'none', sub: missing('gsc') };
     if (p.prev === null) return { key: 'ctr', label: 'CTR', value: fmt(p.cur, 2) + '%', delta: null, tone: 'none', sub: `No data for ${prevName}` };
     const diff = p.cur - p.prev;
     return { key: 'ctr', label: 'CTR', value: fmt(p.cur, 2) + '%', delta: signed(diff, 2, ' pp'), tone: toneOf(Number(diff.toFixed(2))), sub: `vs ${fmt(p.prev, 2)}%` };
   };
   const pos = (): KpiCard => {
     const p = k.position;
-    if (p.cur === null) return { key: 'position', label: 'Avg position', value: '—', delta: null, tone: 'none', sub: missing('gsc') };
+    if (p.cur === null) return { key: 'position', label: 'Avg position', value: 'n/a', delta: null, tone: 'none', sub: missing('gsc') };
     if (p.prev === null) return { key: 'position', label: 'Avg position', value: fmt(p.cur, 1), delta: null, tone: 'none', sub: `No data for ${prevName}` };
     const gain = Number((p.prev - p.cur).toFixed(1)); // positive = moved up
     return {
@@ -246,7 +254,7 @@ export const positionChangeText = (cur: number, prev: number) => {
 export const rankText = (r: number | null, checked = true) => (!checked ? 'not checked' : r === null ? 'not ranking' : `#${r}`);
 export const rankMove = (rank: number | null, prev: number | null, checked = true, prevChecked = true) => {
   const R = (n: number | null) => (n === null ? 101 : n);
-  if (!checked || !prevChecked || (rank === null && prev === null)) return { text: '—', tone: 'flat' as Tone };
+  if (!checked || !prevChecked || (rank === null && prev === null)) return { text: 'n/a', tone: 'flat' as Tone };
   if (prev === null) return { text: 'new', tone: 'good' as Tone };
   if (rank === null) return { text: 'lost', tone: 'bad' as Tone };
   const d = R(prev) - R(rank);

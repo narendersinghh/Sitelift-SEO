@@ -4,6 +4,7 @@ import { CompanyProfile, MonthlyReport, ReportKeywordRow, ReportQueryRow, Report
 import { fmt, signed, ChangeCell, PositionCell, StackCell, th, td } from '../ui/metrics';
 import { sectionLabel } from '../../services/reportGenerator';
 import {
+  cleanReport,
   resolveMeta,
   kpiCards,
   dataNotes,
@@ -320,7 +321,7 @@ const SectionBody: React.FC<{ id: ReportSectionId; report: MonthlyReport; color:
                   </div>
                 ))}
               </div>
-              <p className="text-[11px] text-slate-500">Branded = query contains {s.dataStatus.brandTerms.map(t => `“${t}”`).join(', ') || 'a brand term'} (set brand terms on the Websites page).</p>
+              <p className="text-[11px] text-slate-500">Branded = query contains {(s.dataStatus.brandTerms || []).map(t => `“${t}”`).join(', ') || 'a brand term'} (set brand terms on the Websites page).</p>
             </>
           )}
           {hasBrand ? (
@@ -538,7 +539,8 @@ export const ReportViewer: React.FC<{
   website: Website;
   company: CompanyProfile;
   onNoteChange?: (id: ReportSectionId, text: string) => void;
-}> = ({ report, website, company, onNoteChange }) => {
+}> = ({ report: raw, website, company, onNoteChange }) => {
+  const report = React.useMemo(() => cleanReport(raw), [raw]);
   const m = resolveMeta(report, website, company);
   const s = report.snapshotData;
   const order = report.config.sectionOrder.filter(id => report.config.sections[id]);
@@ -577,7 +579,7 @@ export const ReportViewer: React.FC<{
             </div>
             <div className="min-w-0">
               <div className="text-[10px] uppercase tracking-wider font-bold text-slate-400">Prepared by</div>
-              <div className="font-semibold text-slate-900 truncate">{[m.preparedBy, company.name].filter(Boolean).join(', ') || '—'}</div>
+              <div className="font-semibold text-slate-900 truncate">{[m.preparedBy, company.name].filter(Boolean).join(', ') || 'Not set'}</div>
             </div>
             <div>
               <div className="text-[10px] uppercase tracking-wider font-bold text-slate-400">Generated</div>

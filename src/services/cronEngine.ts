@@ -1,22 +1,67 @@
 import { SyncJob } from '../types';
 import { storage } from './storage';
+import { ApiError } from './api';
 import { runInsightEngine } from './insightEngine';
 import { generateMonthlyActivities, hasGeneratedActivitiesForMonth } from './activityGenerator';
-import { currentMonth, prevMonth } from '../utils/dates';
+import { currentMonth, prevMonth, today } from '../utils/dates';
 import { generateReportSnapshot } from './reportGenerator';
-import { syncWebsiteGoogleData, googleApi } from './google';
+import { syncWebsiteGoogleData, googleApi, GoogleStatus } from './google';
 import { checkKeywordRanks } from './rankTracker';
 
 export interface CronExecutionResult {
   success: boolean;
+  /** True when the run stopped early because the session ended (logout / 401). Nothing more was saved. */
+  aborted?: boolean;
   message: string;
+  /** Tasks that ran (successfully or not). */
   tasksRun: string[];
+  /** Tasks that were due but skipped, with the reason (e.g. "Google not connected"). */
+  skipped: string[];
+  /** Error messages of tasks that ran but failed. */
+  errors: string[];
   totalRecordsProcessed: number;
   durationMs: number;
   jobs: SyncJob[];
 }
 
+/** Thrown inside a run when the user's session ended; the run stops without writing anything else. */
+export class AutomationAbortedError extends Error {
+  constructor(message = 'Your session ended, so the automation run was stopped.') {
+    super(message);
+    this.name = 'AutomationAbortedError';
+  }
+}
+
 const hoursSince = (iso?: string | null) => (iso ? (Date.now() - new Date(iso).getTime()) / 3600000 : Infinity);
+
+/** True for a 401 from the Sitelift API (an expired or ended session). */
+export const isSessionError = (e: unknown): boolean =>
+  (e instanceof ApiError && e.status === 401) || /session has expired|HTTP 401\)/i.test(typeof e === 'string' ? e : (e as any)?.message || '');
+
+/** Logs a due task that could not run (shows in Sync Logs). SyncJob has no 'skipped' status, so the message starts with "Skipped:". */
+function logSkippedJob(websiteId: string, jobType: SyncJob['jobType'], reason: string) {
+  const now = new Date().toISOString();
+  storage.addSyncJob({
+    id: `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    websiteId,
+    jobType,
+    status: 'skipped',
+    startedAt: now,
+    endedAt: now,
+    lastSyncedDate: today(),
+    attempts: 0,
+    recordsProcessed: 0,
+    errorMessage: `Skipped: ${reason}`
+  });
+}
+
+/** True when GA4 or Search Console rows exist for the site in the given month (YYYY-MM). */
+function hasDataForMonth(websiteId: string, month: string): boolean {
+  return (
+    storage.getPageMetrics(websiteId).some(m => String(m.date || '').startsWith(month)) ||
+    storage.getGscMetrics(websiteId).some(m => String(m.date || '').startsWith(month))
+  );
+}
 
 /**
  * Runs the automation cycle in the browser of a signed-in user:
@@ -31,79 +76,138 @@ export async function runCronJobs(
   const startTime = Date.now();
   const websites = storage.getWebsites().filter(w => w.status === 'active' && (!websiteId || w.id === websiteId));
   const tasksRun: string[] = [];
+  const skipped: string[] = [];
+  const errors: string[] = [];
   const jobsBefore = storage.getSyncJobs().length;
   let totalRecords = 0;
-  let failures = 0;
-  let googleReady: boolean | null = null;
+  let googleStatus: GoogleStatus | false | null = null;
 
-  for (const site of websites) {
-    if (taskType === 'all' || taskType === 'daily_sync') {
-      const ga = storage.getGaConnections()[site.id];
-      const gsc = storage.getGscConnections()[site.id];
-      const configured = (ga?.propertyId && ga.status !== 'disconnected') || (gsc?.siteUrl && gsc.status !== 'disconnected');
-      const last = [ga?.lastSyncedAt, gsc?.lastSyncedAt].filter(Boolean).sort()[0];
-      if (configured && (force || hoursSince(last) >= 20)) {
-        if (googleReady === null) googleReady = await googleApi.status().then(st => !!st.connected).catch(() => false);
-        if (!googleReady) {
-          failures++;
-          tasksRun.push(`Google data sync skipped (${site.name}) — Google is not connected. Open Settings → Google.`);
-        } else {
-          const r = await syncWebsiteGoogleData(site);
-          totalRecords += r.gscRows + r.ga4Rows;
-          if (!r.ok) failures++;
-          tasksRun.push(`Google data sync (${site.name})${r.ok ? '' : ' — ' + r.errors[0]?.message}`);
+  // Stop as soon as the user logs out (cache is cleared) or another user signs in.
+  const authId = storage.getAuthUser()?.id || null;
+  const ensureSession = () => {
+    if (!authId || storage.getAuthUser()?.id !== authId) throw new AutomationAbortedError();
+  };
+  const failIfSession = (msg?: string) => {
+    if (msg && isSessionError(msg)) throw new AutomationAbortedError();
+  };
+
+  const finish = (aborted: boolean, abortMessage?: string): CronExecutionResult => {
+    const all = storage.getSyncJobs();
+    const failures = errors.length + skipped.length;
+    return {
+      success: !aborted && failures === 0,
+      aborted,
+      message: aborted
+        ? abortMessage || 'Automation stopped: your session ended.'
+        : tasksRun.length || skipped.length
+          ? `Automation finished: ${tasksRun.length} task(s) run${errors.length ? `, ${errors.length} failed` : ''}${skipped.length ? `, ${skipped.length} skipped` : ''}.`
+          : 'Everything is up to date — nothing was due.',
+      tasksRun,
+      skipped,
+      errors,
+      totalRecordsProcessed: totalRecords,
+      durationMs: Date.now() - startTime,
+      jobs: all.slice(0, Math.max(0, all.length - jobsBefore))
+    };
+  };
+
+  try {
+    ensureSession();
+    for (const site of websites) {
+      ensureSession();
+      if (taskType === 'all' || taskType === 'daily_sync') {
+        const ga = storage.getGaConnections()[site.id];
+        const gsc = storage.getGscConnections()[site.id];
+        const configured = (ga?.propertyId && ga.status !== 'disconnected') || (gsc?.siteUrl && gsc.status !== 'disconnected');
+        const last = [ga?.lastSyncedAt, gsc?.lastSyncedAt].filter(Boolean).sort()[0];
+        if (configured && (force || hoursSince(last) >= 20)) {
+          if (googleStatus === null) {
+            googleStatus = await googleApi
+              .status(true)
+              .catch(e => {
+                if (isSessionError(e)) throw new AutomationAbortedError();
+                return false;
+              });
+          }
+          ensureSession();
+          if (!googleStatus || !googleApi.forProject(googleStatus, site.id).connected) {
+            const reason = 'Google not connected. Connect it in Settings → Google.';
+            skipped.push(`Google data sync (${site.name}): ${reason}`);
+            logSkippedJob(site.id, gsc?.siteUrl ? 'gsc_daily_sync' : 'ga4_daily_sync', reason);
+          } else {
+            const r = await syncWebsiteGoogleData(site);
+            r.errors.forEach(e => failIfSession(e.message));
+            ensureSession();
+            totalRecords += r.gscRows + r.ga4Rows;
+            tasksRun.push(`Google data sync (${site.name})`);
+            if (!r.ok) errors.push(`Google data sync (${site.name}): ${r.errors.map(e => e.message).join(' ')}`);
+          }
+        }
+      }
+
+      if (taskType === 'all' || taskType === 'keyword_tracking') {
+        const cadence = site.rankTrackingCadence || 'weekly';
+        const keywords = storage.getKeywords(site.id).filter(k => k.status === 'active');
+        const lastTracked = keywords.map(k => k.lastTrackedAt).filter(Boolean).sort()[0] as string | undefined;
+        const dueHours = cadence === 'monthly' ? 24 * 30 : 24 * 7;
+        if (keywords.length && (force || (cadence !== 'on_demand' && hoursSince(lastTracked) >= dueHours))) {
+          const r = await checkKeywordRanks(site, keywords);
+          r.errors.forEach(failIfSession);
+          ensureSession();
+          totalRecords += r.checked;
+          tasksRun.push(`Keyword rank check (${site.name}, ${r.checked} keywords)`);
+          if (r.errors.length && !r.checked) errors.push(`Keyword rank check (${site.name}): ${r.errors[0]}`);
+        }
+      }
+
+      if (taskType === 'all' || taskType === 'activity_gen') {
+        // Insights dedupe by a stable key (type + page/query + month), so re-running is safe.
+        runInsightEngine(site.id);
+        // Activity planning (may call a paid AI model) runs at most once per site per month,
+        // unless the activity_gen task is requested explicitly.
+        const month = currentMonth();
+        const explicit = taskType === 'activity_gen';
+        if (explicit || !hasGeneratedActivitiesForMonth(site.id, month)) {
+          try {
+            await generateMonthlyActivities(site.id, month, { oncePerMonth: !explicit });
+            tasksRun.push(`Insights & activity planning ${month} (${site.name})`);
+          } catch (e: any) {
+            if (isSessionError(e)) throw new AutomationAbortedError();
+            errors.push(`Activity planning ${month} (${site.name}): ${e?.message || 'failed'}`);
+          }
+          ensureSession();
+        }
+      }
+
+      if (taskType === 'all' || taskType === 'report_gen') {
+        const month = prevMonth();
+        if (!storage.getMonthlyReports(site.id).some(r => r.month === month)) {
+          // Don't create an empty report for a site without any GA4 / Search Console data that month.
+          if (hasDataForMonth(site.id, month)) {
+            try {
+              await generateReportSnapshot(site, month);
+              tasksRun.push(`Monthly report ${month} (${site.name})`);
+            } catch (e: any) {
+              if (isSessionError(e)) throw new AutomationAbortedError();
+              errors.push(`Monthly report ${month} (${site.name}): ${e?.message || 'failed'}`);
+            }
+            ensureSession();
+          }
         }
       }
     }
 
-    if (taskType === 'all' || taskType === 'keyword_tracking') {
-      const cadence = site.rankTrackingCadence || 'weekly';
-      const keywords = storage.getKeywords(site.id).filter(k => k.status === 'active');
-      const lastTracked = keywords.map(k => k.lastTrackedAt).filter(Boolean).sort()[0] as string | undefined;
-      const dueHours = cadence === 'monthly' ? 24 * 30 : 24 * 7;
-      if (keywords.length && (force || (cadence !== 'on_demand' && hoursSince(lastTracked) >= dueHours))) {
-        const r = await checkKeywordRanks(site, keywords);
-        totalRecords += r.checked;
-        if (r.errors.length && !r.checked) failures++;
-        tasksRun.push(`Keyword rank check (${site.name}, ${r.checked} keywords)`);
-      }
+    if (taskType === 'all' && !websiteId) {
+      ensureSession();
+      const pruned = storage.pruneRetention();
+      if (pruned) tasksRun.push(`Retention cleanup (${pruned} old rows removed)`);
     }
-
-    if (taskType === 'all' || taskType === 'activity_gen') {
-      // Insights dedupe by a stable key (type + page/query + month), so re-running is safe.
-      runInsightEngine(site.id);
-      // Activity planning (may call a paid AI model) runs at most once per site per month,
-      // unless the activity_gen task is requested explicitly.
-      const month = currentMonth();
-      const explicit = taskType === 'activity_gen';
-      if (explicit || !hasGeneratedActivitiesForMonth(site.id, month)) {
-        await generateMonthlyActivities(site.id, month, { oncePerMonth: !explicit }).catch(() => []);
-        tasksRun.push(`Insights & activity planning ${month} (${site.name})`);
-      }
-    }
-
-    if (taskType === 'all' || taskType === 'report_gen') {
-      const month = prevMonth();
-      if (!storage.getMonthlyReports(site.id).some(r => r.month === month)) {
-        generateReportSnapshot(site, month);
-        tasksRun.push(`Monthly report ${month} (${site.name})`);
-      }
-    }
+  } catch (e) {
+    if (e instanceof AutomationAbortedError) return finish(true, e.message);
+    throw e;
   }
 
-  if (taskType === 'all' && !websiteId) {
-    const pruned = storage.pruneRetention();
-    if (pruned) tasksRun.push(`Retention cleanup (${pruned} old rows removed)`);
-  }
-
-  return {
-    success: failures === 0,
-    message: tasksRun.length ? `Automation finished: ${tasksRun.length} task(s) run${failures ? `, ${failures} need attention` : ''}.` : 'Everything is up to date — nothing was due.',
-    tasksRun,
-    totalRecordsProcessed: totalRecords,
-    durationMs: Date.now() - startTime,
-    jobs: storage.getSyncJobs().slice(0, Math.max(0, storage.getSyncJobs().length - jobsBefore))
-  };
+  return finish(false);
 }
 
 export async function runCronBatch(websiteId?: string, force = false): Promise<CronExecutionResult> {
