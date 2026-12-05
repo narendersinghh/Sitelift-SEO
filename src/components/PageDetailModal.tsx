@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import {
   X,
   ExternalLink,
@@ -20,6 +20,7 @@ import { DecliningPageItem, ActivityType, Website } from '../types';
 import { storage } from '../services/storage';
 import { today, addDays, currentMonth } from '../utils/dates';
 import { fmt, signed, ChangeCell, PositionCell, th, td } from './ui/metrics';
+import { Modal } from './ui/Modal';
 
 interface PageDetailModalProps {
   item: DecliningPageItem | null;
@@ -36,9 +37,12 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'comparison' | 'branded' | 'non_branded' | 'action_plan'>('comparison');
   const [showTaskForm, setShowTaskForm] = useState(false);
-  const [taskTitle, setTaskTitle] = useState(
-    item ? `Refresh & modernize ${item.cleanPath}${item.absoluteLoss > 0 ? ` to recover ${item.absoluteLoss.toLocaleString()} lost sessions` : ''}` : ''
-  );
+  const [taskTitle, setTaskTitle] = useState(() => {
+    if (!item) return '';
+    // Lost sessions as a positive number ("recover 3,222 sessions"), whatever sign the caller used.
+    const lost = Math.abs(Math.round(item.absoluteLoss || 0));
+    return `Refresh & modernize ${item.cleanPath}${lost > 0 ? ` to recover ${lost.toLocaleString()} sessions` : ''}`;
+  });
   const [taskType, setTaskType] = useState<ActivityType>('content_refresh');
   const [taskPriority, setTaskPriority] = useState<'low' | 'medium' | 'high' | 'critical'>('high');
   const [taskAssigned, setTaskAssigned] = useState('Content & SEO Team');
@@ -47,8 +51,24 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
     item && item.topLosingQueries.length ? `Focus on search queries: ${item.topLosingQueries.map(q => q.query).slice(0, 3).join(', ')}.` : ''
   );
   const [isSaved, setIsSaved] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [formError, setFormError] = useState('');
+  // Titles being saved right now (a ref, so a fast double click cannot slip past before re-render).
+  const savingTitles = useRef<Set<string>>(new Set());
+  const [, setScheduledVersion] = useState(0);
+  const titleId = useId();
 
   if (!item) return null;
+
+  const month = currentMonth();
+  const normTitle = (t: string) => t.trim().replace(/\s+/g, ' ').toLowerCase();
+  /** An activity with the same title for this page already exists for this month. */
+  const isAlreadyScheduled = (title: string) => {
+    const t = normTitle(title);
+    return storage
+      .getActivities(website.id)
+      .some(a => a.month === month && a.relatedPageUrl === item.pageUrl && normTitle(a.title) === t);
+  };
 
   const research = item.research;
   const hasGsc = item.currentImpressions > 0 || item.previousImpressions > 0;
@@ -67,10 +87,19 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
 
   const handleCreateActivity = (e: React.FormEvent) => {
     e.preventDefault();
+    const title = taskTitle.trim();
+    if (!title || isSaving || isSaved || savingTitles.current.has(normTitle(title))) return;
+    if (isAlreadyScheduled(title)) {
+      setFormError('A task with this title is already planned for this page this month.');
+      return;
+    }
+    setFormError('');
+    setIsSaving(true);
+    savingTitles.current.add(normTitle(title));
     const newAct = {
       id: `act-p-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
       websiteId: website.id,
-      title: taskTitle,
+      title,
       description: `Targeting root-cause traffic decline on ${item.cleanPath}. Action: ${item.suggestedAction}`,
       type: taskType,
       priority: taskPriority,
@@ -78,7 +107,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
       impact: item.priorityLevel === 'critical' ? ('critical' as const) : ('high' as const),
       relatedPageUrl: item.pageUrl,
       relatedKeyword: item.topLosingQueries[0]?.query,
-      month: currentMonth(),
+      month,
       status: 'approved' as const,
       assignedUser: taskAssigned,
       dueDate: taskDueDate,
@@ -87,19 +116,28 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
     };
 
     storage.saveActivity(newAct);
+    setIsSaving(false);
     setIsSaved(true);
     setTimeout(() => {
+      savingTitles.current.delete(normTitle(title));
       setIsSaved(false);
       setShowTaskForm(false);
       onActivityCreated();
     }, 1000);
   };
 
+  const planTitle = (planItem: { title: string }) => `${planItem.title} on ${item.cleanPath}`;
+
   const handleQuickAddPlanItem = (planItem: { title: string; category: string; action: string }) => {
+    const title = planTitle(planItem);
+    const key = normTitle(title);
+    if (savingTitles.current.has(key) || isAlreadyScheduled(title)) return;
+    savingTitles.current.add(key);
+    setScheduledVersion(v => v + 1);
     const newAct = {
       id: `act-plan-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
       websiteId: website.id,
-      title: `${planItem.title} on ${item.cleanPath}`,
+      title,
       description: planItem.action,
       type: (planItem.category === 'CTR Optimization' ? 'ctr_optimization' : 'content_refresh') as ActivityType,
       priority: 'high' as const,
@@ -107,7 +145,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
       impact: 'high' as const,
       relatedPageUrl: item.pageUrl,
       relatedKeyword: item.topLosingQueries[0]?.query,
-      month: currentMonth(),
+      month,
       status: 'approved' as const,
       assignedUser: 'SEO Growth Lead',
       dueDate: addDays(today(), 14),
@@ -116,6 +154,8 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
     };
 
     storage.saveActivity(newAct);
+    savingTitles.current.delete(key);
+    setScheduledVersion(v => v + 1);
     onActivityCreated();
   };
 
@@ -136,18 +176,23 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
   const nonBrandedQueries = item.topLosingQueries.filter(q => !(q as any).isBranded);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 overflow-y-auto">
-      <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-5xl max-h-[92vh] flex flex-col shadow-2xl animate-in zoom-in-95 duration-150">
+    <Modal
+      onClose={onClose}
+      labelledBy={titleId}
+      layout="custom"
+      className="bg-white border border-slate-200 rounded-3xl max-w-5xl shadow-2xl"
+      closeButtonClassName="top-3 right-3 sm:top-4 sm:right-4"
+    >
         
         {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0 bg-slate-50 rounded-t-3xl">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-600">
+        <div className="pl-4 sm:pl-6 pr-14 py-4 border-b border-slate-200 flex items-center justify-between shrink-0 bg-slate-50 rounded-t-3xl">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="hidden sm:block shrink-0 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-600">
               <TrendingDown className="w-5 h-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-slate-900 truncate max-w-lg">{item.cleanPath}</h3>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap min-w-0">
+                <h3 id={titleId} className="text-base font-bold text-slate-900 truncate max-w-full sm:max-w-lg">{item.cleanPath}</h3>
                 <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700 font-bold">
                   {item.pageCategory}
                 </span>
@@ -159,10 +204,10 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                 href={item.pageUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="text-xs text-blue-600 hover:underline flex items-center gap-1 mt-0.5 font-mono"
+                className="text-xs text-blue-600 hover:underline flex items-center gap-1 mt-0.5 font-mono min-w-0"
               >
-                <span>{item.pageUrl}</span>
-                <ExternalLink className="w-3 h-3" />
+                <span className="truncate">{item.pageUrl}</span>
+                <ExternalLink className="w-3 h-3 shrink-0" />
               </a>
               {item.dateRangeLabel && (
                 <div className="text-[10px] text-slate-500 mt-0.5">
@@ -172,16 +217,10 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
               )}
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200 rounded-xl transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
         </div>
 
         {/* Navigation Tabs */}
-        <div className="px-6 border-b border-slate-200 bg-white flex items-center gap-2 shrink-0 overflow-x-auto">
+        <div className="px-4 sm:px-6 border-b border-slate-200 bg-white flex items-center gap-2 shrink-0 overflow-x-auto">
           <button
             onClick={() => setActiveTab('comparison')}
             className={`px-4 py-3 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors whitespace-nowrap ${
@@ -232,7 +271,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 space-y-6 overflow-y-auto flex-1 bg-[#f0f5fa]">
+        <div className="p-4 sm:p-6 space-y-6 overflow-y-auto overscroll-contain flex-1 min-h-0 bg-[#f0f5fa]">
           
           {/* TAB 1: SIDE BY SIDE COMPARISON */}
           {activeTab === 'comparison' && research && (
@@ -605,13 +644,23 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                           <p className="text-xs text-slate-600 leading-relaxed">{plan.action}</p>
                         </div>
 
-                        <button
-                          onClick={() => handleQuickAddPlanItem(plan)}
-                          className="shrink-0 px-3 py-1.5 bg-blue-50 hover:bg-blue-600 border border-blue-200 hover:border-transparent text-blue-700 hover:text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1"
-                        >
-                          <PlusCircle className="w-3.5 h-3.5" />
-                          <span>Schedule Task</span>
-                        </button>
+                        {(() => {
+                          const title = planTitle(plan);
+                          const saving = savingTitles.current.has(normTitle(title));
+                          const scheduled = !saving && isAlreadyScheduled(title);
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => handleQuickAddPlanItem(plan)}
+                              disabled={saving || scheduled}
+                              aria-disabled={saving || scheduled}
+                              className="shrink-0 px-3 py-1.5 bg-blue-50 hover:bg-blue-600 border border-blue-200 hover:border-transparent text-blue-700 hover:text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1 disabled:opacity-60 disabled:pointer-events-none disabled:bg-emerald-50 disabled:text-emerald-700 disabled:border-emerald-200"
+                            >
+                              {scheduled ? <CheckCircle2 className="w-3.5 h-3.5" /> : <PlusCircle className="w-3.5 h-3.5" />}
+                              <span>{saving ? 'Scheduling…' : scheduled ? 'Scheduled' : 'Schedule Task'}</span>
+                            </button>
+                          );
+                        })()}
                       </div>
                     ))}
                   </div>
@@ -640,7 +689,10 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                     <input
                       type="text"
                       value={taskTitle}
-                      onChange={e => setTaskTitle(e.target.value)}
+                      onChange={e => {
+                        setTaskTitle(e.target.value);
+                        setFormError('');
+                      }}
                       className="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                       required
                     />
@@ -697,11 +749,15 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                     />
                   </div>
 
+                  {formError && (
+                    <p role="alert" className="text-xs font-semibold text-rose-700">{formError}</p>
+                  )}
+
                   <div className="flex justify-end gap-2 pt-1">
                     <button
                       type="submit"
-                      disabled={isSaved}
-                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all"
+                      disabled={isSaved || isSaving}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-70 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all"
                     >
                       {isSaved ? (
                         <>
@@ -734,7 +790,6 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
           </button>
         </div>
 
-      </div>
-    </div>
+    </Modal>
   );
 };

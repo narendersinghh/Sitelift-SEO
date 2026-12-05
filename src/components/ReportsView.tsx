@@ -31,6 +31,7 @@ import {
 import { prevMonth, recentMonths, monthLabel, currentMonth } from '../utils/dates';
 import { ReportViewer } from './reports/ReportViewer';
 import { buildReportHtml, buildReportCsv, reportFileBase, reportHeadline } from './reports/reportHtml';
+import { cleanTitle } from './reports/reportShared';
 
 interface ReportsViewProps {
   website: Website;
@@ -275,8 +276,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
                   >
                     <button type="button" onClick={() => setActiveId(rep.id)} className="w-full text-left p-3 pb-1.5 min-w-0">
                       <div className="font-bold text-slate-900 truncate">{monthLabel(rep.month)}</div>
-                      <div className="text-[10px] text-slate-500 truncate" title={rep.title}>
-                        {rep.title}
+                      <div className="text-[10px] text-slate-500 truncate" title={cleanTitle(rep.title)}>
+                        {cleanTitle(rep.title)}
                       </div>
                       <div className="text-[10px] text-slate-500 mt-0.5">
                         Generated {new Date(rep.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}

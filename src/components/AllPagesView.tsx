@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import {
   FileText,
   Search,
@@ -24,8 +24,52 @@ import {
 } from 'lucide-react';
 import { Website, SubmittedPageItem, Activity, ActivityType } from '../types';
 import { storage } from '../services/storage';
-import { addDays, currentMonth, today } from '../utils/dates';
+import { addDays, currentMonth, dataEndDate, today } from '../utils/dates';
 import { fmt, compact, StackCell, PositionCell, th, td } from './ui/metrics';
+import { Modal } from './ui/Modal';
+
+/** "Add Task" from this page creates an on-page optimisation (title, meta, headings, internal links). */
+const ADD_TASK_TYPE: ActivityType = 'title_meta_improvement';
+
+/** One row per query: clicks / impressions summed, CTR = clicks / impressions, position weighted by impressions. */
+interface AggregatedQuery {
+  query: string;
+  isBranded: boolean;
+  clicks: number;
+  impressions: number;
+  ctr: number; // %
+  position: number; // 0 = no data
+}
+
+/** Aggregates a page's daily GSC rows into one row per query over the 28 days ending at the latest data date. */
+const aggregatePageQueries = (websiteId: string, page: SubmittedPageItem) => {
+  const siteRows = storage.getGscQueries(websiteId);
+  const pageRows = siteRows.filter(q => q.pageUrl === page.pageUrl || q.cleanPath === page.cleanPath);
+  const end = dataEndDate(siteRows.map(r => r.date));
+  const start = addDays(end, -27);
+  const acc: Record<string, AggregatedQuery & { pw: number; pi: number }> = {};
+  pageRows.forEach(r => {
+    if (r.date < start || r.date > end) return;
+    const key = r.query.trim().toLowerCase();
+    const a = (acc[key] ||= { query: r.query.trim(), isBranded: false, clicks: 0, impressions: 0, ctr: 0, position: 0, pw: 0, pi: 0 });
+    a.isBranded = a.isBranded || !!r.isBranded;
+    a.clicks += r.clicks || 0;
+    a.impressions += r.impressions || 0;
+    if (r.position > 0) {
+      const w = Math.max(1, r.impressions || 0);
+      a.pw += r.position * w;
+      a.pi += w;
+    }
+  });
+  const rows: AggregatedQuery[] = Object.values(acc)
+    .map(({ pw, pi, ...a }) => ({
+      ...a,
+      ctr: a.impressions > 0 ? (a.clicks / a.impressions) * 100 : 0,
+      position: pi > 0 ? Number((pw / pi).toFixed(1)) : 0
+    }))
+    .sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions);
+  return { rows, start, end, hasRows: pageRows.length > 0 };
+};
 
 /** Statuses that explicitly say a page is NOT in Google's index (only set when URL Inspection data exists). */
 const NOT_INDEXED_STATUSES: string[] = ['crawled_not_indexed', 'discovered_not_indexed', 'excluded_noindex', 'duplicate_no_canonical', 'not_found_404'];
@@ -63,8 +107,8 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
   const [selectedPageForModal, setSelectedPageForModal] = useState<SubmittedPageItem | null>(null);
   const [planTaskTitle, setPlanTaskTitle] = useState('');
   const [planTaskPriority, setPlanTaskPriority] = useState<'critical' | 'high' | 'medium' | 'low'>('high');
-  const [planTaskType, setPlanTaskType] = useState('on_page');
   const [taskAddedToast, setTaskAddedToast] = useState(false);
+  const modalTitleId = useId();
 
   // Fetch submitted pages from storage
   const submittedPages = storage.getSubmittedPages(website.id);
@@ -78,10 +122,13 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
     });
   };
 
+  /** Removes pages: hides them from the list (also after later syncs) and deletes their stored GA4 / GSC rows. */
+  const removePages = (ids: string[]) => storage.bulkDeleteSubmittedPages(website.id, ids);
+
   const handleDeleteSingle = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!window.confirm('Are you sure you want to remove this page?')) return;
-    storage.deleteSubmittedPage(website.id, id);
+    removePages([id]);
     setSelectedPageIds(prev => {
       const next = new Set(prev);
       next.delete(id);
@@ -96,7 +143,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
     const ids: string[] = Array.from(selectedPageIds);
     if (ids.length === 0) return;
     if (!window.confirm(`Are you sure you want to delete ${ids.length} selected pages?`)) return;
-    storage.bulkDeleteSubmittedPages(website.id, ids);
+    removePages(ids);
     setSelectedPageIds(new Set());
     setDataVersion(v => v + 1);
     setFeedbackToast(`Successfully deleted ${ids.length} pages`);
@@ -228,7 +275,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
       websiteId: website.id,
       title: planTaskTitle.trim(),
       description: `Target URL: ${selectedPageForModal.cleanPath}\nStatus: ${selectedPageForModal.indexStatusLabel}\nPriority: ${planTaskPriority}\nCategory: ${selectedPageForModal.category}`,
-      type: planTaskType as ActivityType,
+      type: ADD_TASK_TYPE,
       priority: planTaskPriority,
       status: 'approved',
       effort: 'medium',
@@ -464,6 +511,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
               onClick={() => setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc')}
               className="p-2 bg-white hover:bg-slate-50 border border-slate-300 rounded-xl text-slate-600 hover:text-slate-900 transition-colors shadow-xs"
               title="Toggle sort direction"
+              aria-label={`Sort direction: ${sortDirection === 'asc' ? 'ascending' : 'descending'}. Click to reverse.`}
             >
               <ArrowUpDown className="w-4 h-4" />
             </button>
@@ -532,6 +580,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                       }
                     }}
                     className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                    aria-label="Select all pages on this page of results"
                   />
                 </th>
                 <th className={th}>Page</th>
@@ -690,18 +739,23 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
 
       {/* Research & Plan Detail Modal for Submitted Pages */}
       {selectedPageForModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl animate-in zoom-in-95 duration-150">
+        <Modal
+          onClose={() => setSelectedPageForModal(null)}
+          labelledBy={modalTitleId}
+          layout="custom"
+          className="bg-white border border-slate-200 rounded-2xl max-w-4xl shadow-2xl"
+          closeButtonClassName="top-3 right-3 sm:top-4 sm:right-4"
+        >
             
             {/* Header */}
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0 bg-slate-50">
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-600">
+            <div className="pl-4 sm:pl-6 pr-14 py-4 border-b border-slate-200 flex items-center justify-between shrink-0 bg-slate-50">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="hidden sm:block shrink-0 p-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-600">
                   <FileText className="w-5 h-5" />
                 </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-bold text-slate-900 truncate max-w-lg">{selectedPageForModal.cleanPath}</h3>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap min-w-0">
+                    <h3 id={modalTitleId} className="text-base font-bold text-slate-900 truncate max-w-full sm:max-w-lg">{selectedPageForModal.cleanPath}</h3>
                     <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-800 font-semibold border border-slate-300">
                       {selectedPageForModal.category}
                     </span>
@@ -715,23 +769,17 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                     href={selectedPageForModal.pageUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-xs text-blue-600 hover:underline flex items-center gap-1 mt-0.5 font-mono"
+                    className="text-xs text-blue-600 hover:underline flex items-center gap-1 mt-0.5 font-mono min-w-0"
                   >
-                    <span>{selectedPageForModal.pageUrl}</span>
-                    <ExternalLink className="w-3 h-3" />
+                    <span className="truncate">{selectedPageForModal.pageUrl}</span>
+                    <ExternalLink className="w-3 h-3 shrink-0" />
                   </a>
                 </div>
               </div>
-              <button
-                onClick={() => setSelectedPageForModal(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200 rounded-xl transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
             </div>
 
             {/* Modal Body */}
-            <div className="p-6 overflow-y-auto space-y-6">
+            <div className="p-4 sm:p-6 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-6">
               
               {/* Metrics Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -833,21 +881,25 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                 {/* Google Search Console Queries */}
                 <div>
                   {(() => {
-                    const liveGscQueries = storage.getGscQueries(website.id).filter(q => 
-                      q.pageUrl === selectedPageForModal.pageUrl || 
-                      q.cleanPath === selectedPageForModal.cleanPath
-                    );
-                    const queriesToShow = liveGscQueries.length > 0 ? liveGscQueries : selectedPageForModal.topQueries;
+                    const agg = aggregatePageQueries(website.id, selectedPageForModal);
+                    // Pages kept only as a stored list (no daily rows) fall back to their saved top queries.
+                    const queriesToShow: AggregatedQuery[] = agg.hasRows
+                      ? agg.rows
+                      : selectedPageForModal.topQueries.map(q => ({ ...q, isBranded: !!q.isBranded }));
 
                     return (
                       <div>
-                        <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2 flex items-center justify-between">
+                        <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2 flex items-center justify-between gap-2 flex-wrap">
                           <span>Discovered Ranking Queries ({queriesToShow.length})</span>
-                          <span className="text-[10px] text-slate-500 font-normal">Source: Google Search Console</span>
+                          <span className="text-[10px] text-slate-500 font-normal normal-case tracking-normal">
+                            Source: Google Search Console{agg.hasRows ? ` · last 28 days (${agg.start} to ${agg.end})` : ''}
+                          </span>
                         </h4>
                         {queriesToShow.length === 0 ? (
                           <div className="p-6 bg-slate-50 border border-slate-200 rounded-xl text-center text-xs text-slate-500">
-                            No query ranking data recorded for this URL in GSC yet.
+                            {agg.hasRows
+                              ? `No Search Console queries for this URL between ${agg.start} and ${agg.end}.`
+                              : 'No query ranking data recorded for this URL in GSC yet.'}
                           </div>
                         ) : (
                           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
@@ -861,8 +913,8 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100">
-                                {queriesToShow.map((q, qIdx) => (
-                                  <tr key={qIdx} className="hover:bg-slate-50">
+                                {queriesToShow.map(q => (
+                                  <tr key={q.query} className="hover:bg-slate-50">
                                     <td className={`${td} max-w-0 w-full`}>
                                       <div className="flex items-center gap-1.5 min-w-0">
                                         <span className="font-bold text-slate-900 truncate" title={q.query}>{q.query}</span>
@@ -950,8 +1002,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
               </button>
             </div>
 
-          </div>
-        </div>
+        </Modal>
       )}
 
     </div>

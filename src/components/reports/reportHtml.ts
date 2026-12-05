@@ -3,6 +3,7 @@ import { fmt, signed, compact } from '../ui/metrics';
 import { sectionLabel } from '../../services/reportGenerator';
 import {
   esc,
+  cleanReport,
   resolveMeta,
   kpiCards,
   dataNotes,
@@ -27,7 +28,7 @@ const change = (cur: number, prev: number, d = 0, opts: { pct?: boolean; suffix?
   return `<div class="num">${fmt(cur, d)}${opts.suffix || ''}</div><div class="sub">${fmt(prev, d)}${opts.suffix || ''} → <b class="${toneCls(toneOf(diff))}">${delta}</b></div>`;
 };
 const position = (cur: number, prev: number) => {
-  if (!cur) return '<div class="num muted">—</div>';
+  if (!cur) return '<div class="num muted">n/a</div>';
   const t = positionChangeText(cur, prev);
   const g = prev ? prev - cur : 0;
   return `<div class="num">${fmt(cur, 1)}</div>${prev ? `<div class="sub">was ${fmt(prev, 1)} <b class="${toneCls(toneOf(g))}">${t}</b></div>` : '<div class="sub">new</div>'}`;
@@ -106,7 +107,7 @@ const sectionBody = (id: ReportSectionId, r: MonthlyReport, color: string): stri
       const split =
         b && total > 0
           ? `<div class="split"><div><div class="kpi-l">Non-branded clicks</div><div class="kpi-v">${fmt(b.nonBranded.clicks)}</div><div class="kpi-s">${fmt((b.nonBranded.clicks / total) * 100, 0)}% of clicks · was ${fmt(b.nonBranded.prevClicks)}</div></div><div><div class="kpi-l">Branded clicks</div><div class="kpi-v">${fmt(b.branded.clicks)}</div><div class="kpi-s">${fmt((b.branded.clicks / total) * 100, 0)}% of clicks · was ${fmt(b.branded.prevClicks)}</div></div></div>
-             <p class="caption">Branded = the query contains ${s.dataStatus.brandTerms.map(t => `“${esc(t)}”`).join(', ') || 'a brand term'}.</p>`
+             <p class="caption">Branded = the query contains ${(s.dataStatus.brandTerms || []).map(t => `“${esc(t)}”`).join(', ') || 'a brand term'}.</p>`
           : '';
       const hasBrand = s.topBrandedQueries.length > 0;
       return hasBrand
@@ -199,7 +200,8 @@ const sectionBody = (id: ReportSectionId, r: MonthlyReport, color: string): stri
 /* ------------------------------------------------------------------ */
 /* Full document                                                       */
 /* ------------------------------------------------------------------ */
-export const buildReportHtml = (report: MonthlyReport, website: Website, company: CompanyProfile): string => {
+export const buildReportHtml = (raw: MonthlyReport, website: Website, company: CompanyProfile): string => {
+  const report = cleanReport(raw);
   const m = resolveMeta(report, website, company);
   const c = m.color;
   const s = report.snapshotData;
@@ -222,7 +224,7 @@ export const buildReportHtml = (report: MonthlyReport, website: Website, company
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(`${m.clientName} — ${report.title}`)}</title>
+<title>${esc(`${m.clientName}: ${report.title}`)}</title>
 <style>
   :root { --brand: ${c}; --brand-soft: ${tint(c, 0.92)}; --brand-mid: ${tint(c, 0.75)}; }
   * { box-sizing: border-box; }
@@ -347,7 +349,7 @@ export const buildReportHtml = (report: MonthlyReport, website: Website, company
   </div>
   <div class="cover-meta">
     <div><div class="k">Prepared for</div><div class="v">${esc(m.clientName)}</div></div>
-    <div><div class="k">Prepared by</div><div class="v">${esc([m.preparedBy, company.name].filter(Boolean).join(', ') || '—')}</div></div>
+    <div><div class="k">Prepared by</div><div class="v">${esc([m.preparedBy, company.name].filter(Boolean).join(', ') || 'Not set')}</div></div>
     <div><div class="k">Generated</div><div class="v">${esc(m.generated)}</div></div>
   </div>
 </section>
@@ -368,7 +370,8 @@ const csvCell = (v: unknown) => {
   if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // neutralise spreadsheet formulas
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
-export const buildReportCsv = (report: MonthlyReport, website: Website): string => {
+export const buildReportCsv = (raw: MonthlyReport, website: Website): string => {
+  const report = cleanReport(raw);
   const s = report.snapshotData;
   const out: unknown[][] = [];
   const block = (title: string, head: string[], rows: unknown[][]) => {

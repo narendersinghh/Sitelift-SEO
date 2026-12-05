@@ -7,7 +7,7 @@ const round = (n: number, d = 0) => {
   return Math.round((n + Number.EPSILON) * f) / f;
 };
 export const fmt = (n: number | null | undefined, d = 0) =>
-  n === null || n === undefined || Number.isNaN(n) ? '—' : round(n, d).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: 0 });
+  n === null || n === undefined || Number.isNaN(n) ? 'n/a' : round(n, d).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: 0 });
 export const compact = (n: number) => (Math.abs(n) >= 1e6 ? round(n / 1e6, 1) + 'M' : Math.abs(n) >= 1e4 ? round(n / 1e3, 1) + 'K' : fmt(n));
 /** "+12", "−3", "0" with a real minus sign; `suffix` e.g. "%". */
 export const signed = (n: number, d = 0, suffix = '') => {
@@ -45,7 +45,7 @@ export const ChangeCell: React.FC<{
 
 /** Search position: lower is better. Shows "8.2" and "was 8.6 · ▲0.4". */
 export const PositionCell: React.FC<{ cur: number; prev?: number | null }> = ({ cur, prev }) => {
-  if (!cur) return <div className="text-right text-slate-400 font-mono">—</div>;
+  if (!cur) return <div className="text-right text-slate-400 font-mono">n/a</div>;
   const has = prev !== null && prev !== undefined && prev > 0;
   const gain = has ? round((prev as number) - cur, 1) : 0;
   return (

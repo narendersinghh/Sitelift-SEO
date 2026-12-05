@@ -6,6 +6,7 @@ import { Website, DecliningPageItem, NavTab } from './types';
 import { storage } from './services/storage';
 import { initAutomationRunner } from './services/automationRunner';
 import { getCurrentRoute, navigateToRoute } from './utils/router';
+import { SaveIndicator } from './components/ui/SaveIndicator';
 import { CheckCircle2, AlertCircle, Globe, Loader2 } from 'lucide-react';
 // Screens load on demand so the first page opens faster.
 const OptimizationPipelineView = lazy(() => import('./components/OptimizationPipelineView').then(m => ({ default: m.OptimizationPipelineView })));
@@ -318,6 +319,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
           {activeTab === 'deployment' && <UpdatesView />}
           </Suspense>
         </main>
+        <SaveIndicator />
 
         {/* Declining Page Deep Diagnosis & Action Planning Modal */}
         {selectedDecliningItem && activeWebsite && (

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId } from 'react';
 import {
   KeyRound,
   Plus,
@@ -27,6 +27,64 @@ import { th, td } from './ui/metrics';
 import { checkKeywordRanks } from '../services/rankTracker';
 import { KeywordResearchModal } from './KeywordResearchModal';
 import { ALL_COUNTRIES, ALL_TIMEZONES } from '../data/geoConstants';
+import { Modal } from './ui/Modal';
+
+/** Case- and whitespace-insensitive keyword text. */
+const normKeyword = (k: string) => k.trim().replace(/\s+/g, ' ').toLowerCase();
+/** A keyword is a duplicate when site + text + country + device match. */
+const keywordKey = (websiteId: string, keyword: string, country?: string, device?: string) =>
+  [websiteId, normKeyword(keyword), (country || 'IN').toUpperCase(), device || 'mobile'].join('|');
+
+/**
+ * Minimal RFC 4180 CSV parser: commas and newlines inside double quotes, doubled quotes ("") as a
+ * literal quote, CRLF or LF line endings. Returns trimmed cells; blank lines are dropped.
+ */
+const parseCsv = (text: string): string[][] => {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+  const src = text.replace(/^\uFEFF/, '');
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      // A quote only opens a quoted field at the start of a cell (ignoring leading spaces).
+      if (cell.trim() === '') {
+        cell = '';
+        inQuotes = true;
+      } else {
+        cell += ch;
+      }
+    } else if (ch === ',') {
+      row.push(cell.trim());
+      cell = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && src[i + 1] === '\n') i++;
+      row.push(cell.trim());
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  row.push(cell.trim());
+  rows.push(row);
+  return rows.filter(r => r.some(c => c !== ''));
+};
+
+const HEADER_FIRST_CELLS = new Set(['keyword', 'keywords', 'query']);
 
 interface KeywordsViewProps {
   website: Website;
@@ -74,6 +132,11 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
   const [csvText, setCsvText] = useState('');
   const [csvDefaultCountry, setCsvDefaultCountry] = useState('IN');
   const [csvDefaultDevice, setCsvDefaultDevice] = useState<'desktop' | 'mobile'>('mobile');
+  const [addError, setAddError] = useState('');
+  const [csvError, setCsvError] = useState('');
+  const addTitleId = useId();
+  const csvTitleId = useId();
+  const gscTitleId = useId();
 
   // GSC Metrics for Import
   const gscMetrics = storage.getGscMetrics(website.id);
@@ -92,6 +155,14 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       return next;
     });
   };
+
+  const showToast = (msg: string) => {
+    setKeywordActionToast(msg);
+    setTimeout(() => setKeywordActionToast(null), 4000);
+  };
+
+  /** Keys of every keyword already tracked for this site. */
+  const existingKeys = () => new Set(storage.getKeywords(website.id).map(k => keywordKey(website.id, k.keyword, k.country, k.device)));
 
   const handleBulkDeleteKeywords = () => {
     const ids: string[] = Array.from(selectedKeywordIds);
@@ -141,13 +212,18 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
   const handleAddKeyword = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newKeyword.trim()) return;
+    if (existingKeys().has(keywordKey(website.id, newKeyword, newCountry, newDevice))) {
+      setAddError(`"${newKeyword.trim()}" is already tracked for ${newCountry} · ${newDevice}.`);
+      return;
+    }
+    setAddError('');
 
-    const isBranded = website.brandTerms.some(b => newKeyword.toLowerCase().includes(b.toLowerCase()));
+    const isBranded = (website.brandTerms || []).some(b => newKeyword.toLowerCase().includes(b.toLowerCase()));
 
     const kw: Keyword = {
       id: `kw-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
       websiteId: website.id,
-      keyword: newKeyword.trim(),
+      keyword: newKeyword.trim().replace(/\s+/g, ' '),
       targetUrl: newTargetUrl.trim(),
       priority: newPriority,
       category: newCategory,
@@ -174,19 +250,31 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
   // CSV Import Handler
   const handleCsvImport = (e: React.FormEvent) => {
     e.preventDefault();
-    const lines = csvText.split('\n').filter(l => l.trim().length > 0);
+    const rows = parseCsv(csvText);
+    if (rows.length && HEADER_FIRST_CELLS.has(normKeyword(rows[0][0] || ''))) rows.shift();
 
-    lines.forEach(line => {
-      const parts = line.split(',').map(p => p.trim());
-      if (!parts[0]) return;
+    const seen = existingKeys();
+    const country = csvDefaultCountry || 'IN';
+    const device = csvDefaultDevice || 'mobile';
+    let added = 0;
+    let skipped = 0;
 
-      const kwText = parts[0];
+    rows.forEach((parts, idx) => {
+      const kwText = (parts[0] || '').replace(/\s+/g, ' ').trim();
+      if (!kwText) return;
+      const key = keywordKey(website.id, kwText, country, device);
+      if (seen.has(key)) {
+        skipped++;
+        return;
+      }
+      seen.add(key);
+
       const targetUrl = parts[1] || `https://${website.domain}/`;
       const cat = parts[2] || 'Commercial';
-      const isBranded = website.brandTerms.some(b => kwText.toLowerCase().includes(b.toLowerCase()));
+      const isBranded = (website.brandTerms || []).some(b => kwText.toLowerCase().includes(b.toLowerCase()));
 
       const kw: Keyword = {
-        id: `kw-csv-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`,
+        id: `kw-csv-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 6)}`,
         websiteId: website.id,
         keyword: kwText,
         targetUrl,
@@ -194,9 +282,9 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
         category: cat,
         intent: 'informational',
         tags: ['csv-import'],
-        country: csvDefaultCountry || 'IN',
+        country,
         language: 'en',
-        device: csvDefaultDevice || 'mobile',
+        device,
         status: 'active',
         isBranded,
         currentRank: null,
@@ -207,20 +295,31 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       };
 
       storage.saveKeyword(kw);
+      added++;
     });
 
+    if (added === 0 && skipped === 0) {
+      setCsvError('No keywords found. Put one keyword per line (keyword, target_url, category).');
+      return;
+    }
+    setCsvError('');
     setCsvText('');
     setShowCsvModal(false);
     refreshList();
+    showToast(`Imported ${added} keyword${added === 1 ? '' : 's'}${skipped ? `, skipped ${skipped} duplicate${skipped === 1 ? '' : 's'}` : ''}.`);
   };
 
   // Quick import from GSC query
   const handleImportGscQuery = (query: string) => {
-    const isBranded = website.brandTerms.some(b => query.toLowerCase().includes(b.toLowerCase()));
+    if (existingKeys().has(keywordKey(website.id, query, 'IN', 'mobile'))) {
+      showToast(`"${query}" is already tracked (IN · mobile); skipped.`);
+      return;
+    }
+    const isBranded = (website.brandTerms || []).some(b => query.toLowerCase().includes(b.toLowerCase()));
     const kw: Keyword = {
       id: `kw-gsc-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
       websiteId: website.id,
-      keyword: query,
+      keyword: query.trim().replace(/\s+/g, ' '),
       targetUrl: `https://${website.domain}/`,
       priority: 'high',
       category: isBranded ? 'Brand' : 'Commercial',
@@ -271,7 +370,15 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
   };
 
   const handleDeleteKeyword = (id: string) => {
+    const kw = keywords.find(k => k.id === id);
+    if (!window.confirm(`Stop tracking "${kw?.keyword || 'this keyword'}"? Its rank history will be deleted too.`)) return;
     storage.deleteKeyword(id);
+    setSelectedKeywordIds(prev => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
     refreshList();
   };
 
@@ -323,7 +430,10 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
           </button>
 
           <button
-            onClick={() => setShowCsvModal(true)}
+            onClick={() => {
+              setCsvError('');
+              setShowCsvModal(true);
+            }}
             className="flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-xl text-xs font-bold shadow-xs transition-all"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-slate-500" />
@@ -335,6 +445,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
               setNewKeyword('');
               setNewCountry('IN');
               setNewDevice('mobile');
+              setAddError('');
               setShowAddModal(true);
             }}
             className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-xl text-xs font-bold text-white shadow-xs transition-all"
@@ -636,6 +747,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                         }
                       }}
                       className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      aria-label="Select all listed keywords"
                     />
                   </th>
                   <th className={th}>Keyword</th>
@@ -722,9 +834,14 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
 
       {/* Add Keyword Modal */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 text-slate-800">
-            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+        <Modal
+          onClose={() => setShowAddModal(false)}
+          labelledBy={addTitleId}
+          className="bg-white border border-slate-200 rounded-2xl max-w-lg shadow-2xl text-slate-800"
+          bodyClassName="p-4 sm:p-6 space-y-4"
+          closeButtonClassName="top-2.5 right-2.5 sm:top-4 sm:right-4"
+        >
+            <h3 id={addTitleId} className="pr-10 text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
               <KeyRound className="w-4 h-4 text-blue-600" />
               Add Keyword to Track
             </h3>
@@ -736,7 +853,12 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                   type="text"
                   placeholder="e.g. enterprise project management software"
                   value={newKeyword}
-                  onChange={e => setNewKeyword(e.target.value)}
+                  onChange={e => {
+                    setNewKeyword(e.target.value);
+                    setAddError('');
+                  }}
+                  data-autofocus
+                  aria-invalid={!!addError}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none"
                   required
                 />
@@ -758,7 +880,10 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                   <label className="block text-slate-700 font-semibold mb-1">Target Country (All Countries)</label>
                   <select
                     value={newCountry}
-                    onChange={e => setNewCountry(e.target.value)}
+                    onChange={e => {
+                      setNewCountry(e.target.value);
+                      setAddError('');
+                    }}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 focus:border-blue-500 focus:outline-none"
                   >
                     {ALL_COUNTRIES.map(c => (
@@ -773,7 +898,10 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                   <label className="block text-slate-700 font-semibold mb-1">Target Device</label>
                   <select
                     value={newDevice}
-                    onChange={e => setNewDevice(e.target.value as any)}
+                    onChange={e => {
+                      setNewDevice(e.target.value as any);
+                      setAddError('');
+                    }}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 focus:border-blue-500 focus:outline-none"
                   >
                     <option value="mobile">Mobile (Smartphone Crawler)</option>
@@ -837,6 +965,10 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                 />
               </div>
 
+              {addError && (
+                <p role="alert" className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 font-semibold">{addError}</p>
+              )}
+
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
                 <button
                   type="button"
@@ -853,20 +985,25 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* CSV Import Modal */}
       {showCsvModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 text-slate-800">
-            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+        <Modal
+          onClose={() => setShowCsvModal(false)}
+          labelledBy={csvTitleId}
+          className="bg-white border border-slate-200 rounded-2xl max-w-lg shadow-2xl text-slate-800"
+          bodyClassName="p-4 sm:p-6 space-y-4"
+          closeButtonClassName="top-2.5 right-2.5 sm:top-4 sm:right-4"
+        >
+            <h3 id={csvTitleId} className="pr-10 text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
               <FileSpreadsheet className="w-4 h-4 text-blue-600" />
               Bulk CSV Keyword Import
             </h3>
             <p className="text-xs text-slate-500">
-              Paste rows in format: <code className="text-blue-600 font-mono font-bold bg-blue-50 px-1 py-0.5 rounded">keyword, target_url, category</code>
+              Paste rows in format: <code className="text-blue-600 font-mono font-bold bg-blue-50 px-1 py-0.5 rounded">keyword, target_url, category</code>.
+              A header row is skipped; wrap values containing commas in double quotes. Keywords already tracked for the chosen country and device are skipped.
             </p>
 
             <div className="grid grid-cols-2 gap-3 text-xs">
@@ -900,12 +1037,21 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
             <form onSubmit={handleCsvImport} className="space-y-3">
               <textarea
                 value={csvText}
-                onChange={e => setCsvText(e.target.value)}
+                onChange={e => {
+                  setCsvText(e.target.value);
+                  setCsvError('');
+                }}
+                aria-label="CSV rows"
+                aria-invalid={!!csvError}
                 placeholder={`best task management tools, https://${website.domain}/features/tasks, Commercial\nhow to organize agile sprints, https://${website.domain}/blog/sprints, Informational`}
                 rows={6}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none"
                 required
               />
+
+              {csvError && (
+                <p role="alert" className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 font-semibold">{csvError}</p>
+              )}
 
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
                 <button
@@ -923,25 +1069,23 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* GSC Query Importer Modal */}
       {showGscImportModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 text-slate-800">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-amber-500" />
+        <Modal
+          onClose={() => setShowGscImportModal(false)}
+          labelledBy={gscTitleId}
+          className="bg-white border border-slate-200 rounded-2xl max-w-lg shadow-2xl text-slate-800"
+          bodyClassName="p-4 sm:p-6 space-y-4"
+          closeButtonClassName="top-2.5 right-2.5 sm:top-4 sm:right-4"
+        >
+            <div className="flex items-center justify-between pr-10">
+              <h3 id={gscTitleId} className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
                 Import High-Impression Search Console Queries
               </h3>
-              <button
-                onClick={() => setShowGscImportModal(false)}
-                className="text-xs text-slate-400 hover:text-slate-600 font-semibold"
-              >
-                Close
-              </button>
             </div>
 
             <p className="text-xs text-slate-500">
@@ -950,7 +1094,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
 
             <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
               {topGscQueries.map((query, idx) => {
-                const isTracked = keywords.some(k => k.keyword.toLowerCase() === query.toLowerCase());
+                const isTracked = keywords.some(k => keywordKey(website.id, k.keyword, k.country, k.device) === keywordKey(website.id, query, 'IN', 'mobile'));
                 return (
                   <div
                     key={idx}
@@ -971,8 +1115,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                 );
               })}
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* Keyword Research & Rank Drop Analysis Modal */}

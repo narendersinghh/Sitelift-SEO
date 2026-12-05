@@ -57,6 +57,14 @@ const initialSettingsTab = (): TabType => {
   return q.get('section') === 'company' ? 'company' : 'google';
 };
 
+/** Allowed retention window for every data type (days). */
+const RETENTION_MIN = 30;
+const RETENTION_MAX = 1095;
+const retentionError = (v: number): string =>
+  !Number.isFinite(v) || !Number.isInteger(v) || v < RETENTION_MIN || v > RETENTION_MAX
+    ? `Enter a whole number of days between ${RETENTION_MIN} and ${RETENTION_MAX}.`
+    : '';
+
 export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
   const [activeTab, setActiveTab] = useState<TabType>(initialSettingsTab);
   const [company, setCompany] = useState<CompanyProfile>(() => storage.getCompanyProfile());
@@ -148,7 +156,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
       if (!result) {
         setAutomationResult({ ok: true, title: 'Already running', lines: ['An automation cycle is already in progress. Try again in a moment.'] });
       } else {
-        setAutomationResult({ ok: result.success, title: result.message, lines: result.tasksRun });
+        setAutomationResult({
+          ok: result.success,
+          title: result.message,
+          lines: [...result.tasksRun, ...(result.errors || []).map(e => `Failed — ${e}`), ...(result.skipped || []).map(e => `Skipped — ${e}`)]
+        });
         if (result.success) setSavedMessage('Automation cycle finished.');
       }
       onRefresh();
@@ -174,6 +186,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
 
   const handleSave = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+
+    if ([dailyMetricsDays, gscQueryDays, rankSnapshotDays, syncLogsDays].some(v => retentionError(v))) {
+      setActiveTab('retention');
+      setSavedMessage('');
+      setErrorMessage(`Not saved: data retention must be between ${RETENTION_MIN} and ${RETENTION_MAX} days for every data type.`);
+      return;
+    }
+    setErrorMessage('');
 
     const updatedAiSettings: AiSettings = {
       enabled: aiEnabled,
@@ -234,7 +254,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `sitelift-config-backup-${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `sitelift-settings-${new Date().toISOString().split('T')[0]}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -447,6 +467,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                     <button
                       type="button"
                       onClick={() => setShowSerpKey(!showSerpKey)}
+                      aria-label={showSerpKey ? 'Hide SERP API key' : 'Show SERP API key'}
+                      aria-pressed={showSerpKey}
                       className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
                     >
                       {showSerpKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -619,6 +641,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <button
                     type="button"
                     onClick={() => setShowApiKey(!showApiKey)}
+                    aria-label={showApiKey ? 'Hide AI API key' : 'Show AI API key'}
+                    aria-pressed={showApiKey}
                     className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
                   >
                     {showApiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -748,7 +772,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
               <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
                   <Sparkles className="w-3.5 h-3.5 text-purple-600" />
-                  <span>AI Diagnostics & Anomaly</span>
+                  <span>Insights & Anomalies</span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">Flags CTR decay, traffic drops and keyword losses as insights.</p>
                 <span className="inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">Auto Scheduled</span>
@@ -805,7 +829,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
             </div>
 
             <div className="pt-3 border-t border-slate-100 text-[11px] text-slate-500 leading-relaxed">
-              <strong className="text-slate-700">How scheduling works:</strong> Sitelift runs these jobs automatically the first time a signed-in team member opens the app each day (and at most once every 20 hours). Use <em>Run Automation Now</em> to refresh immediately. No server cron job is needed.
+              <strong className="text-slate-700">How scheduling works:</strong> Sitelift runs these jobs in the browser while a signed-in team member has the app open — at most once a day (every 20 hours or after the date changes). Nothing runs while no one has Sitelift open; a server-side scheduler is on the roadmap. Use <em>Run Automation Now</em> to refresh immediately.
             </div>
           </div>
         </div>
@@ -823,60 +847,104 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
               Data Retention Policies
             </div>
             <p className="text-xs text-slate-600">
-              Keep database size lightweight on shared hosting. The daily cron job automatically purges raw granular metrics older than these limits while preserving monthly aggregate snapshots.
+              Keep database size lightweight on shared hosting. The daily automation run deletes granular rows older than these limits. Each value must be between {RETENTION_MIN} and {RETENTION_MAX} days.
             </p>
 
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs pt-2">
               <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                <label className="block text-slate-700 mb-1 font-bold">Daily Page Metrics</label>
+                <label htmlFor="retention-dailyMetricsDays" className="block text-slate-700 mb-1 font-bold">Daily Page Metrics</label>
                 <div className="flex items-center gap-1.5">
                   <input
+                    id="retention-dailyMetricsDays"
                     type="number"
-                    value={dailyMetricsDays}
-                    onChange={e => setDailyMetricsDays(Number(e.target.value))}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-900 font-mono font-bold"
+                    min={RETENTION_MIN}
+                    max={RETENTION_MAX}
+                    step={1}
+                    value={Number.isFinite(dailyMetricsDays) ? dailyMetricsDays : ''}
+                    onChange={e => setDailyMetricsDays(e.target.value === '' ? NaN : Number(e.target.value))}
+                    aria-invalid={!!retentionError(dailyMetricsDays)}
+                    aria-describedby={retentionError(dailyMetricsDays) ? 'retention-dailyMetricsDays-error' : undefined}
+                    className={`w-full px-2.5 py-1.5 bg-white border rounded-lg text-slate-900 font-mono font-bold ${retentionError(dailyMetricsDays) ? 'border-rose-400' : 'border-slate-300'}`}
                   />
                   <span className="text-slate-500 font-medium">days</span>
                 </div>
+                {retentionError(dailyMetricsDays) && (
+                  <p id="retention-dailyMetricsDays-error" className="text-[11px] text-rose-600 mt-1 font-medium">
+                    {retentionError(dailyMetricsDays)}
+                  </p>
+                )}
               </div>
 
               <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                <label className="block text-slate-700 mb-1 font-bold">GSC Search Queries</label>
+                <label htmlFor="retention-gscQueryDays" className="block text-slate-700 mb-1 font-bold">GSC Search Queries</label>
                 <div className="flex items-center gap-1.5">
                   <input
+                    id="retention-gscQueryDays"
                     type="number"
-                    value={gscQueryDays}
-                    onChange={e => setGscQueryDays(Number(e.target.value))}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-900 font-mono font-bold"
+                    min={RETENTION_MIN}
+                    max={RETENTION_MAX}
+                    step={1}
+                    value={Number.isFinite(gscQueryDays) ? gscQueryDays : ''}
+                    onChange={e => setGscQueryDays(e.target.value === '' ? NaN : Number(e.target.value))}
+                    aria-invalid={!!retentionError(gscQueryDays)}
+                    aria-describedby={retentionError(gscQueryDays) ? 'retention-gscQueryDays-error' : undefined}
+                    className={`w-full px-2.5 py-1.5 bg-white border rounded-lg text-slate-900 font-mono font-bold ${retentionError(gscQueryDays) ? 'border-rose-400' : 'border-slate-300'}`}
                   />
                   <span className="text-slate-500 font-medium">days</span>
                 </div>
+                {retentionError(gscQueryDays) && (
+                  <p id="retention-gscQueryDays-error" className="text-[11px] text-rose-600 mt-1 font-medium">
+                    {retentionError(gscQueryDays)}
+                  </p>
+                )}
               </div>
 
               <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                <label className="block text-slate-700 mb-1 font-bold">SERP Rank Snapshots</label>
+                <label htmlFor="retention-rankSnapshotDays" className="block text-slate-700 mb-1 font-bold">SERP Rank Snapshots</label>
                 <div className="flex items-center gap-1.5">
                   <input
+                    id="retention-rankSnapshotDays"
                     type="number"
-                    value={rankSnapshotDays}
-                    onChange={e => setRankSnapshotDays(Number(e.target.value))}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-900 font-mono font-bold"
+                    min={RETENTION_MIN}
+                    max={RETENTION_MAX}
+                    step={1}
+                    value={Number.isFinite(rankSnapshotDays) ? rankSnapshotDays : ''}
+                    onChange={e => setRankSnapshotDays(e.target.value === '' ? NaN : Number(e.target.value))}
+                    aria-invalid={!!retentionError(rankSnapshotDays)}
+                    aria-describedby={retentionError(rankSnapshotDays) ? 'retention-rankSnapshotDays-error' : undefined}
+                    className={`w-full px-2.5 py-1.5 bg-white border rounded-lg text-slate-900 font-mono font-bold ${retentionError(rankSnapshotDays) ? 'border-rose-400' : 'border-slate-300'}`}
                   />
                   <span className="text-slate-500 font-medium">days</span>
                 </div>
+                {retentionError(rankSnapshotDays) && (
+                  <p id="retention-rankSnapshotDays-error" className="text-[11px] text-rose-600 mt-1 font-medium">
+                    {retentionError(rankSnapshotDays)}
+                  </p>
+                )}
               </div>
 
               <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                <label className="block text-slate-700 mb-1 font-bold">Sync & Cron Logs</label>
+                <label htmlFor="retention-syncLogsDays" className="block text-slate-700 mb-1 font-bold">Sync & Cron Logs</label>
                 <div className="flex items-center gap-1.5">
                   <input
+                    id="retention-syncLogsDays"
                     type="number"
-                    value={syncLogsDays}
-                    onChange={e => setSyncLogsDays(Number(e.target.value))}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-slate-900 font-mono font-bold"
+                    min={RETENTION_MIN}
+                    max={RETENTION_MAX}
+                    step={1}
+                    value={Number.isFinite(syncLogsDays) ? syncLogsDays : ''}
+                    onChange={e => setSyncLogsDays(e.target.value === '' ? NaN : Number(e.target.value))}
+                    aria-invalid={!!retentionError(syncLogsDays)}
+                    aria-describedby={retentionError(syncLogsDays) ? 'retention-syncLogsDays-error' : undefined}
+                    className={`w-full px-2.5 py-1.5 bg-white border rounded-lg text-slate-900 font-mono font-bold ${retentionError(syncLogsDays) ? 'border-rose-400' : 'border-slate-300'}`}
                   />
                   <span className="text-slate-500 font-medium">days</span>
                 </div>
+                {retentionError(syncLogsDays) && (
+                  <p id="retention-syncLogsDays-error" className="text-[11px] text-rose-600 mt-1 font-medium">
+                    {retentionError(syncLogsDays)}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -933,10 +1001,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-2 text-blue-900 font-bold">
                     <Download className="w-4 h-4 text-blue-700" />
-                    <span>Backup Settings JSON</span>
+                    <span>Export Settings (JSON)</span>
                   </div>
                   <p className="text-[11px] text-slate-600 leading-relaxed">
-                    Download a JSON backup of your current application settings, retention policies, and API configurations.
+                    Downloads a reference copy of the app name, timezone, retention periods and AI provider/model (no API keys). It is not a full backup and can't be imported back.
                   </p>
                 </div>
                 <button
@@ -944,7 +1012,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   onClick={handleExportConfig}
                   className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold transition shadow-xs"
                 >
-                  Export Backup JSON
+                  Export settings
                 </button>
               </div>
 

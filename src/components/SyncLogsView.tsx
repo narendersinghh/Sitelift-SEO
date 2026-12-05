@@ -1,22 +1,8 @@
 import React, { useState } from 'react';
-import {
-  Clock,
-  CheckCircle2,
-  AlertCircle,
-  Terminal,
-  Copy,
-  RefreshCw,
-  Layers,
-  Globe,
-  Calendar,
-  Zap,
-  ShieldCheck,
-  ChevronDown
-} from 'lucide-react';
+import { Clock, CheckCircle2, AlertCircle, RefreshCw, Zap, ShieldCheck, X, Info } from 'lucide-react';
 import { SyncJob, Website } from '../types';
 import { storage } from '../services/storage';
 import { fmt, StackCell, th, td } from './ui/metrics';
-import { getEffectiveTimezone } from '../data/geoConstants';
 import { triggerAutomatedRun } from '../services/automationRunner';
 
 interface SyncLogsViewProps {
@@ -24,14 +10,25 @@ interface SyncLogsViewProps {
   onRefresh: () => void;
 }
 
-export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website, onRefresh }) => {
+type Feedback = { kind: 'success' | 'partial' | 'skipped' | 'error' | 'info'; title: string; lines: string[] };
+
+const feedbackStyles: Record<Feedback['kind'], string> = {
+  success: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+  partial: 'bg-amber-50 border-amber-200 text-amber-900',
+  skipped: 'bg-amber-50 border-amber-200 text-amber-900',
+  error: 'bg-rose-50 border-rose-200 text-rose-900',
+  info: 'bg-blue-50 border-blue-200 text-blue-900'
+};
+
+/** Skipped jobs are stored as failed with an errorMessage starting "Skipped:" (SyncJob has no skipped status). */
+const isSkippedJob = (job: SyncJob) => (job.status as string) === 'skipped' || /^skipped:/i.test(job.errorMessage || '');
+
+export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, onRefresh }) => {
   const [jobs, setJobs] = useState<SyncJob[]>(() => storage.getSyncJobs());
-  const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
   const [isTriggeringSync, setIsTriggeringSync] = useState(false);
-  const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
-  const [showOptionalCron, setShowOptionalCron] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState<Feedback | null>(null);
   const settings = storage.getSettings();
-  const effectiveTz = getEffectiveTimezone(website.timezone, settings.timezone);
+  const aiEnabled = !!(settings.aiSettings?.enabled && settings.aiSettings.apiKey?.trim());
 
   const providerLabels: Record<string, string> = {
     built_in: 'Built-in Rank Engine',
@@ -53,65 +50,55 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website, onRefresh }
     setSyncFeedback(null);
     try {
       const result = await triggerAutomatedRun(true);
-      if (result && result.success) {
-        setSyncFeedback(`Executed ${result.tasksRun.length} jobs (${result.totalRecordsProcessed} records updated in ${result.durationMs}ms)`);
+      if (!result) {
+        setSyncFeedback({ kind: 'info', title: 'An automation run is already in progress. Try again in a moment.', lines: [] });
+      } else if (result.aborted) {
+        setSyncFeedback({ kind: 'error', title: result.message, lines: [] });
       } else {
-        setSyncFeedback('Automated cycle finished. Background tasks up to date.');
+        const errors = result.errors || [];
+        const skipped = result.skipped || [];
+        const ran = result.tasksRun.length;
+        const stats = ran ? ` ${ran} task(s) run, ${fmt(result.totalRecordsProcessed)} records updated in ${fmt(result.durationMs / 1000, 1)}s.` : '';
+        if (!errors.length && !skipped.length) {
+          setSyncFeedback({ kind: 'success', title: ran ? `Sync finished.${stats}` : result.message, lines: result.tasksRun });
+        } else if (!ran && !errors.length) {
+          setSyncFeedback({ kind: 'skipped', title: 'Sync skipped.', lines: skipped });
+        } else if (!ran) {
+          setSyncFeedback({ kind: 'error', title: 'Sync failed.', lines: [...errors, ...skipped] });
+        } else {
+          setSyncFeedback({ kind: 'partial', title: `Sync partly finished.${stats}`, lines: [...errors, ...skipped] });
+        }
       }
       refreshList();
-    } catch {
-      setSyncFeedback('Sync failed to trigger.');
+    } catch (e: any) {
+      setSyncFeedback({ kind: 'error', title: 'Sync failed to start.', lines: e?.message ? [e.message] : [] });
     } finally {
       setIsTriggeringSync(false);
-      setTimeout(() => setSyncFeedback(null), 4000);
     }
-  };
-
-  const cronCommands = [
-    {
-      title: 'Daily Midnight Data Sync (cPanel / Crontab)',
-      cmd: `0 0 * * * php /home/username/public_html/cron.php token=${settings.cronSecretToken}`,
-      frequency: `Daily at 00:00 (Midnight, ${effectiveTz})`,
-      desc: 'Automatically fetches GA4 traffic sessions and Google Search Console queries/clicks, and triggers weekly AI diagnostic recommendations.'
-    },
-    {
-      title: 'cURL / Wget HTTP Trigger (URL-based Cron)',
-      cmd: `0 0 * * * curl -s "https://${website.domain}/cron.php?token=${settings.cronSecretToken}" > /dev/null 2>&1`,
-      frequency: `Daily at 00:00 (Midnight, ${effectiveTz})`,
-      desc: 'Lightweight web cron trigger for shared hosting environments without native PHP CLI access.'
-    }
-  ];
-
-  const handleCopy = (cmd: string, id: string) => {
-    navigator.clipboard.writeText(cmd);
-    setCopiedCmd(id);
-    setTimeout(() => setCopiedCmd(null), 2000);
   };
 
   return (
     <div className="space-y-6">
       
-      {/* Full Width Header with Automatic Schedule Summary */}
+      {/* Header with schedule summary */}
       <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
         <div className="flex items-start justify-between flex-wrap gap-3">
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
                 <Clock className="w-5 h-5 text-blue-600" />
-                Automated Sync, Cron Jobs & Execution Logs
+                Automation & Sync Logs
               </h1>
-              <span className="px-2 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-full text-[11px] font-bold">
-                Self-Running Automation
-              </span>
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              All data synchronization, Keyword rank tracking, and AI activity generations execute automatically in the background. No cron configuration required.
+              Automation runs in your browser while someone has Sitelift open — at most once a day. A server-side scheduler (so it also runs when no one is signed in) is on the roadmap.
             </p>
           </div>
 
           <button
             onClick={handleRunInstantCycle}
             disabled={isTriggeringSync}
+            aria-busy={isTriggeringSync}
             className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs transition-all shrink-0"
           >
             <Zap className={`w-3.5 h-3.5 ${isTriggeringSync ? 'animate-spin' : ''}`} />
@@ -120,31 +107,51 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website, onRefresh }
         </div>
 
         {syncFeedback && (
-          <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-xs text-blue-900 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
-            <span>{syncFeedback}</span>
+          <div role="status" className={`p-3 border rounded-xl text-xs flex items-start gap-2 ${feedbackStyles[syncFeedback.kind]}`}>
+            {syncFeedback.kind === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            ) : syncFeedback.kind === 'info' ? (
+              <Info className="w-4 h-4 shrink-0 mt-0.5" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            )}
+            <div className="flex-1 min-w-0 space-y-1">
+              <div className="font-semibold">{syncFeedback.title}</div>
+              {syncFeedback.lines.length > 0 && (
+                <ul className="list-disc pl-4 space-y-0.5">
+                  {syncFeedback.lines.map((l, i) => (
+                    <li key={i} className="break-words">{l}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <button onClick={() => setSyncFeedback(null)} aria-label="Dismiss sync result" className="p-0.5 rounded hover:bg-black/5 shrink-0">
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
 
-        {/* Automated Schedule Status Strip */}
+        {/* Schedule strip */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-100">
           <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-1">
             <div className="text-xs font-bold text-blue-800 flex items-center gap-1.5">
               <Zap className="w-3.5 h-3.5 text-blue-600" />
-              Daily GSC & GA4 Sync
+              GSC & GA4 Sync
             </div>
             <p className="text-xs text-slate-600">
-              Runs automatically every day at <strong>midnight (00:00)</strong> based on project timezone (<span className="font-mono font-semibold text-blue-900">{effectiveTz}</span>).
+              Refreshed at most once a day per site, when Sitelift is open and Google is connected.
             </p>
           </div>
 
           <div className="p-3.5 bg-purple-50/70 border border-purple-200 rounded-xl space-y-1">
             <div className="text-xs font-bold text-purple-800 flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-purple-600" />
-              Weekly AI Diagnostic Insights
+              Insights & Suggested Tasks
             </div>
             <p className="text-xs text-slate-600">
-              Activities & insights are generated automatically using AI based on the latest GA4 and GSC performance streams.
+              {aiEnabled
+                ? 'Insights update with each run; suggested tasks are planned once a month per site, using AI.'
+                : 'Insights update with each run; suggested tasks are planned once a month per site from built-in rules (AI is off).'}
             </p>
           </div>
 
@@ -154,56 +161,10 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website, onRefresh }
               Keyword Rank Tracker ({activeSerpProvider})
             </div>
             <p className="text-xs text-slate-600">
-              SERP rank tracking runs automatically or on-demand using your configured provider or built-in engine.
+              Rank checks follow each site's cadence (weekly, monthly or on demand) using your configured provider or built-in engine.
             </p>
           </div>
         </div>
-      </div>
-
-      {/* Optional Server Cron (Secondary Trigger) */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3 shadow-xs">
-        <div className="flex items-center justify-between">
-          <div className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-2">
-            <Terminal className="w-4 h-4 text-slate-500" />
-            Optional External Trigger (Secondary VPS / cPanel Crontab)
-          </div>
-          <button
-            onClick={() => setShowOptionalCron(!showOptionalCron)}
-            className="text-xs text-blue-600 hover:text-blue-800 font-bold flex items-center gap-1"
-          >
-            <span>{showOptionalCron ? 'Hide Details' : 'View Optional Commands'}</span>
-            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showOptionalCron ? 'rotate-180' : ''}`} />
-          </button>
-        </div>
-        <p className="text-xs text-slate-500">
-          Not required. Sitelift automatically executes background synchronizations out-of-the-box. Only configure if you are deploying to a dedicated server and want an OS-level trigger.
-        </p>
-
-        {showOptionalCron && (
-          <div className="space-y-3 pt-2">
-            {cronCommands.map((item, idx) => (
-              <div key={idx} className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-slate-900">{item.title}</span>
-                  <span className="text-xs text-blue-800 font-bold bg-blue-100/80 px-2.5 py-0.5 rounded-md border border-blue-200">
-                    {item.frequency}
-                  </span>
-                </div>
-                <p className="text-xs text-slate-500">{item.desc}</p>
-                <div className="flex items-center justify-between gap-2 bg-white p-3 rounded-xl border border-slate-200 shadow-2xs">
-                  <code className="text-xs text-slate-800 font-mono truncate">{item.cmd}</code>
-                  <button
-                    onClick={() => handleCopy(item.cmd, `cmd-${idx}`)}
-                    className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs rounded-lg font-bold shrink-0 flex items-center gap-1.5 transition-colors"
-                  >
-                    <Copy className="w-3.5 h-3.5 text-blue-600" />
-                    <span>{copiedCmd === `cmd-${idx}` ? 'Copied' : 'Copy'}</span>
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
 
       {/* Sync Job History Table */}
@@ -231,8 +192,9 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website, onRefresh }
                 <tr><td colSpan={4} className="px-6 py-10 text-center text-slate-500">No sync jobs yet. They appear here after a Google sync, rank check or automation run.</td></tr>
               )}
               {jobs.map(job => {
-                const ok = job.status === 'success' || job.status === 'completed';
-                const bad = job.status === 'error' || job.status === 'failed';
+                const skippedJob = isSkippedJob(job);
+                const ok = (job.status as string) === 'success' || job.status === 'completed';
+                const bad = !skippedJob && ((job.status as string) === 'error' || job.status === 'failed');
                 const secs = job.endedAt ? Math.max(0, (new Date(job.endedAt).getTime() - new Date(job.startedAt).getTime()) / 1000) : null;
                 const when = new Date(job.startedAt);
                 return (
@@ -240,7 +202,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website, onRefresh }
                     <td className={td + ' max-w-0 w-full'}>
                       <div className="font-semibold text-slate-900 capitalize truncate">{job.jobType.replace(/_/g, ' ')}</div>
                       {job.errorMessage ? (
-                        <div className="text-[11px] text-rose-700 mt-0.5 line-clamp-2" title={job.errorMessage}>{job.errorMessage}</div>
+                        <div className={`text-[11px] mt-0.5 line-clamp-2 ${skippedJob ? 'text-amber-700' : 'text-rose-700'}`} title={job.errorMessage}>{job.errorMessage}</div>
                       ) : (
                         <div className="text-[10px] text-slate-400 mt-0.5 md:hidden">{when.toLocaleString()}</div>
                       )}
@@ -248,7 +210,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website, onRefresh }
                     <td className={td + ' whitespace-nowrap'}>
                       <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border ${ok ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : bad ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`}>
                         {ok ? <CheckCircle2 className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
-                        <span className="capitalize">{ok ? 'Done' : job.status}</span>
+                        <span className="capitalize">{ok ? 'Done' : skippedJob ? 'Skipped' : job.status}</span>
                       </span>
                     </td>
                     <td className={td + ' hidden sm:table-cell'}><StackCell main={job.recordsProcessed != null ? fmt(job.recordsProcessed) : '—'} /></td>

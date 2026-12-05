@@ -14,6 +14,7 @@ require __DIR__ . '/lib/core.php';
 require __DIR__ . '/lib/google.php';
 require __DIR__ . '/lib/serp.php';
 require __DIR__ . '/lib/updater.php';
+require __DIR__ . '/lib/state.php';
 
 set_exception_handler(function (Throwable $e) {
     error_log('Sitelift: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
@@ -35,6 +36,7 @@ if ($isMutation && stripos($_SERVER['CONTENT_TYPE'] ?? '', 'application/json') =
 $r0 = $parts[0] ?? '';
 $r1 = $parts[1] ?? '';
 $r2 = $parts[2] ?? '';
+$r3 = $parts[3] ?? '';
 
 switch ($r0) {
     case '':
@@ -138,6 +140,10 @@ switch ($r0) {
     case 'users':
         $me = require_user();
         $all = users();
+        // Only administrators with access to every project manage accounts; others may only edit their own profile.
+        if ($method !== 'GET' && !is_full_admin($me) && !($method === 'PATCH' && $r1 === $me['id'])) {
+            json_error(403, 'FORBIDDEN', 'Only administrators with access to all projects can manage users.');
+        }
         if ($r1 === '' && $method === 'GET') {
             json_out(['users' => array_map('public_user', $all)]);
         }
@@ -202,13 +208,13 @@ switch ($r0) {
                     }
                     $all[$idx]['email'] = $email;
                 }
-                if (isset($b['status'])) {
+                if (isset($b['status']) && is_full_admin($me)) {
                     if ($all[$idx]['id'] === $me['id'] && $b['status'] !== 'active') {
                         json_error(422, 'SELF_DEACTIVATE', 'You cannot deactivate your own account.');
                     }
                     $all[$idx]['status'] = $b['status'] === 'inactive' ? 'inactive' : 'active';
                 }
-                if (isset($b['assignedWebsiteIds']) && is_array($b['assignedWebsiteIds'])) {
+                if (isset($b['assignedWebsiteIds']) && is_array($b['assignedWebsiteIds']) && is_full_admin($me)) {
                     $all[$idx]['assignedWebsiteIds'] = $b['assignedWebsiteIds'] ?: ['all'];
                 }
                 if (!empty($b['password'])) {
@@ -236,38 +242,7 @@ switch ($r0) {
 
     /* ------------------------------- State ------------------------------ */
     case 'state':
-        require_user();
-        $dir = data_dir() . '/state';
-        if ($r1 === '' && $method === 'GET') {
-            $out = [];
-            foreach (glob($dir . '/*.json') ?: [] as $f) {
-                $key = basename($f, '.json');
-                $out[$key] = json_decode((string) file_get_contents($f), true);
-            }
-            json_out(['state' => (object) $out]);
-        }
-        if ($r1 === 'reset' && $method === 'POST') {
-            foreach (glob($dir . '/*.json') ?: [] as $f) {
-                @unlink($f);
-            }
-            json_out(['success' => true]);
-        }
-        if (!preg_match('/^sitelift_[a-z0-9_]{1,60}$/', $r1)) {
-            json_error(400, 'BAD_KEY', 'Invalid state key.');
-        }
-        if ($method === 'PUT' || $method === 'POST') {
-            $raw = raw_body();
-            json_decode($raw);
-            if (json_last_error() !== JSON_ERROR_NONE) {
-                json_error(400, 'BAD_JSON', 'Invalid JSON payload.');
-            }
-            write_raw('state/' . $r1 . '.json', $raw);
-            json_out(['success' => true, 'bytes' => strlen($raw)]);
-        }
-        if ($method === 'DELETE') {
-            @unlink($dir . '/' . $r1 . '.json');
-            json_out(['success' => true]);
-        }
+        state_route($r1, $method);
         break;
 
     /* ------------------------------ Google ------------------------------ */
@@ -276,10 +251,91 @@ switch ($r0) {
         if ($r1 === 'oauth' && $r2 === 'callback') {
             oauth_callback();
         }
-        require_user();
+        $me = require_user();
+        // Changing the workspace's Google credentials is reserved for full administrators.
+        if ($method !== 'GET' && in_array($r1, ['mode', 'service-account', 'oauth'], true)) {
+            require_full_admin();
+        }
+        // Project context: a project with its own Google connection uses it for properties, tests and syncs.
+        $siteCtx = (string) ($_GET['websiteId'] ?? ($method === 'POST' ? (body()['websiteId'] ?? '') : ''));
+        if ($r1 === 'site') {
+            $siteCtx = $r2;
+        }
+        if ($siteCtx !== '') {
+            if (!preg_match('/^[A-Za-z0-9_.:-]{1,80}$/', $siteCtx) || !state_allowed($siteCtx, user_scope($me))) {
+                json_error(403, 'FORBIDDEN', 'You do not have access to this project.');
+            }
+            google_use_site($siteCtx);
+        }
 
         if ($r1 === 'status' && $method === 'GET') {
-            json_out(google_public_status());
+            $st = google_public_status();
+            $scope = user_scope($me);
+            $st['projects'] = (object) [];
+            foreach (array_keys(google_sites()['sites']) as $sid) {
+                if (state_allowed((string) $sid, $scope)) {
+                    $st['projects']->{$sid} = google_site_public((string) $sid);
+                }
+            }
+            json_out($st);
+        }
+        if ($r1 === 'site') {
+            if (!isset(state_site_ids()[$siteCtx])) {
+                json_error(404, 'NO_PROJECT', 'This project no longer exists.');
+            }
+            if ($r3 === '' && $method === 'GET') {
+                json_out(google_site_public($siteCtx));
+            }
+            if ($r3 === '' && $method === 'DELETE') {
+                with_lock('google-sites', function () use ($siteCtx) {
+                    $all = google_sites();
+                    unset($all['sites'][$siteCtx]);
+                    save_google_sites($all);
+                });
+                json_out(google_site_public($siteCtx));
+            }
+            if ($r3 === 'service-account' && $method === 'POST') {
+                $sa = parse_service_account(body()['json'] ?? '');
+                if (is_string($sa)) {
+                    json_error(422, 'INVALID_KEY', $sa);
+                }
+                try {
+                    service_account_token($sa);
+                } catch (Throwable $e) {
+                    json_error(422, 'KEY_REJECTED', 'Google rejected this key: ' . $e->getMessage());
+                }
+                $sa['_savedAt'] = gmdate('c');
+                with_lock('google-sites', function () use ($siteCtx, $sa) {
+                    $all = google_sites();
+                    $all['sites'][$siteCtx] = ['mode' => 'service_account', 'serviceAccount' => $sa, 'tokenCache' => []];
+                    save_google_sites($all);
+                });
+                json_out(google_site_public($siteCtx));
+            }
+            if ($r3 === 'oauth-start' && $method === 'GET') {
+                $w = google_config()['oauth'];
+                if (empty($w['clientId']) || empty($w['clientSecret'])) {
+                    json_error(422, 'MISSING_CLIENT', 'An administrator must add the OAuth Client ID and Secret in Settings → Google Connection first.');
+                }
+                $state = bin2hex(random_bytes(16));
+                with_lock('google-sites', function () use ($siteCtx, $state, $me) {
+                    $all = google_sites();
+                    $all['pending'] = array_filter($all['pending'], fn($p) => ($p[1] ?? 0) > time());
+                    $all['pending'][$state] = [$siteCtx, time() + 900, $me['id'] ?? ''];
+                    save_google_sites($all);
+                });
+                header('Location: https://accounts.google.com/o/oauth2/v2/auth?' . http_build_query([
+                    'client_id' => $w['clientId'],
+                    'redirect_uri' => oauth_redirect_uri(),
+                    'response_type' => 'code',
+                    'scope' => implode(' ', array_merge(GOOGLE_SCOPES, ['openid', 'email'])),
+                    'access_type' => 'offline',
+                    'prompt' => 'consent select_account',
+                    'state' => $state,
+                ]), true, 302);
+                exit;
+            }
+            json_error(404, 'NOT_FOUND', 'Unknown project connection action.');
         }
         if ($r1 === 'mode' && $method === 'POST') {
             $cfg = google_config();
@@ -371,8 +427,7 @@ switch ($r0) {
                 json_error(400, 'NOT_CONNECTED', $e->getMessage());
             }
             // Property lists change rarely: cache them for 15 minutes per Google identity (Refresh list bypasses it).
-            $ident = google_public_status()['identity'] ?? '';
-            $cacheKey = sha1(($ident ?: 'none') . '|' . (google_config()['mode'] ?? ''));
+            $cacheKey = sha1(google_effective_identity());
             $cache = read_json('google-cache.json', []);
             $hit = $cache['props'][$cacheKey] ?? null;
             if (empty($_GET['refresh']) && $hit && ($hit['at'] ?? 0) > time() - 900) {
@@ -381,7 +436,8 @@ switch ($r0) {
                 $gsc = gsc_sites();
                 $ga4 = ga4_properties();
                 if (empty($gsc['error']) && empty($ga4['error'])) {
-                    $cache['props'] = [$cacheKey => ['at' => time(), 'gsc' => $gsc, 'ga4' => $ga4]];
+                    $cache['props'] = array_filter((array) ($cache['props'] ?? []), fn($c) => ($c['at'] ?? 0) > time() - 900);
+                    $cache['props'][$cacheKey] = ['at' => time(), 'gsc' => $gsc, 'ga4' => $ga4];
                     write_json('google-cache.json', $cache);
                 }
             }
@@ -423,7 +479,9 @@ switch ($r0) {
                     }
                 }
             }
-            json_out(['identity' => google_public_status()['identity'], 'gsc' => $gsc, 'ga4' => $ga4, 'suggested' => $suggest]);
+            $siteConn = google_site_entry();
+            $ident = $siteConn ? google_site_public($siteCtx)['identity'] : google_public_status()['identity'];
+            json_out(['identity' => $ident, 'projectConnection' => (bool) $siteConn, 'gsc' => $gsc, 'ga4' => $ga4, 'suggested' => $suggest]);
         }
         if ($r1 === 'test' && $method === 'POST') {
             $b = body();
@@ -493,7 +551,17 @@ function oauth_callback(): void
     $ok = false;
     $message = '';
     $back = base_url() . '/#/settings';
+    $state = (string) ($_GET['state'] ?? '');
+    $pending = $state !== '' ? (google_sites()['pending'][$state] ?? null) : null;
+    if ($pending) {
+        $back = base_url() . '/#/connections';
+    }
     try {
+        if ($pending) {
+            oauth_callback_project($cfg, $state, $pending);
+            $ok = true;
+            $message = 'Google account ' . (google_site_public($pending[0])['identity'] ?: '') . ' connected to this project.';
+        } else {
         if (!current_user()) {
             throw new RuntimeException('Your Sitelift session expired. Sign in and try again.');
         }
@@ -532,6 +600,7 @@ function oauth_callback(): void
         save_google_config($cfg);
         $ok = true;
         $message = 'Google account ' . ($email ?: '') . ' connected.';
+        }
     } catch (Throwable $e) {
         $message = $e->getMessage();
     }
@@ -636,4 +705,53 @@ function google_fetch(array $b): void
         $out['ga4'] = $err ? ['error' => $err] : ['rows' => $rows];
     }
     json_out($out);
+}
+
+/** Finish a project-level Google sign-in: store the refresh token on that project only. */
+function oauth_callback_project(array $cfg, string $state, array $pending): void
+{
+    [$siteId, $exp, $uid] = $pending + [null, 0, ''];
+    with_lock('google-sites', function () use ($state) {
+        $all = google_sites();
+        unset($all['pending'][$state]);
+        save_google_sites($all);
+    });
+    $me = current_user();
+    if (!$me) {
+        throw new RuntimeException('Your Sitelift session expired. Sign in and try again.');
+    }
+    if ($exp < time() || !hash_equals((string) $uid, (string) ($me['id'] ?? ''))) {
+        throw new RuntimeException('The sign-in request expired. Please click "Sign in with Google" again.');
+    }
+    if (!empty($_GET['error'])) {
+        throw new RuntimeException('Google returned: ' . $_GET['error']);
+    }
+    [$status, $json] = http_request('POST', GOOGLE_TOKEN_URL, ['Content-Type' => 'application/x-www-form-urlencoded'], http_build_query([
+        'code' => (string) ($_GET['code'] ?? ''),
+        'client_id' => $cfg['oauth']['clientId'] ?? '',
+        'client_secret' => $cfg['oauth']['clientSecret'] ?? '',
+        'redirect_uri' => oauth_redirect_uri(),
+        'grant_type' => 'authorization_code',
+    ]), 30);
+    if ($status !== 200 || empty($json['access_token'])) {
+        throw new RuntimeException($json['error_description'] ?? ($json['error'] ?? 'Token exchange failed.'));
+    }
+    if (empty($json['refresh_token'])) {
+        throw new RuntimeException('Google did not return a refresh token. Remove Sitelift from https://myaccount.google.com/permissions and sign in again.');
+    }
+    $email = '';
+    [$us, $uj] = http_request('GET', 'https://openidconnect.googleapis.com/v1/userinfo', ['Authorization' => 'Bearer ' . $json['access_token']], null, 15);
+    if ($us === 200) {
+        $email = (string) ($uj['email'] ?? '');
+    }
+    $entry = [
+        'mode' => 'oauth',
+        'oauth' => ['refreshToken' => $json['refresh_token'], 'email' => $email, 'connectedAt' => gmdate('c')],
+        'tokenCache' => ['identity' => 'oauth:' . ($cfg['oauth']['clientId'] ?? '') . ':' . $email, 'token' => $json['access_token'], 'exp' => time() + (int) ($json['expires_in'] ?? 3600) - 120],
+    ];
+    with_lock('google-sites', function () use ($siteId, $entry) {
+        $all = google_sites();
+        $all['sites'][$siteId] = $entry;
+        save_google_sites($all);
+    });
 }

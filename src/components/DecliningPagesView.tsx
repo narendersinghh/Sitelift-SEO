@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import {
   TrendingDown,
   Filter,
@@ -19,8 +19,18 @@ import {
 import { Website, DecliningPageItem } from '../types';
 import { computeDecliningPages, DecliningPagesFilterOptions } from '../services/decliningPagesEngine';
 import { storage } from '../services/storage';
-import { dataEndDate, rollingWindow, monthStart, monthEnd } from '../utils/dates';
+import { dataEndDate, rollingWindow, monthStart, monthEnd, today } from '../utils/dates';
 import { fmt, signed, ChangeCell, PositionCell, th, td } from './ui/metrics';
+import { Modal } from './ui/Modal';
+
+const isYmd = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+/** Returns an error message for a date range, or '' when it is valid. */
+const rangeError = (label: string, start: string, end: string) => {
+  if (!isYmd(start) || !isYmd(end)) return `${label}: choose both a start and an end date.`;
+  if (start > end) return `${label}: the start date must be on or before the end date.`;
+  if (end > today()) return `${label}: the end date cannot be in the future (today is ${today()}).`;
+  return '';
+};
 
 interface DecliningPagesViewProps {
   website: Website;
@@ -48,6 +58,8 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
   const [tempCompMode, setTempCompMode] = useState(comparisonMode);
   const [tempCompStart, setTempCompStart] = useState(compStartDate);
   const [tempCompEnd, setTempCompEnd] = useState(compEndDate);
+  const [dateError, setDateError] = useState('');
+  const dateModalTitleId = useId();
 
   const [priorityFilter, setPriorityFilter] = useState<'all' | 'critical' | 'high' | 'medium'>('all');
   const [pageCategory, setPageCategory] = useState('all');
@@ -98,10 +110,20 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
     setTempCompMode(comparisonMode);
     setTempCompStart(compStartDate);
     setTempCompEnd(compEndDate);
+    setDateError('');
     setShowDateModal(true);
   };
 
   const handleApplyDateModal = () => {
+    // Validate before anything is computed with these dates.
+    const err =
+      (tempPeriod === 'custom' ? rangeError('Current period', tempStartDate, tempEndDate) : '') ||
+      (tempCompMode === 'custom' ? rangeError('Comparison period', tempCompStart, tempCompEnd) : '');
+    if (err) {
+      setDateError(err);
+      return;
+    }
+    setDateError('');
     setPeriod(tempPeriod);
     setStartDate(tempStartDate);
     setEndDate(tempEndDate);
@@ -112,6 +134,7 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
   };
 
   const handlePresetSelect = (presetId: DecliningPagesFilterOptions['period']) => {
+    setDateError('');
     setTempPeriod(presetId);
     if (presetId === '7d') {
       { const w = rollingWindow(7, refEnd); setTempStartDate(w[0]); setTempEndDate(w[1]); setTempCompStart(w[2]); setTempCompEnd(w[3]); }
@@ -165,10 +188,12 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
             title="Change Comparison Date Range"
           >
             <Calendar className="w-4 h-4 text-blue-600 shrink-0 group-hover:scale-110 transition-transform" />
-            <div className="flex items-center gap-2 font-mono">
-              <span className="text-slate-800">{startDate} – {endDate}</span>
+            {/* The windows the engine actually used (YoY / presets resolved), not the raw modal inputs. */}
+            <div className="flex items-center gap-2 font-mono flex-wrap">
+              <span className="text-slate-800">{summary.curStartStr} – {summary.curEndStr}</span>
               <span className="text-slate-500 font-sans font-bold text-[10px] uppercase bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">vs</span>
-              <span className="text-blue-700 font-bold">{compStartDate} – {compEndDate}</span>
+              <span className="text-blue-700 font-bold">{summary.prevStartStr} – {summary.prevEndStr}</span>
+              {comparisonMode === 'yoy' && <span className="font-sans text-[10px] font-bold text-slate-500 uppercase">YoY</span>}
             </div>
             <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-1" />
           </button>
@@ -177,24 +202,23 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
 
       {/* Date Filter & Comparison Modal / Popup */}
       {showDateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-xl p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-150 text-slate-800">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-lg bg-blue-50 text-blue-600 border border-blue-200">
+        <Modal
+          onClose={() => setShowDateModal(false)}
+          labelledBy={dateModalTitleId}
+          className="bg-white border border-slate-200 rounded-2xl max-w-xl shadow-2xl text-slate-800"
+          bodyClassName="p-4 sm:p-6 space-y-5"
+          closeButtonClassName="top-4 right-4 sm:top-6 sm:right-6"
+        >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 pr-10">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="shrink-0 p-2 rounded-lg bg-blue-50 text-blue-600 border border-blue-200">
                   <Calendar className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Date Range & Comparison Period</h3>
+                <div className="min-w-0">
+                  <h3 id={dateModalTitleId} className="text-sm font-bold text-slate-900">Date Range & Comparison Period</h3>
                   <p className="text-[11px] text-slate-500">Select the primary evaluation period and baseline comparison window</p>
                 </div>
               </div>
-              <button
-                onClick={() => setShowDateModal(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
             </div>
 
             {/* Quick Presets */}
@@ -237,9 +261,11 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
                   <input
                     type="date"
                     value={tempStartDate}
+                    max={today()}
                     onChange={e => {
                       setTempStartDate(e.target.value);
                       setTempPeriod('custom');
+                      setDateError('');
                     }}
                     className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-900 focus:border-blue-500 focus:outline-none"
                   />
@@ -249,9 +275,11 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
                   <input
                     type="date"
                     value={tempEndDate}
+                    max={today()}
                     onChange={e => {
                       setTempEndDate(e.target.value);
                       setTempPeriod('custom');
+                      setDateError('');
                     }}
                     className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-900 focus:border-blue-500 focus:outline-none"
                   />
@@ -276,7 +304,10 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
                   <button
                     key={mode.id}
                     type="button"
-                    onClick={() => setTempCompMode(mode.id as any)}
+                    onClick={() => {
+                      setTempCompMode(mode.id as any);
+                      setDateError('');
+                    }}
                     className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border text-center transition-all ${
                       tempCompMode === mode.id
                         ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
@@ -296,7 +327,11 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
                     <input
                       type="date"
                       value={tempCompStart}
-                      onChange={e => setTempCompStart(e.target.value)}
+                      max={today()}
+                      onChange={e => {
+                        setTempCompStart(e.target.value);
+                        setDateError('');
+                      }}
                       className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-900 focus:border-blue-500 focus:outline-none"
                     />
                   </div>
@@ -305,7 +340,11 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
                     <input
                       type="date"
                       value={tempCompEnd}
-                      onChange={e => setTempCompEnd(e.target.value)}
+                      max={today()}
+                      onChange={e => {
+                        setTempCompEnd(e.target.value);
+                        setDateError('');
+                      }}
                       className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-900 focus:border-blue-500 focus:outline-none"
                     />
                   </div>
@@ -313,8 +352,15 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
               )}
             </div>
 
+            {dateError && (
+              <div role="alert" className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-semibold text-rose-800 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                <span>{dateError}</span>
+              </div>
+            )}
+
             {/* Modal Actions */}
-            <div className="flex items-center justify-between pt-2 border-t border-slate-200">
+            <div className="flex items-center justify-between gap-3 flex-wrap pt-2 border-t border-slate-200">
               <div className="text-[11px] text-slate-500">
                 Data computed strictly across the selected comparative range.
               </div>
@@ -336,8 +382,7 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
                 </button>
               </div>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* Summary KPI Strip with Multi-Color Cards */}
@@ -475,6 +520,8 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
                   : 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
               }`}
               title="Toggle Advanced Sensitivity Filters"
+              aria-label="Advanced sensitivity filters"
+              aria-pressed={showAdvancedFilters}
             >
               <SlidersHorizontal className="w-4 h-4" />
             </button>

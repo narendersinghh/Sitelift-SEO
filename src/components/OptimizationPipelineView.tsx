@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useId } from 'react';
 import {
   TrendingUp,
   Activity as ActivityIcon,
@@ -34,7 +34,54 @@ import {
 } from '../services/optimizationPipelineEngine';
 import { storage } from '../services/storage';
 import { addDays, today } from '../utils/dates';
-import { ChangeCell, PositionCell, signed, th, td } from './ui/metrics';
+import { ChangeCell, PositionCell, fmt, signed, th, td } from './ui/metrics';
+import { Modal } from './ui/Modal';
+
+/** Host without scheme, port, path or a leading "www.", lower-cased. */
+const bareHost = (s: string) =>
+  s
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, '')
+    .split(/[/?#]/)[0]
+    .replace(/:\d+$/, '')
+    .replace(/^www\./, '');
+
+/**
+ * Accepts a path ("/blog/post") or a URL on the website's own domain (with or without www).
+ * Returns the full URL to store, or an error message.
+ */
+const normalizeTargetUrl = (input: string, domain: string): { url: string } | { error: string } => {
+  const raw = input.trim();
+  const siteHost = bareHost(domain);
+  if (!raw) return { error: 'Enter a page path or URL.' };
+  if (raw.startsWith('/') && !raw.startsWith('//')) {
+    return { url: `https://${siteHost}${raw}` };
+  }
+  let u: URL;
+  try {
+    u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`);
+  } catch {
+    return { error: 'This is not a valid URL or path.' };
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return { error: 'Only http(s) URLs or paths starting with "/" are allowed.' };
+  if (bareHost(u.hostname) !== siteHost) {
+    return { error: `Only pages on ${siteHost} (with or without www) can be planned here.` };
+  }
+  return { url: `${u.protocol}//${u.host}${u.pathname || '/'}${u.search}` };
+};
+
+/** The pipeline's sprint types, all valid ActivityType values. */
+const SPRINT_TYPES: { value: ActivityType; label: string }[] = [
+  { value: 'content_refresh', label: 'Content Refresh' },
+  { value: 'title_meta_improvement', label: 'Title / Meta Tag Optimization' },
+  { value: 'internal_linking', label: 'Internal Linking Expansion' },
+  { value: 'ctr_optimization', label: 'CTR / Featured Snippet Optimization' },
+  { value: 'technical_review', label: 'Technical / Schema / CWV Fix' },
+  { value: 'keyword_targeting', label: 'Keyword Targeting' },
+  { value: 'cannibalization_fix', label: 'Cannibalization Fix' },
+  { value: 'conversion_optimization', label: 'Conversion Optimization' }
+];
 
 interface OptimizationPipelineViewProps {
   website: Website;
@@ -69,6 +116,9 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
   const [taskPlannedDate, setTaskPlannedDate] = useState(() => today());
   const [taskNotes, setTaskNotes] = useState('');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
+  const [targetUrlError, setTargetUrlError] = useState('');
+  const detailTitleId = useId();
+  const addTitleId = useId();
 
   // Compute pipeline data
   const pipelineData = useMemo(() => {
@@ -83,6 +133,16 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
 
   const { items, allBuckets, summary } = pipelineData;
 
+  // Outcome counts over all tracked pages (not just the filtered list), so the pills stay stable.
+  const outcomeCounts = useMemo(() => {
+    const all = computeOptimizationPipeline(website.id).items;
+    return {
+      positive: all.filter(i => i.outcome === 'positive_win').length,
+      measuring: all.filter(i => i.outcome === 'measuring').length,
+      needsIteration: all.filter(i => i.outcome === 'negative_regression').length
+    };
+  }, [website.id, refreshTrigger]);
+
   const handleOpenAddModal = (prefillUrl?: string) => {
     if (prefillUrl) {
       setTargetUrlInput(prefillUrl);
@@ -91,23 +151,31 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
       setTargetUrlInput(`https://${website.domain}/blog/`);
       setTaskTitle('');
     }
+    setTargetUrlError('');
     setShowAddModal(true);
   };
 
   const handleSaveActivity = (e: React.FormEvent) => {
     e.preventDefault();
     if (!targetUrlInput.trim() || !taskTitle.trim()) return;
+    const target = normalizeTargetUrl(targetUrlInput, website.domain);
+    if ('error' in target) {
+      setTargetUrlError(target.error);
+      return;
+    }
+    setTargetUrlError('');
+    const targetUrl = target.url;
 
     const newActivity = {
       id: `act-pipe-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       websiteId: website.id,
       title: taskTitle.trim(),
-      description: `Optimization sprint for ${targetUrlInput}`,
+      description: `Optimization sprint for ${targetUrl}`,
       type: taskType,
       priority: taskPriority,
       effort: 'medium' as const,
       impact: taskPriority === 'critical' ? ('critical' as const) : ('high' as const),
-      relatedPageUrl: targetUrlInput.trim(),
+      relatedPageUrl: targetUrl,
       month: taskPlannedDate.slice(0, 7),
       status: 'approved' as const,
       assignedUser: taskAssignee,
@@ -124,9 +192,9 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
     setRefreshTrigger(prev => prev + 1);
 
     // Update popup detail if it was open
-    if (selectedDetailItem && selectedDetailItem.pageUrl === targetUrlInput.trim()) {
+    if (selectedDetailItem) {
       const updated = computeOptimizationPipeline(website.id);
-      const matched = updated.items.find(i => i.pageUrl === targetUrlInput.trim());
+      const matched = updated.items.find(i => i.id === selectedDetailItem.id);
       if (matched) setSelectedDetailItem(matched);
     }
   };
@@ -389,7 +457,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                 : 'bg-emerald-50 text-emerald-900 hover:bg-emerald-100 border-emerald-200'
             }`}
           >
-            ✓ Positive Wins ({summary.positiveWinsCount})
+            ✓ Positive Wins ({outcomeCounts.positive})
           </button>
 
           <button
@@ -400,7 +468,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                 : 'bg-cyan-50 text-cyan-900 hover:bg-cyan-100 border-cyan-200'
             }`}
           >
-            ⏱ In-Flight Measuring ({summary.inProgressCount})
+            ⏱ In-Flight Measuring ({outcomeCounts.measuring})
           </button>
 
           <button
@@ -411,7 +479,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                 : 'bg-rose-50 text-rose-900 hover:bg-rose-100 border-rose-200'
             }`}
           >
-            ⚠ Needs Iteration ({summary.needsIterationCount})
+            ⚠ Needs Iteration ({outcomeCounts.needsIteration})
           </button>
         </div>
 
@@ -567,11 +635,16 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
 
       {/* POPUP 1: URL Detail & Milestones Popup Modal */}
       {selectedDetailItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-3xl w-full p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto custom-scrollbar text-slate-800">
+        <Modal
+          onClose={() => setSelectedDetailItem(null)}
+          labelledBy={detailTitleId}
+          className="bg-white border border-slate-200 rounded-2xl max-w-3xl shadow-2xl text-slate-800"
+          bodyClassName="p-4 sm:p-6 space-y-5 custom-scrollbar"
+          closeButtonClassName="top-3 right-3 sm:top-5 sm:right-5"
+        >
             {/* Modal Header */}
-            <div className="flex items-start justify-between border-b border-slate-200 pb-4">
-              <div className="space-y-1">
+            <div className="flex items-start justify-between border-b border-slate-200 pb-4 pr-10">
+              <div className="space-y-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className={`px-2.5 py-0.5 rounded-lg text-xs font-bold border ${getBucketColor(selectedDetailItem.category)}`}>
                     {selectedDetailItem.category}
@@ -586,25 +659,19 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                     </span>
                   )}
                 </div>
-                <h3 className="text-base font-bold text-slate-900 font-mono flex items-center gap-2 pt-1">
-                  {selectedDetailItem.cleanPath}
+                <h3 id={detailTitleId} className="text-base font-bold text-slate-900 font-mono flex items-center gap-2 pt-1 min-w-0">
+                  <span className="truncate" title={selectedDetailItem.cleanPath}>{selectedDetailItem.cleanPath}</span>
                   <a
                     href={selectedDetailItem.pageUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-slate-400 hover:text-blue-600"
+                    className="shrink-0 text-slate-400 hover:text-blue-600"
+                    aria-label="Open page in a new tab"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 </h3>
               </div>
-
-              <button
-                onClick={() => setSelectedDetailItem(null)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition"
-              >
-                <X className="w-5 h-5" />
-              </button>
             </div>
 
             {/* Before vs After Impact Grid */}
@@ -642,20 +709,20 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                 <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
                   <div className="text-[11px] text-slate-500 font-medium">Avg SERP Position</div>
                   <div className="text-base font-extrabold text-slate-900 mt-1 font-mono">
-                    #{selectedDetailItem.metrics.currentPosition}
+                    {selectedDetailItem.metrics.currentPosition > 0 ? `#${fmt(selectedDetailItem.metrics.currentPosition, 1)}` : '—'}
                   </div>
-                  <div className="text-[11px] text-emerald-700 font-bold mt-0.5">
-                    Baseline: #{selectedDetailItem.metrics.baselinePosition}
+                  <div className="text-[11px] text-slate-500 font-bold mt-0.5">
+                    Baseline: {selectedDetailItem.metrics.baselinePosition > 0 ? `#${fmt(selectedDetailItem.metrics.baselinePosition, 1)}` : '—'}
                   </div>
                 </div>
 
                 <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
                   <div className="text-[11px] text-slate-500 font-medium">CTR</div>
                   <div className="text-base font-extrabold text-slate-900 mt-1">
-                    {selectedDetailItem.metrics.currentCtr}%
+                    {selectedDetailItem.metrics.currentImpressions > 0 ? `${fmt(selectedDetailItem.metrics.currentCtr, 2)}%` : '—'}
                   </div>
                   <div className="text-[11px] text-slate-500 mt-0.5 font-medium">
-                    Baseline: {selectedDetailItem.metrics.baselineCtr}%
+                    Baseline: {selectedDetailItem.metrics.baselineImpressions > 0 ? `${fmt(selectedDetailItem.metrics.baselineCtr, 2)}%` : '—'}
                   </div>
                 </div>
               </div>
@@ -715,6 +782,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                       <select
                         value={event.status}
                         onChange={e => handleQuickStatusChange(event.activityId, e.target.value as any)}
+                        aria-label={`Status of ${event.title}`}
                         className="bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-500"
                       >
                         <option value="suggested">Suggested</option>
@@ -729,7 +797,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
             </div>
 
             {/* Modal Footer */}
-            <div className="flex items-center justify-between pt-3 border-t border-slate-200">
+            <div className="flex items-center justify-between gap-2 flex-wrap pt-3 border-t border-slate-200">
               <button
                 onClick={() => {
                   const decliningItem = convertPipelineItemToDecliningPageItem(selectedDetailItem, website.id);
@@ -749,30 +817,28 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                 Close
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* POPUP 2: Plan New Optimization Activity Modal */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4 text-slate-800">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-lg bg-blue-50 text-blue-600 border border-blue-200">
+        <Modal
+          onClose={() => setShowAddModal(false)}
+          labelledBy={addTitleId}
+          className="bg-white border border-slate-200 rounded-2xl max-w-xl shadow-2xl text-slate-800"
+          bodyClassName="p-4 sm:p-6 space-y-4"
+          closeButtonClassName="top-4 right-4 sm:top-6 sm:right-6"
+        >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 pr-10">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="shrink-0 p-2 rounded-lg bg-blue-50 text-blue-600 border border-blue-200">
                   <Plus className="w-4 h-4" />
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Plan Optimization Sprint</h3>
+                <div className="min-w-0">
+                  <h3 id={addTitleId} className="text-sm font-bold text-slate-900">Plan Optimization Sprint</h3>
                   <p className="text-[11px] text-slate-500">Queue a new SEO initiative for this URL.</p>
                 </div>
               </div>
-              <button
-                onClick={() => setShowAddModal(false)}
-                className="text-slate-400 hover:text-slate-600 p-1"
-              >
-                ✕
-              </button>
             </div>
 
             <form onSubmit={handleSaveActivity} className="space-y-3.5">
@@ -785,9 +851,21 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                   required
                   placeholder={`https://${website.domain}/blog/your-guide`}
                   value={targetUrlInput}
-                  onChange={e => setTargetUrlInput(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:bg-white"
+                  onChange={e => {
+                    setTargetUrlInput(e.target.value);
+                    setTargetUrlError('');
+                  }}
+                  aria-invalid={!!targetUrlError}
+                  aria-describedby={targetUrlError ? `${addTitleId}-url-error` : undefined}
+                  className={`w-full bg-slate-50 border rounded-xl px-3.5 py-2 text-xs font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white ${
+                    targetUrlError ? 'border-rose-400 focus:border-rose-500' : 'border-slate-300 focus:border-blue-500'
+                  }`}
                 />
+                {targetUrlError ? (
+                  <p id={`${addTitleId}-url-error`} role="alert" className="mt-1 text-[11px] font-semibold text-rose-700">{targetUrlError}</p>
+                ) : (
+                  <p className="mt-1 text-[11px] text-slate-500">A path like /blog/guide or a URL on {bareHost(website.domain)}.</p>
+                )}
               </div>
 
               <div>
@@ -812,12 +890,9 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                     onChange={e => setTaskType(e.target.value as any)}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 focus:outline-none focus:border-blue-500"
                   >
-                    <option value="content_refresh">Content Refresh</option>
-                    <option value="title_meta_optimization">Title / Meta Tag Optimization</option>
-                    <option value="internal_linking">Internal Linking Expansion</option>
-                    <option value="schema_markup">Schema Markup</option>
-                    <option value="technical_fix">Technical / CWV Fix</option>
-                    <option value="featured_snippet">Featured Snippet Optimization</option>
+                    {SPRINT_TYPES.map(t => (
+                      <option key={t.value} value={t.value}>{t.label}</option>
+                    ))}
                   </select>
                 </div>
 
@@ -885,8 +960,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </Modal>
       )}
 
     </div>

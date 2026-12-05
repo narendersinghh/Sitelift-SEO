@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Activity as ActivityIcon,
   Plus,
@@ -19,13 +19,16 @@ import {
   X,
   RotateCcw,
   Check,
-  Search
+  Search,
+  ThumbsUp,
+  EyeOff
 } from 'lucide-react';
 import { Website, Activity, ActivityStatus, ActivityType, EffortLevel, ImpactLevel } from '../types';
 import { storage } from '../services/storage';
-import { generateMonthlyActivities } from '../services/activityGenerator';
+import { generateMonthlyActivities, hasGeneratedActivitiesForMonth } from '../services/activityGenerator';
 import { today, addDays, monthStart, monthEnd, currentMonth } from '../utils/dates';
 import { th, td } from './ui/metrics';
+import { Modal } from './ui/Modal';
 
 interface ActivitiesViewProps {
   website: Website;
@@ -70,6 +73,10 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
   const [activities, setActivities] = useState<Activity[]>(() => storage.getActivities(website.id));
   const [showAddModal, setShowAddModal] = useState<boolean>(false);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
+  const generatingRef = useRef(false);
+  const [generateConfirm, setGenerateConfirm] = useState<{ month: string; existing: number; alreadyGenerated: boolean } | null>(null);
+  const [generateNotice, setGenerateNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [activityToDelete, setActivityToDelete] = useState<Activity | null>(null);
   const [editingActivityId, setEditingActivityId] = useState<string | null>(null);
 
   // Form State
@@ -197,14 +204,52 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
     setActivities(storage.getActivities(website.id));
   };
 
-  const handleGenerate = () => {
+  const aiSettings = storage.getSettings().aiSettings;
+  const aiEnabled = !!(aiSettings?.enabled && aiSettings.apiKey?.trim());
+  const monthLabel = (m: string) => new Date(m + '-01T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+
+  /** The month "Generate" plans for: the current month if it is inside the selected range, else the range's first month. */
+  const generateTargetMonth = () => {
+    const cm = currentMonth();
+    if (activePreset === 'all' || !startDate) return cm;
+    return startDate.slice(0, 7) <= cm && endDate.slice(0, 7) >= cm ? cm : startDate.slice(0, 7);
+  };
+
+  const runGenerate = async (targetMonth: string) => {
+    if (generatingRef.current) return;
+    generatingRef.current = true;
     setIsGenerating(true);
-    const targetMonth = startDate ? startDate.slice(0, 7) : currentMonth();
-    setTimeout(() => {
-      generateMonthlyActivities(website.id, targetMonth);
+    setGenerateConfirm(null);
+    setGenerateNotice(null);
+    const before = new Set(storage.getActivities(website.id).map(a => a.id));
+    try {
+      await generateMonthlyActivities(website.id, targetMonth);
+      const added = storage.getActivities(website.id).filter(a => !before.has(a.id)).length;
+      setGenerateNotice({
+        ok: true,
+        text: added
+          ? `Added ${added} suggested task${added === 1 ? '' : 's'} for ${monthLabel(targetMonth)}. Review them under “Suggested” to approve or dismiss.`
+          : `No new tasks for ${monthLabel(targetMonth)}: every suggestion already exists.`
+      });
+    } catch (e: any) {
+      setGenerateNotice({ ok: false, text: e?.message || 'Could not generate tasks.' });
+    } finally {
+      generatingRef.current = false;
       setIsGenerating(false);
       refreshList();
-    }, 600);
+    }
+  };
+
+  const handleGenerate = () => {
+    if (generatingRef.current) return;
+    const targetMonth = generateTargetMonth();
+    const existing = storage.getActivities(website.id).filter(a => (a.month || a.dueDate?.slice(0, 7)) === targetMonth).length;
+    const alreadyGenerated = hasGeneratedActivitiesForMonth(website.id, targetMonth);
+    if (existing > 0 || alreadyGenerated) {
+      setGenerateConfirm({ month: targetMonth, existing, alreadyGenerated });
+      return;
+    }
+    runGenerate(targetMonth);
   };
 
   const handleUpdateStatus = (id: string, newStatus: ActivityStatus) => {
@@ -222,7 +267,14 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
   };
 
   const handleDelete = (id: string) => {
-    storage.deleteActivity(id);
+    const act = activities.find(a => a.id === id);
+    if (act) setActivityToDelete(act);
+  };
+
+  const confirmDelete = () => {
+    if (!activityToDelete) return;
+    storage.deleteActivity(activityToDelete.id);
+    setActivityToDelete(null);
     refreshList();
   };
 
@@ -244,7 +296,9 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
           relatedPageUrl: relatedUrl.trim() || undefined,
           relatedKeyword: relatedKeyword.trim() || undefined,
           assignedUser,
-          dueDate
+          dueDate,
+          // Keep the planning month in sync with the due date.
+          month: dueDate ? dueDate.slice(0, 7) : act.month
         };
         storage.saveActivity(updated);
       }
@@ -297,9 +351,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
   };
 
   // Filter activities strictly by selected pop-up calendar date range and secondary filters
-  const filteredActivities = activities.filter(a => {
-    if (a.status === 'suggested') return false;
-
+  const matchingActivities = activities.filter(a => {
     // Date Range Filter
     if (!isActivityInDateRange(a, startDate, endDate, activePreset)) {
       return false;
@@ -323,6 +375,14 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
 
     return true;
   });
+  // Suggested tasks (from automation / Generate) are reviewed in their own section, not on the board.
+  const suggestedActivities = matchingActivities.filter(a => a.status === 'suggested');
+  const filteredActivities = matchingActivities.filter(a => a.status !== 'suggested');
+
+  const approveAll = () => {
+    suggestedActivities.forEach(a => storage.saveActivity({ ...a, status: 'approved' }));
+    refreshList();
+  };
 
   // Calculate matching activities in modal preview
   const previewMatchCount = activities.filter(a => {
@@ -413,6 +473,8 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
             <button
               onClick={handleGenerate}
               disabled={isGenerating}
+              aria-busy={isGenerating}
+              title={`Suggest tasks for ${monthLabel(generateTargetMonth())}${aiEnabled ? ' using AI' : ' from built-in rules'}`}
               className="flex items-center gap-1.5 px-4 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xl text-xs font-bold transition-all disabled:opacity-50 shadow-xs"
             >
               <Sparkles className={`w-3.5 h-3.5 text-amber-600 ${isGenerating ? 'animate-spin' : ''}`} />
@@ -451,7 +513,18 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
         </div>
       </div>
 
+      {generateNotice && (
+        <div role="status" className={`p-3 border rounded-xl text-xs flex items-start gap-2 ${generateNotice.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'}`}>
+          {generateNotice.ok ? <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" /> : <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />}
+          <span className="flex-1">{generateNotice.text}</span>
+          <button type="button" onClick={() => setGenerateNotice(null)} aria-label="Dismiss message" className="p-0.5 rounded hover:bg-black/5 shrink-0">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Date Range Pop-up Calendar Trigger & Multi-Colored Filters Strip */}
+
       <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs space-y-3">
         {/* Top Row: Calendar Pop-up Trigger + Activity Count */}
         <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-slate-100">
@@ -551,6 +624,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
               <select
                 value={typeFilter}
                 onChange={e => setTypeFilter(e.target.value)}
+                aria-label="Filter by activity type"
                 className="px-2.5 py-1 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-500"
               >
                 <option value="all">All Types</option>
@@ -569,6 +643,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
             <input
               type="text"
+              aria-label="Search tasks"
               placeholder="Search tasks, URLs, assignees..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
@@ -818,7 +893,73 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
         </div>
       )}
 
+      {/* Suggested tasks (created by automation or Generate) awaiting review */}
+      {suggestedActivities.length > 0 && (
+        <section aria-labelledby="suggested-heading" className="p-4 bg-amber-50/50 border border-amber-200 rounded-2xl shadow-xs space-y-3">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <h2 id="suggested-heading" className="text-xs font-bold text-amber-900 uppercase tracking-wider flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                Suggested ({suggestedActivities.length})
+              </h2>
+              <p className="text-[11px] text-slate-600 mt-0.5">Approve a suggestion to put it on the board, or dismiss it.</p>
+            </div>
+            <button
+              type="button"
+              onClick={approveAll}
+              className="px-3 py-1.5 rounded-lg bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold flex items-center gap-1.5 transition"
+            >
+              <ThumbsUp className="w-3.5 h-3.5" />
+              <span>Approve all</span>
+            </button>
+          </div>
+          <ul className="space-y-2">
+            {suggestedActivities.map(act => (
+              <li key={act.id} className="p-3 bg-white border border-slate-200 rounded-xl text-xs flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className={`text-[10px] px-1.5 rounded uppercase font-bold ${act.priority === 'critical' ? 'bg-rose-100 text-rose-800' : act.priority === 'high' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{act.priority}</span>
+                    <span className="text-[10px] text-slate-500 capitalize">{act.type.replace(/_/g, ' ')}</span>
+                    <span className="text-[10px] text-slate-400 font-mono">{act.dueDate || act.month}</span>
+                  </div>
+                  <div className="font-semibold text-slate-900 mt-0.5">{act.title}</div>
+                  {act.description && <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{act.description}</p>}
+                  {act.relatedPageUrl && <div className="text-[10px] text-blue-700 font-mono truncate mt-0.5" title={act.relatedPageUrl}>{act.relatedPageUrl}</div>}
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateStatus(act.id, 'approved')}
+                    aria-label={`Approve: ${act.title}`}
+                    className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold flex items-center gap-1 transition"
+                  >
+                    <Check className="w-3 h-3" />
+                    <span>Approve</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateStatus(act.id, 'ignored')}
+                    aria-label={`Dismiss: ${act.title}`}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold flex items-center gap-1 transition"
+                  >
+                    <EyeOff className="w-3 h-3" />
+                    <span>Dismiss</span>
+                  </button>
+                  <button type="button" onClick={() => handleEditClick(act)} className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-slate-100 transition-colors" title="Edit task" aria-label={`Edit: ${act.title}`}>
+                    <Edit2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button type="button" onClick={() => handleDelete(act.id)} className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-100 transition-colors" title="Delete task" aria-label={`Delete: ${act.title}`}>
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       {/* Kanban Board View - Exactly 3 columns taking equal 1/3rd width each */}
+
       {viewMode === 'kanban' ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 w-full items-start">
           {columns.map(col => {
@@ -864,6 +1005,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                               onClick={() => handleEditClick(act)}
                               className="p-1 text-slate-400 hover:text-blue-600 rounded transition-colors"
                               title="Edit task"
+                              aria-label={`Edit: ${act.title}`}
                             >
                               <Edit2 className="w-3.5 h-3.5" />
                             </button>
@@ -871,6 +1013,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                               onClick={() => handleDelete(act.id)}
                               className="p-1 text-slate-400 hover:text-rose-600 rounded transition-colors"
                               title="Delete task"
+                              aria-label={`Delete: ${act.title}`}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -965,7 +1108,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                     <select
                       value={act.status}
                       onChange={e => handleUpdateStatus(act.id, e.target.value as any)}
-                      aria-label="Task status"
+                      aria-label={`Status of task: ${act.title}`}
                       className={`text-[11px] font-bold px-2 py-1 rounded-lg border focus:outline-none ${
                         act.status === 'completed' ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
                         : act.status === 'in_progress' ? 'bg-amber-50 text-amber-800 border-amber-300'
@@ -1039,6 +1182,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                   <select
                     value={type}
                     onChange={e => setType(e.target.value as any)}
+                    aria-label="Activity type"
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-700 font-semibold"
                   >
                     <option value="content_refresh">Content Refresh</option>
@@ -1056,6 +1200,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                   <select
                     value={priority}
                     onChange={e => setPriority(e.target.value as any)}
+                    aria-label="Priority"
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-700 font-semibold"
                   >
                     <option value="critical">Critical</option>
@@ -1070,6 +1215,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                   <select
                     value={effort}
                     onChange={e => setEffort(e.target.value as any)}
+                    aria-label="Estimated effort"
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-700 font-semibold"
                   >
                     <option value="low">Low (1-2 hours)</option>
@@ -1083,6 +1229,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                   <select
                     value={impact}
                     onChange={e => setImpact(e.target.value as any)}
+                    aria-label="Expected impact"
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-700 font-semibold"
                   >
                     <option value="critical">Critical Growth</option>
@@ -1135,6 +1282,53 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
         </div>
       )}
 
+      {/* Delete confirmation */}
+      {activityToDelete && (
+        <Modal onClose={() => setActivityToDelete(null)} labelledBy="delete-activity-title" className="bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-md" bodyClassName="p-6 space-y-4">
+          <h3 id="delete-activity-title" className="text-sm font-bold text-rose-700 uppercase tracking-wider flex items-center gap-2 pr-8">
+            <Trash2 className="w-4 h-4" />
+            Delete this task?
+          </h3>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            <strong className="text-slate-900">{activityToDelete.title}</strong> will be removed permanently. This cannot be undone.
+          </p>
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+            <button type="button" data-autofocus onClick={() => setActivityToDelete(null)} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors">
+              Cancel
+            </button>
+            <button type="button" onClick={confirmDelete} className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-xs transition-all">
+              Delete task
+            </button>
+          </div>
+        </Modal>
+      )}
+
+      {/* Generate again? */}
+      {generateConfirm && (
+        <Modal onClose={() => setGenerateConfirm(null)} labelledBy="generate-confirm-title" className="bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-md" bodyClassName="p-6 space-y-4">
+          <h3 id="generate-confirm-title" className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2 pr-8">
+            <Sparkles className="w-4 h-4 text-amber-600" />
+            Tasks for {monthLabel(generateConfirm.month)} already exist
+          </h3>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            {generateConfirm.existing > 0
+              ? `There ${generateConfirm.existing === 1 ? 'is 1 task' : `are ${generateConfirm.existing} tasks`} for this month${generateConfirm.alreadyGenerated ? ' and a plan was already generated' : ''}.`
+              : 'A plan was already generated for this month.'}{' '}
+            Generating again only adds suggestions that don&rsquo;t exist yet
+            {aiEnabled ? ', and it sends a new request to your AI provider (which may cost money).' : '.'}
+          </p>
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+            <button type="button" data-autofocus onClick={() => setGenerateConfirm(null)} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors">
+              Cancel
+            </button>
+            <button type="button" onClick={() => runGenerate(generateConfirm.month)} disabled={isGenerating} className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-xs transition-all disabled:opacity-50">
+              Generate anyway
+            </button>
+          </div>
+        </Modal>
+      )}
+
     </div>
   );
+
 };

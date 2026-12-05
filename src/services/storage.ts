@@ -14,6 +14,7 @@ import {
   SyncJob,
   InstallerState,
   SubmittedPageItem,
+  SearchExtras,
   PageIndexStatus,
   AppVersionState,
   ReleaseSnapshot,
@@ -99,7 +100,9 @@ const STORAGE_KEYS = {
   USERS: 'sitelift_users',
   VERSION_STATE: 'sitelift_version_state',
   SUBMITTED_PAGES: 'sitelift_submitted_pages',
-  COMPANY_PROFILE: 'sitelift_company_profile'
+  HIDDEN_PAGES: 'sitelift_hidden_pages',
+  COMPANY_PROFILE: 'sitelift_company_profile',
+  SEARCH_EXTRAS: 'sitelift_search_extras'
 };
 
 // Keys that are kept per-browser / in memory only and never written to the server.
@@ -114,7 +117,65 @@ class StorageService {
   private pending = new Map<string, ReturnType<typeof setTimeout>>();
   private inflight = 0;
   private listeners = new Set<SaveListener>();
+  // Record ids (or map keys) as last agreed with the server, so a save can say what was deleted.
+  private synced = new Map<string, Set<string> | null>();
+  private versions = new Map<string, number>();
+  private failed = new Set<string>();
   public lastSaveError = '';
+
+  private idsOf(v: any): Set<string> | null {
+    if (Array.isArray(v)) return v.every(x => x && typeof x === 'object' && 'id' in x) ? new Set(v.map(x => String(x.id))) : null;
+    if (v && typeof v === 'object') return new Set(Object.keys(v));
+    return null;
+  }
+
+  private envelope(key: string) {
+    const value = this.cache[key] ?? null;
+    const prev = this.synced.get(key);
+    const cur = this.idsOf(value);
+    let deleted = prev && cur ? Array.from(prev).filter(id => !cur.has(id)) : [];
+    // Bulk replacements (e.g. a Google re-sync) are sent as a replace instead of a huge delete list.
+    const replace = !!prev && deleted.length > 2000 && deleted.length > prev.size / 2;
+    if (replace) deleted = [];
+    return { __sl: 2, value, deleted, replace };
+  }
+
+  private unsavedKey(key: string) {
+    return `sl_unsaved_${this.cache[STORAGE_KEYS.AUTH_USER]?.id || 'anon'}_${key}`;
+  }
+
+  private keepUnsaved(key: string, body: string) {
+    try {
+      localStorage.setItem(this.unsavedKey(key), body);
+    } catch {
+      /* quota: nothing more we can do */
+    }
+  }
+
+  /** Send changes that could not be saved earlier (e.g. the session had expired). */
+  private async replayUnsaved(): Promise<number> {
+    const prefix = this.unsavedKey('');
+    let n = 0;
+    for (const lk of Object.keys(localStorage).filter(k => k.startsWith(prefix))) {
+      const key = lk.slice(prefix.length);
+      try {
+        const res = await api<{ value: any }>('state/' + key, { method: 'PUT', raw: localStorage.getItem(lk) || 'null' });
+        this.cache[key] = res.value;
+        this.synced.set(key, this.idsOf(res.value));
+        localStorage.removeItem(lk);
+        n++;
+      } catch {
+        /* keep it for the next attempt */
+      }
+    }
+    return n;
+  }
+
+  /** Retry every save that failed. */
+  public retryFailedSaves(): void {
+    Array.from(this.failed).forEach(k => this.schedule(k));
+    this.replayUnsaved().then(n => n && this.emit('saved'));
+  }
 
   private get<T>(key: string, fallback: T): T {
     if (LOCAL_KEYS.has(key)) {
@@ -142,6 +203,7 @@ class StorageService {
     }
     this.cache[key] = value;
     if (MEMORY_KEYS.has(key)) return;
+    this.versions.set(key, (this.versions.get(key) || 0) + 1);
     this.schedule(key);
   }
 
@@ -155,11 +217,21 @@ class StorageService {
   private async flushKey(key: string) {
     this.pending.delete(key);
     this.inflight++;
+    const body = JSON.stringify(this.envelope(key));
+    const version = this.versions.get(key) || 0;
     try {
-      await api('state/' + key, { method: 'PUT', raw: JSON.stringify(this.cache[key] ?? null) });
-      this.lastSaveError = '';
+      const res = await api<{ value?: any }>('state/' + key, { method: 'PUT', raw: body });
+      // Adopt the merged result (it includes records saved meanwhile from other tabs or people),
+      // unless the user changed this collection again while the save was in flight.
+      if (res && 'value' in res && (this.versions.get(key) || 0) === version && !this.pending.has(key)) this.cache[key] = res.value;
+      this.synced.set(key, this.idsOf(res && 'value' in res ? res.value : this.cache[key]));
+      this.failed.delete(key);
+      try { localStorage.removeItem(this.unsavedKey(key)); } catch { /* ignore */ }
+      this.lastSaveError = this.failed.size ? this.lastSaveError : '';
     } catch (e: any) {
-      this.lastSaveError = e?.message || 'Could not save changes to the server.';
+      this.failed.add(key);
+      this.keepUnsaved(key, body);
+      this.lastSaveError = e?.status === 401 ? 'You were signed out. Your changes are kept and will be saved after you sign in again.' : e?.message || 'Could not save changes to the server.';
     } finally {
       this.inflight--;
       if (this.inflight === 0 && this.pending.size === 0) this.emit(this.lastSaveError ? 'error' : 'saved', this.lastSaveError);
@@ -177,7 +249,9 @@ class StorageService {
     this.pending.forEach((t, key) => {
       clearTimeout(t);
       try {
-        navigator.sendBeacon('api/state/' + key, new Blob([JSON.stringify(this.cache[key] ?? null)], { type: 'application/json' }));
+        const body = JSON.stringify(this.envelope(key));
+        // Beacons are capped at ~64 KB; anything larger is kept locally and saved on the next visit.
+        if (body.length > 60000 || !navigator.sendBeacon('api/state/' + key, new Blob([body], { type: 'application/json' }))) this.keepUnsaved(key, body);
       } catch {
         /* ignore */
       }
@@ -202,6 +276,10 @@ class StorageService {
   public async load(): Promise<void> {
     const res = await api<{ state: Record<string, any> }>('state');
     this.cache = { ...(res.state || {}), [STORAGE_KEYS.AUTH_USER]: this.cache[STORAGE_KEYS.AUTH_USER], [STORAGE_KEYS.USERS]: this.cache[STORAGE_KEYS.USERS] };
+    this.synced.clear();
+    Object.entries(res.state || {}).forEach(([k, v]) => this.synced.set(k, this.idsOf(v)));
+    this.failed.clear();
+    await this.replayUnsaved();
     if (!this.cache[STORAGE_KEYS.GLOBAL_SETTINGS]) {
       this.set(STORAGE_KEYS.GLOBAL_SETTINGS, { ...initialGlobalSettings, cronSecretToken: 'sl_' + randomToken() });
     }
@@ -321,6 +399,12 @@ class StorageService {
 
       const gscMetrics = this.get<GscQueryMetricDaily[]>(STORAGE_KEYS.GSC_METRICS, []);
       this.set(STORAGE_KEYS.GSC_METRICS, gscMetrics.filter(m => m.websiteId !== siteId));
+
+      const extras = { ...this.get<Record<string, SearchExtras>>(STORAGE_KEYS.SEARCH_EXTRAS, {}) };
+      if (extras[siteId]) {
+        delete extras[siteId];
+        this.set(STORAGE_KEYS.SEARCH_EXTRAS, extras);
+      }
 
       // 4. Clean insights, activities, reports, sync jobs
       const insights = this.get<Insight[]>(STORAGE_KEYS.INSIGHTS, initialInsights);
@@ -499,6 +583,20 @@ class StorageService {
   }
 
 
+  // AI & search visibility data, one entry per website (a site-keyed map, merged per site on the server)
+  public getSearchExtras(websiteId: string): SearchExtras | null {
+    return this.get<Record<string, SearchExtras>>(STORAGE_KEYS.SEARCH_EXTRAS, {})[websiteId] || null;
+  }
+
+  /** Merge a partial update into a website's entry. */
+  public saveSearchExtras(websiteId: string, patch: Partial<SearchExtras>): SearchExtras {
+    const all = { ...this.get<Record<string, SearchExtras>>(STORAGE_KEYS.SEARCH_EXTRAS, {}) };
+    const next: SearchExtras = { ...(all[websiteId] || {}), ...patch, websiteId };
+    all[websiteId] = next;
+    this.set(STORAGE_KEYS.SEARCH_EXTRAS, all);
+    return next;
+  }
+
   // Stored / Synced Submitted Pages
   public saveSubmittedPages(websiteId: string, pages: SubmittedPageItem[]): void {
     const storedMap = this.get<Record<string, SubmittedPageItem[]>>(STORAGE_KEYS.SUBMITTED_PAGES, {});
@@ -506,46 +604,47 @@ class StorageService {
     this.set(STORAGE_KEYS.SUBMITTED_PAGES, storedMap);
   }
 
+  /** Paths removed from All Pages; they stay hidden after later syncs. */
+  private hiddenPages(websiteId: string): Set<string> {
+    return new Set(this.get<Record<string, string[]>>(STORAGE_KEYS.HIDDEN_PAGES, {})[websiteId] || []);
+  }
+
   public deleteSubmittedPage(websiteId: string, pageIdOrUrl: string): void {
-    const currentPages = this.getSubmittedPages(websiteId);
-    const target = currentPages.find(p => p.id === pageIdOrUrl || p.pageUrl === pageIdOrUrl || p.cleanPath === pageIdOrUrl);
-    const filtered = currentPages.filter(p => p.id !== pageIdOrUrl && p.pageUrl !== pageIdOrUrl && p.cleanPath !== pageIdOrUrl);
-    this.saveSubmittedPages(websiteId, filtered);
-
-    if (target) {
-      const cleanPath = target.cleanPath;
-      const pageMetrics = this.getPageMetrics(websiteId).filter(m => m.cleanPath !== cleanPath && m.pagePath !== cleanPath && m.fullUrl !== target.pageUrl);
-      this.savePageMetrics(websiteId, pageMetrics);
-
-      const gscMetrics = this.getGscMetrics(websiteId).filter(g => g.cleanPath !== cleanPath && g.pageUrl !== target.pageUrl);
-      this.saveGscQueries(websiteId, gscMetrics);
-    }
+    this.bulkDeleteSubmittedPages(websiteId, [pageIdOrUrl]);
   }
 
   public bulkDeleteSubmittedPages(websiteId: string, pageIds: string[]): void {
     const idSet = new Set(pageIds);
-    const currentPages = this.getSubmittedPages(websiteId);
-    const toDelete = currentPages.filter(p => idSet.has(p.id) || idSet.has(p.pageUrl) || idSet.has(p.cleanPath));
-    const kept = currentPages.filter(p => !idSet.has(p.id) && !idSet.has(p.pageUrl) && !idSet.has(p.cleanPath));
-    this.saveSubmittedPages(websiteId, kept);
-
+    const toDelete = this.getSubmittedPages(websiteId).filter(p => idSet.has(p.id) || idSet.has(p.pageUrl) || idSet.has(p.cleanPath));
+    if (!toDelete.length) return;
     const deletePaths = new Set(toDelete.map(p => p.cleanPath));
     const deleteUrls = new Set(toDelete.map(p => p.pageUrl));
 
-    const pageMetrics = this.getPageMetrics(websiteId).filter(m => !deletePaths.has(m.cleanPath) && !deletePaths.has(m.pagePath) && !deleteUrls.has(m.fullUrl));
-    this.savePageMetrics(websiteId, pageMetrics);
+    const hidden = this.get<Record<string, string[]>>(STORAGE_KEYS.HIDDEN_PAGES, {});
+    hidden[websiteId] = Array.from(new Set([...(hidden[websiteId] || []), ...deletePaths])).slice(-5000);
+    this.set(STORAGE_KEYS.HIDDEN_PAGES, hidden);
 
-    const gscMetrics = this.getGscMetrics(websiteId).filter(g => !deletePaths.has(g.cleanPath) && !deleteUrls.has(g.pageUrl));
-    this.saveGscQueries(websiteId, gscMetrics);
+    const stored = this.get<Record<string, SubmittedPageItem[]>>(STORAGE_KEYS.SUBMITTED_PAGES, {})[websiteId];
+    if (stored?.length) this.saveSubmittedPages(websiteId, stored.filter(p => !deletePaths.has(p.cleanPath) && !deleteUrls.has(p.pageUrl)));
+
+    const pageRows = this.getPageMetrics(websiteId);
+    const pageMetrics = pageRows.filter(m => !deletePaths.has(m.cleanPath) && !deletePaths.has(m.pagePath) && !deleteUrls.has(m.fullUrl));
+    if (pageMetrics.length !== pageRows.length) this.savePageMetrics(websiteId, pageMetrics);
+
+    const gscRows = this.getGscMetrics(websiteId);
+    const gscMetrics = gscRows.filter(g => !deletePaths.has(g.cleanPath) && !deleteUrls.has(g.pageUrl));
+    if (gscMetrics.length !== gscRows.length) this.saveGscQueries(websiteId, gscMetrics);
   }
 
   // All Submitted Pages from GSC / Sitemap & Performance Engine
   public getSubmittedPages(websiteId: string): SubmittedPageItem[] {
-    // 1. If explicit pages were saved/synced for this website, return them directly
+    const hidden = this.hiddenPages(websiteId);
+    const visible = (list: SubmittedPageItem[]) => (hidden.size ? list.filter(p => !hidden.has(p.cleanPath)) : list);
+    // 1. Pages saved by the last Search Console sync
     const storedMap = this.get<Record<string, SubmittedPageItem[]>>(STORAGE_KEYS.SUBMITTED_PAGES, {});
     const explicitPages = storedMap[websiteId];
     if (explicitPages && explicitPages.length > 0) {
-      return explicitPages;
+      return visible(explicitPages);
     }
 
     const pageMetrics = this.getPageMetrics(websiteId);
@@ -683,7 +782,7 @@ class StorageService {
       };
     });
 
-    return result.sort((a, b) => b.totalClicks - a.totalClicks);
+    return visible(result).sort((a, b) => b.totalClicks - a.totalClicks);
   }
 
   // Insights

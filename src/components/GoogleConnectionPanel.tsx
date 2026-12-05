@@ -401,8 +401,12 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
                 className="grid sm:grid-cols-2 gap-2.5"
                 onSubmit={e => {
                   e.preventDefault();
-                  run(async () => update(await googleApi.saveOAuthClient(clientId, clientSecret), 'OAuth client saved. Now click "Sign in with Google".'));
-                  setClientSecret('');
+                  run(async () => {
+                    const saved = await googleApi.saveOAuthClient(clientId, clientSecret);
+                    // Only clear the secret once the server accepted it, so a failed save can be retried.
+                    setClientSecret('');
+                    update(saved, 'OAuth client saved. Now click "Sign in with Google".');
+                  });
                 }}
               >
                 <label className="text-[11px] font-semibold text-slate-700">

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import {
   X,
   TrendingDown,
@@ -26,6 +26,7 @@ import { Website, Keyword, ActivityType } from '../types';
 import { storage } from '../services/storage';
 import { fmt, PositionCell, StackCell, th, td } from './ui/metrics';
 import { today, addDays, currentMonth, dataEndDate } from '../utils/dates';
+import { Modal } from './ui/Modal';
 
 interface KeywordResearchModalProps {
   keyword: Keyword | null;
@@ -52,6 +53,10 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
   const [customTaskNotes, setCustomTaskNotes] = useState(
     keyword ? `Target ranking for "${keyword.keyword}" on ${keyword.targetUrl}. Priority: ${keyword.priority}.` : ''
   );
+  const titleId = useId();
+  // Titles being saved right now, so a fast double click cannot create the task twice.
+  const savingTitles = useRef<Set<string>>(new Set());
+  const [, setSavingVersion] = useState(0);
 
   if (!keyword) return null;
 
@@ -62,9 +67,20 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
   const isDropped = rankDiff < 0;
   const rankLabel = currentRank ? `#${currentRank}` : keyword.lastTrackedAt ? 'Not ranking' : '—';
 
-  // Google Search Console rows, aggregated over the latest 28 days of data.
+  // Connections: the GSC / GA4 connection records are the source of truth; the website fields are a fallback.
+  const gscConn = storage.getGscConnections()[website.id];
+  const gaConn = storage.getGaConnections()[website.id];
+  const connLabel = (value: string | undefined, status: string | undefined, fallback: string | undefined) => {
+    if (value && status && status !== 'disconnected') return status === 'connected' ? value : `${value} (${status})`;
+    return fallback || 'Not connected';
+  };
+  const gscSiteLabel = connLabel(gscConn?.siteUrl, gscConn?.status, website.gscSiteUrl);
+  const gaPropertyLabel = connLabel(gaConn?.propertyId, gaConn?.status, website.gaPropertyId);
+
+  // Google Search Console rows and GA4 sessions, both over the same latest 28 days of data.
   const gscRows = storage.getGscQueries(website.id);
-  const windowEnd = dataEndDate(gscRows.map(r => r.date));
+  const allPageMetrics = storage.getPageMetrics(website.id);
+  const windowEnd = dataEndDate(gscRows.length ? gscRows.map(r => r.date) : allPageMetrics.map(m => m.date));
   const windowStart = addDays(windowEnd, -27);
   const kwNorm = keyword.keyword.toLowerCase().trim();
   type QueryAgg = { query: string; isBranded: boolean; clicks: number; impressions: number; ctr: number; position: number; pw: number; pi: number };
@@ -97,8 +113,9 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
   } catch {
     targetPath = keyword.targetUrl.replace(/^https?:\/\/[^/]+/, '') || '/';
   }
-  const allPageMetrics = storage.getPageMetrics(website.id);
-  const pageMetrics = allPageMetrics.filter(m => m.cleanPath === targetPath || m.pagePath === targetPath);
+  const pageMetrics = allPageMetrics.filter(
+    m => (m.cleanPath === targetPath || m.pagePath === targetPath) && m.date >= windowStart && m.date <= windowEnd
+  );
   const totalGa4Sessions = pageMetrics.reduce((sum, m) => sum + m.sessions, 0);
 
   // GSC metrics: exact query if present, otherwise all related queries (28 days)
@@ -195,7 +212,18 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
     }
   ];
 
+  const month = currentMonth();
+  const normTitle = (t: string) => t.trim().replace(/\s+/g, ' ').toLowerCase();
+  const isAlreadyPlanned = (title: string) =>
+    storage
+      .getActivities(website.id)
+      .some(a => a.month === month && a.relatedKeyword === keyword.keyword && normTitle(a.title) === normTitle(title));
+
   const handleApproveSuggestedActivity = (item: typeof suggestedActivities[0]) => {
+    const key = normTitle(item.title);
+    if (savingTitles.current.has(key) || isAlreadyPlanned(item.title)) return;
+    savingTitles.current.add(key);
+    setSavingVersion(v => v + 1);
     const newAct = {
       id: `act-kw-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
       websiteId: website.id,
@@ -207,7 +235,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
       impact: (item.priority === 'critical' ? 'critical' : 'high') as any,
       relatedPageUrl: keyword.targetUrl,
       relatedKeyword: keyword.keyword,
-      month: currentMonth(),
+      month,
       status: 'approved' as const,
       assignedUser: 'SEO Specialist',
       dueDate: addDays(today(), 14),
@@ -216,6 +244,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
     };
 
     storage.saveActivity(newAct);
+    savingTitles.current.delete(key);
     setIsSaved(true);
     setTimeout(() => {
       setIsSaved(false);
@@ -225,10 +254,13 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
 
   const handleCreateCustomTask = (e: React.FormEvent) => {
     e.preventDefault();
+    const key = normTitle(customTaskTitle);
+    if (!key || isSaved || savingTitles.current.has(key) || isAlreadyPlanned(customTaskTitle)) return;
+    savingTitles.current.add(key);
     const newAct = {
       id: `act-kw-custom-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
       websiteId: website.id,
-      title: customTaskTitle,
+      title: customTaskTitle.trim(),
       description: customTaskNotes,
       type: customTaskType,
       priority: customTaskPriority,
@@ -236,7 +268,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
       impact: 'high' as const,
       relatedPageUrl: keyword.targetUrl,
       relatedKeyword: keyword.keyword,
-      month: currentMonth(),
+      month,
       status: 'approved' as const,
       assignedUser: 'SEO Growth Lead',
       dueDate: customTaskDueDate,
@@ -247,6 +279,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
     storage.saveActivity(newAct);
     setIsSaved(true);
     setTimeout(() => {
+      savingTitles.current.delete(key);
       setIsSaved(false);
       setShowCustomTask(false);
       onActivityCreated();
@@ -254,18 +287,23 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 overflow-y-auto">
-      <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-4xl max-h-[92vh] flex flex-col shadow-2xl animate-in zoom-in-95 duration-150">
+    <Modal
+      onClose={onClose}
+      labelledBy={titleId}
+      layout="custom"
+      className="bg-white border border-slate-200 rounded-3xl max-w-4xl shadow-2xl"
+      closeButtonClassName="top-3 right-3 sm:top-4 sm:right-4"
+    >
         
         {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0 bg-slate-50 rounded-t-3xl">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-600">
+        <div className="pl-4 sm:pl-6 pr-14 py-4 border-b border-slate-200 flex items-center justify-between shrink-0 bg-slate-50 rounded-t-3xl">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="hidden sm:block shrink-0 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-600">
               <KeyRound className="w-5 h-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-slate-900 truncate max-w-md">{keyword.keyword}</h3>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap min-w-0">
+                <h3 id={titleId} className="text-base font-bold text-slate-900 truncate max-w-full sm:max-w-md">{keyword.keyword}</h3>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-bold uppercase">
                   {keyword.category || 'General'}
                 </span>
@@ -282,23 +320,17 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                 href={keyword.targetUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="text-xs text-blue-600 hover:underline flex items-center gap-1 mt-0.5 font-mono"
+                className="text-xs text-blue-600 hover:underline flex items-center gap-1 mt-0.5 font-mono min-w-0"
               >
-                <span>{keyword.targetUrl}</span>
-                <ExternalLink className="w-3 h-3" />
+                <span className="truncate">{keyword.targetUrl}</span>
+                <ExternalLink className="w-3 h-3 shrink-0" />
               </a>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200 rounded-xl transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
         </div>
 
         {/* Modal Tabs */}
-        <div className="px-6 border-b border-slate-200 bg-white flex items-center gap-2 shrink-0 overflow-x-auto">
+        <div className="px-4 sm:px-6 border-b border-slate-200 bg-white flex items-center gap-2 shrink-0 overflow-x-auto">
           <button
             onClick={() => setActiveTab('overview')}
             className={`px-4 py-3 text-xs font-bold border-b-2 flex items-center gap-1.5 transition-colors whitespace-nowrap ${
@@ -349,7 +381,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 space-y-6 overflow-y-auto flex-1 bg-[#f0f5fa]">
+        <div className="p-4 sm:p-6 space-y-6 overflow-y-auto overscroll-contain flex-1 min-h-0 bg-[#f0f5fa]">
           
           {/* TAB 1: OVERVIEW & SERP METRICS */}
           {activeTab === 'overview' && (
@@ -376,7 +408,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                   <div className="text-xs text-blue-800 font-bold mt-0.5">
                     {matchingGscQuery ? 'Exact query match in GSC' : relatedGscQueries.length > 0 ? 'Aggregated related queries' : gscRows.length ? 'No matching queries' : 'Awaiting GSC sync'}
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-1">{gscRows.length ? `${windowStart} to ${windowEnd}` : `GSC Site: ${website.gscSiteUrl || 'Not connected'}`}</div>
+                  <div className="text-[10px] text-slate-500 mt-1 break-all">{gscRows.length ? `${windowStart} to ${windowEnd}` : `GSC Site: ${gscSiteLabel}`}</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
@@ -387,12 +419,12 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">GA4 Page Sessions</div>
+                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">GA4 Page Sessions (28d)</div>
                   <div className="text-2xl font-bold text-purple-700 mt-1">
                     {totalGa4Sessions.toLocaleString()}
                   </div>
-                  <div className="text-xs text-slate-600 font-medium mt-0.5">Target: {targetPath}</div>
-                  <div className="text-[10px] text-slate-500 mt-1">GA4 Property: {website.gaPropertyId || 'Not connected'}</div>
+                  <div className="text-xs text-slate-600 font-medium mt-0.5 truncate" title={targetPath}>Target: {targetPath}</div>
+                  <div className="text-[10px] text-slate-500 mt-1 break-all">GA4 Property: {gaPropertyLabel}</div>
                 </div>
               </div>
 
@@ -463,15 +495,15 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-1">
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                    <div className="text-[10px] text-slate-500 font-bold uppercase">GA4 Total Sessions</div>
+                    <div className="text-[10px] text-slate-500 font-bold uppercase">GA4 Sessions (28d)</div>
                     <div className="text-lg font-bold text-slate-900 mt-1">{totalGa4Sessions.toLocaleString()}</div>
                   </div>
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                    <div className="text-[10px] text-slate-500 font-bold uppercase">GSC Total Clicks</div>
+                    <div className="text-[10px] text-slate-500 font-bold uppercase">GSC Clicks (28d)</div>
                     <div className="text-lg font-bold text-emerald-700 mt-1">{realClicks.toLocaleString()}</div>
                   </div>
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                    <div className="text-[10px] text-slate-500 font-bold uppercase">GSC Impressions</div>
+                    <div className="text-[10px] text-slate-500 font-bold uppercase">GSC Impressions (28d)</div>
                     <div className="text-lg font-bold text-blue-700 mt-1">{realImpressions.toLocaleString()}</div>
                   </div>
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
@@ -625,13 +657,21 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                       </div>
                     </div>
 
-                    <button
-                      onClick={() => handleApproveSuggestedActivity(act)}
-                      className="shrink-0 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
-                    >
-                      <PlusCircle className="w-3.5 h-3.5" />
-                      <span>Plan Activity</span>
-                    </button>
+                    {(() => {
+                      const saving = savingTitles.current.has(normTitle(act.title));
+                      const planned = !saving && isAlreadyPlanned(act.title);
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => handleApproveSuggestedActivity(act)}
+                          disabled={saving || planned}
+                          className="shrink-0 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-emerald-600 disabled:opacity-80 disabled:pointer-events-none text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center gap-1.5"
+                        >
+                          {planned ? <CheckCircle2 className="w-3.5 h-3.5" /> : <PlusCircle className="w-3.5 h-3.5" />}
+                          <span>{saving ? 'Planning…' : planned ? 'Planned' : 'Plan Activity'}</span>
+                        </button>
+                      );
+                    })()}
                   </div>
                 ))}
               </div>
@@ -676,7 +716,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                         <option value="title_meta_improvement">Title & Meta Improvement</option>
                         <option value="ctr_optimization">CTR Optimization</option>
                         <option value="internal_linking">Internal Linking Sprint</option>
-                        <option value="schema_markup">Schema Markup</option>
+                        <option value="technical_review">Technical / Schema Review</option>
                       </select>
                     </div>
 
@@ -752,7 +792,6 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
           </button>
         </div>
 
-      </div>
-    </div>
+    </Modal>
   );
 };

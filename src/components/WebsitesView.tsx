@@ -16,6 +16,44 @@ import { storage } from '../services/storage';
 import { googleApi } from '../services/google';
 import { ALL_TIMEZONES } from '../data/geoConstants';
 
+/**
+ * Normalises user input to a bare host name: strips scheme, sc-domain:, credentials, path, query, port and a leading
+ * "www.", lowercases, converts IDN to punycode and validates the labels. Returns the domain or an error message.
+ */
+function normalizeDomainInput(input: string): { domain: string; error?: undefined } | { domain?: undefined; error: string } {
+  let host = input.trim();
+  if (!host) return { error: 'Enter a domain, e.g. example.com.' };
+  host = host.replace(/^sc-domain:/i, '').replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/^\/\//, '');
+  host = host.split(/[/?#\\]/)[0];
+  host = host.slice(host.lastIndexOf('@') + 1); // drop user:pass@
+  host = host.replace(/:\d*$/, ''); // drop :port
+  if (!host) return { error: 'Enter the domain after the scheme, e.g. https://example.com → example.com.' };
+  if (/\s/.test(host)) return { error: 'A domain cannot contain spaces.' };
+  if (host.includes('..') || host.startsWith('.')) return { error: 'The domain has an empty part (e.g. two dots in a row).' };
+  try {
+    host = new URL('http://' + host).hostname; // lowercases and converts IDN (ü) to punycode (xn--)
+  } catch {
+    return { error: 'This is not a valid domain. Use letters, digits, hyphens and dots, e.g. example.com.' };
+  }
+  host = host.toLowerCase().replace(/\.$/, '');
+  if (host.startsWith('www.') && host.split('.').length > 2) host = host.slice(4);
+  const labels = host.split('.');
+  if (labels.length < 2) return { error: 'Add the top-level domain, e.g. example.com (not just "example").' };
+  if (labels.some(l => !l)) return { error: 'The domain has an empty part (e.g. two dots in a row).' };
+  for (const l of labels) {
+    if (!/^[a-z0-9-]+$/.test(l)) return { error: `"${l}" contains characters that are not allowed in a domain.` };
+    if (l.startsWith('-') || l.endsWith('-')) return { error: `"${l}" cannot start or end with a hyphen.` };
+    if (l.length > 63) return { error: `"${l.slice(0, 20)}…" is too long (max 63 characters per part).` };
+  }
+  const tld = labels[labels.length - 1];
+  if (!/^([a-z]{2,63}|xn--[a-z0-9-]{1,59})$/.test(tld)) return { error: `".${tld}" is not a valid top-level domain.` };
+  if (host.length > 253) return { error: 'The domain is too long.' };
+  return { domain: host };
+}
+
+/** Compare domains ignoring a leading "www." so www and non-www count as the same site. */
+const sameDomain = (a: string, b: string) => a.toLowerCase().replace(/^www\./, '') === b.toLowerCase().replace(/^www\./, '');
+
 interface WebsitesViewProps {
   websites: Website[];
   activeWebsite: Website | undefined;
@@ -42,6 +80,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
   const [timezone, setTimezone] = useState('Asia/Kolkata');
   const [brandTerms, setBrandTerms] = useState('');
   const [domainError, setDomainError] = useState('');
+  const [nameError, setNameError] = useState('');
   const globalSettings = storage.getSettings();
   const googleIdentity = googleApi.cachedStatus()?.identity || '';
   const gaConns = storage.getGaConnections();
@@ -49,17 +88,21 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
 
   const handleSaveWebsite = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanDomain = domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^sc-domain:/, '').split(/[/?#]/)[0];
-    if (!name.trim() || !cleanDomain) return;
-    if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(cleanDomain)) {
-      setDomainError('Enter a domain like example.com or blog.example.com (no paths).');
+    const parsed = normalizeDomainInput(domain);
+    const nameErr = name.trim() ? '' : 'Enter a project name.';
+    setNameError(nameErr);
+    if (parsed.error !== undefined) {
+      setDomainError(parsed.error);
       return;
     }
-    if (websites.some(w => w.domain === cleanDomain && w.id !== editingSite?.id)) {
-      setDomainError('This domain is already added.');
+    const cleanDomain = parsed.domain;
+    const dup = websites.find(w => w.id !== editingSite?.id && sameDomain(w.domain || '', cleanDomain));
+    if (dup) {
+      setDomainError(`This domain is already added (${dup.name}).`);
       return;
     }
     setDomainError('');
+    if (nameErr) return;
 
     const brandArray = brandTerms
       .split(',')
@@ -111,8 +154,9 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
     setName(site.name);
     setDomain(site.domain);
     setTimezone(site.timezone || globalSettings.timezone || 'Asia/Kolkata');
-    setBrandTerms(site.brandTerms.join(', '));
+    setBrandTerms((site.brandTerms || []).join(', '));
     setDomainError('');
+    setNameError('');
   };
 
   const [siteToDelete, setSiteToDelete] = useState<Website | null>(null);
@@ -157,6 +201,8 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
               setDomain('');
               setBrandTerms('');
               setTimezone(globalSettings.timezone || 'Asia/Kolkata');
+              setDomainError('');
+              setNameError('');
               setShowAddModal(true);
             }}
             className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-xl text-xs font-bold text-white shadow-xs transition-all shrink-0"
@@ -184,6 +230,8 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
               setDomain('');
               setBrandTerms('');
               setTimezone(globalSettings.timezone || 'Asia/Kolkata');
+              setDomainError('');
+              setNameError('');
               setShowAddModal(true);
             }}
             className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-xl text-xs font-bold text-white shadow-xs transition-all mt-2"
@@ -278,7 +326,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                     <span>Brand Keywords (Phrase Match):</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {site.brandTerms.map((b, idx) => (
+                    {(site.brandTerms || []).map((b, idx) => (
                       <span key={idx} className="text-[10px] px-2.5 py-0.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-mono font-semibold">
                         "{b}"
                       </span>
@@ -385,22 +433,29 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
               {editingSite ? 'Edit website' : 'Add a website'}
             </h3>
 
-            <form onSubmit={handleSaveWebsite} className="space-y-4 text-xs">
+            <form onSubmit={handleSaveWebsite} noValidate className="space-y-4 text-xs">
               <div>
-                <label className="block text-slate-700 font-bold mb-1">Project / Friendly Name</label>
+                <label htmlFor="website-name" className="block text-slate-700 font-bold mb-1">Project / Friendly Name</label>
                 <input
+                  id="website-name"
                   type="text"
                   placeholder="e.g. My SaaS Product"
                   value={name}
-                  onChange={e => setName(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                  onChange={e => { setName(e.target.value); setNameError(''); }}
+                  aria-invalid={!!nameError}
+                  aria-describedby={nameError ? 'website-name-error' : undefined}
+                  className={`w-full px-3 py-2.5 bg-slate-50 border rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none ${nameError ? 'border-rose-400' : 'border-slate-300'}`}
                   required
                 />
+                {nameError && <p id="website-name-error" role="alert" className="text-[11px] text-rose-600 mt-1 font-medium">{nameError}</p>}
               </div>
 
               <div>
-                <label className="block text-slate-700 font-bold mb-1">Domain Name (Apex or Subdomain)</label>
+                <label htmlFor="website-domain" className="block text-slate-700 font-bold mb-1">Domain Name (Apex or Subdomain)</label>
                 <input
+                  id="website-domain"
+                  aria-invalid={!!domainError}
+                  aria-describedby={domainError ? 'website-domain-error' : undefined}
                   type="text"
                   placeholder="e.g. mysaas.com"
                   value={domain}
@@ -408,7 +463,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   className={`w-full px-3 py-2.5 bg-slate-50 border rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none font-mono ${domainError ? 'border-rose-400' : 'border-slate-300'}`}
                   required
                 />
-                {domainError && <p className="text-[11px] text-rose-600 mt-1 font-medium">{domainError}</p>}
+                {domainError && <p id="website-domain-error" role="alert" className="text-[11px] text-rose-600 mt-1 font-medium">{domainError}</p>}
               </div>
 
               <div>

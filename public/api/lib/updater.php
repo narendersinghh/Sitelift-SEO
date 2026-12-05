@@ -394,10 +394,7 @@ function upd_install(array $c, array $user): array
 
 function updates_route(string $r1, string $r2, string $method): void
 {
-    $user = require_user();
-    if (($user['role'] ?? '') !== 'admin') {
-        json_error(403, 'FORBIDDEN', 'Only administrators can manage updates.');
-    }
+    $user = require_full_admin();
     $c = upd_cfg();
     if ($r1 === 'config' && $method === 'GET') {
         json_out(['config' => upd_public_cfg(), 'installed' => upd_installed(), 'backups' => upd_backups(), 'appVersion' => SITELIFT_VERSION,

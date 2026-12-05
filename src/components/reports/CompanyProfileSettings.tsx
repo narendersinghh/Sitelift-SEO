@@ -221,7 +221,7 @@ export const CompanyProfileSettings: React.FC<{
             <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 text-[10px]">
               <div>
                 <div className="uppercase tracking-wider font-bold text-slate-400">Prepared by</div>
-                <div className="font-semibold text-slate-800 truncate">{[value.preparedBy, value.name].filter(Boolean).join(', ') || '—'}</div>
+                <div className="font-semibold text-slate-800 truncate">{[value.preparedBy, value.name].filter(Boolean).join(', ') || 'Not set'}</div>
               </div>
               <div>
                 <div className="uppercase tracking-wider font-bold text-slate-400">Generated</div>

@@ -97,7 +97,7 @@ export const isCurrentReport = (r: any): r is MonthlyReport =>
   !!r && r.version === 2 && !!r.snapshotData && !!r.snapshotData.kpis && !!r.snapshotData.period;
 
 export const reportIdFor = (month: string, websiteId: string) => `rep-${month}-${websiteId}`;
-export const defaultReportTitle = (month: string) => `SEO Performance Report — ${monthLabel(month)}`;
+export const defaultReportTitle = (month: string) => `SEO Performance Report: ${monthLabel(month)}`;
 export const defaultIntro = (website: Website, report: MonthlyReport) =>
   `This report covers search visibility, website traffic, keyword rankings and the SEO work completed for ${website.domain} in ${report.snapshotData.period.label}.`;
 
@@ -550,7 +550,7 @@ export async function generateReportSnapshot(
     const best = gainers[0];
     narrative.push(
       `${top10} of the ${checkedRows.length} keyword${checkedRows.length === 1 ? '' : 's'} checked this month rank${top10 === 1 ? 's' : ''} in the top 10${hasPrevRanks ? ` (${signed(top10 - prevTop10)} vs last month)` : ''}` +
-        (best ? `; the biggest gain was “${best.keyword}”, now #${best.rank ?? '—'}${best.prevRank ? ` (was #${best.prevRank})` : ' (newly ranking)'}.` : '.')
+        (best ? `; the biggest gain was “${best.keyword}”, now #${best.rank ?? 'n/a'}${best.prevRank ? ` (was #${best.prevRank})` : ' (newly ranking)'}.` : '.')
     );
   }
   const worstPage = declining[0];
@@ -560,7 +560,7 @@ export async function generateReportSnapshot(
       `Main loss: ${worstPage.path} dropped ${fmt(worstPage.loss)} sessions (${signed(-Math.abs(worstPage.dropPct), 1, '%')}); ${worstPage.actions.length ? `${worstPage.actions.length} recovery task${worstPage.actions.length === 1 ? ' is' : 's are'} in the plan.` : 'a recovery plan is recommended below.'}`
     );
   } else if (worstKw) {
-    narrative.push(`Biggest ranking drop: “${worstKw.keyword}” moved from #${worstKw.prevRank ?? '—'} to ${worstKw.rank ? '#' + worstKw.rank : 'outside the top 100'}.`);
+    narrative.push(`Biggest ranking drop: “${worstKw.keyword}” moved from ${worstKw.prevRank ? '#' + worstKw.prevRank : 'not ranking'} to ${worstKw.rank ? '#' + worstKw.rank : 'outside the top 100'}.`);
   }
   if (completed.length) {
     const names = completed.slice(0, 2).map(a => `“${a.title}”`).join(' and ');
@@ -584,7 +584,7 @@ export async function generateReportSnapshot(
   if (lowCtr) recommendations.push(`Rewrite the title and meta description of ${lowCtr[0]}: ${fmt(lowCtr[1].i)} impressions but only ${fmt((lowCtr[1].c / lowCtr[1].i) * 100, 1)}% CTR.`);
   const striking = checkedRows.filter(r => r.rank !== null && r.rank > 3 && r.rank <= 15).sort((a, b) => R(a.rank) - R(b.rank))[0];
   if (striking) recommendations.push(`Push “${striking.keyword}” (position ${striking.rank}) into the top 3 with internal links and a content upgrade.`);
-  if (worstKw && worstKw.keyword !== striking?.keyword) recommendations.push(`Investigate the drop for “${worstKw.keyword}” (from #${worstKw.prevRank ?? '—'} to ${worstKw.rank ? '#' + worstKw.rank : 'not ranking'}) and check the ranking URL and competitors.`);
+  if (worstKw && worstKw.keyword !== striking?.keyword) recommendations.push(`Investigate the drop for “${worstKw.keyword}” (from ${worstKw.prevRank ? '#' + worstKw.prevRank : 'not ranking'} to ${worstKw.rank ? '#' + worstKw.rank : 'not ranking'}) and check the ranking URL and competitors.`);
   if (!keywords.length) recommendations.push('Add the target keywords for this site so rankings can be tracked month over month.');
   if (!recommendations.length) recommendations.push(hasGa || hasGsc ? 'Performance is stable. Keep publishing and track new keywords to find growth opportunities.' : 'Connect GA4 and Search Console to get data-driven recommendations.');
 

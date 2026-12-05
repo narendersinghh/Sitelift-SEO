@@ -9,6 +9,16 @@ export interface GoogleStatus {
   oauth: { clientId: string; hasClientSecret: boolean; connected: boolean; email: string; connectedAt: string | null; redirectUri: string };
   connected: boolean;
   identity: string;
+  /** Projects that use their own Google account instead of the workspace connection. */
+  projects?: Record<string, ProjectGoogleStatus>;
+}
+
+export interface ProjectGoogleStatus {
+  override: boolean;
+  mode: 'service_account' | 'oauth' | null;
+  identity: string;
+  projectId?: string;
+  connectedAt: string | null;
 }
 
 export interface GoogleApiError {
@@ -38,21 +48,37 @@ export const googleApi = {
   removeServiceAccount: async () => (statusCache = await api<GoogleStatus>('google/service-account', { method: 'DELETE', body: {} })),
   saveOAuthClient: async (clientId: string, clientSecret: string) => (statusCache = await api<GoogleStatus>('google/oauth/config', { body: { clientId, clientSecret } })),
   disconnectOAuth: async () => (statusCache = await api<GoogleStatus>('google/oauth', { method: 'DELETE', body: {} })),
-  properties: (domain: string) => api<GooglePropertiesResult>('google/properties?domain=' + encodeURIComponent(domain)),
-  test: (type: 'gsc' | 'ga4', value: string) =>
-    api<{ success: boolean; message: string; propertyId?: string } & GoogleApiError>('google/test', { body: type === 'gsc' ? { type, siteUrl: value } : { type, propertyId: value } })
+  properties: (domain: string, websiteId?: string) =>
+    api<GooglePropertiesResult>('google/properties?domain=' + encodeURIComponent(domain) + (websiteId ? '&websiteId=' + encodeURIComponent(websiteId) : '')),
+  test: (type: 'gsc' | 'ga4', value: string, websiteId?: string) =>
+    api<{ success: boolean; message: string; propertyId?: string } & GoogleApiError>('google/test', { body: type === 'gsc' ? { type, siteUrl: value, websiteId } : { type, propertyId: value, websiteId } }),
+  /** Effective connection for one project: its own account if it has one, otherwise the workspace's. */
+  forProject: (s: GoogleStatus | null, websiteId: string) => {
+    const p = s?.projects?.[websiteId];
+    if (p?.override) return { connected: true, own: true, mode: p.mode as GoogleStatus['mode'], identity: p.identity };
+    return { connected: !!s?.connected, own: false, mode: s?.mode || 'service_account', identity: s?.identity || '' };
+  },
+  saveProjectKey: async (websiteId: string, json: string) => {
+    await api<ProjectGoogleStatus>(`google/site/${encodeURIComponent(websiteId)}/service-account`, { body: { json } });
+    return googleApi.status(true);
+  },
+  removeProjectConnection: async (websiteId: string) => {
+    await api<ProjectGoogleStatus>(`google/site/${encodeURIComponent(websiteId)}`, { method: 'DELETE', body: {} });
+    return googleApi.status(true);
+  },
+  projectOAuthUrl: (websiteId: string) => `api/google/site/${encodeURIComponent(websiteId)}/oauth-start`
 };
 
 /** Open the Google consent screen in a popup; resolves when the popup reports back. */
-export function startGoogleOAuthPopup(): Promise<{ ok: boolean; message: string }> {
+export function startGoogleOAuthPopup(url = 'api/google/oauth/start'): Promise<{ ok: boolean; message: string }> {
   return new Promise(resolve => {
     const w = 520;
     const h = 640;
     const left = window.screenX + (window.outerWidth - w) / 2;
     const top = window.screenY + (window.outerHeight - h) / 2;
-    const popup = window.open('api/google/oauth/start', 'sitelift-google', `width=${w},height=${h},left=${left},top=${top}`);
+    const popup = window.open(url, 'sitelift-google', `width=${w},height=${h},left=${left},top=${top}`);
     if (!popup) {
-      window.location.href = 'api/google/oauth/start';
+      window.location.href = url;
       return;
     }
     let done = false;
@@ -159,7 +185,7 @@ export async function syncWebsiteGoogleData(website: Website, days = 90): Promis
   const startedAt = new Date().toISOString();
   let data: any;
   try {
-    data = await api('google/fetch', { body: { siteUrl, propertyId, days } });
+    data = await api('google/fetch', { body: { siteUrl, propertyId, days, websiteId: website.id } });
   } catch (e: any) {
     result.errors.push({ message: e?.message || 'Could not reach Google.' });
     result.summary = result.errors[0].message;
