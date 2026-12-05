@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { Website, Keyword, KeywordPriority, KeywordIntent, KeywordStatus } from '../types';
 import { storage } from '../services/storage';
+import { th, td } from './ui/metrics';
 import { checkKeywordRanks } from '../services/rankTracker';
 import { KeywordResearchModal } from './KeywordResearchModal';
 import { ALL_COUNTRIES, ALL_TIMEZONES } from '../data/geoConstants';
@@ -385,7 +386,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
             <span>Improved (↑)</span>
             <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-200 text-emerald-900 font-bold">Gains</span>
           </div>
-          <div className="text-2xl font-extrabold text-emerald-900 mt-1">+{rankGains}</div>
+          <div className="text-2xl font-extrabold text-emerald-900 mt-1">{rankGains ? `+${rankGains}` : '0'}</div>
           <div className="text-xs text-emerald-700 mt-0.5 font-semibold">Gained higher rank</div>
         </div>
 
@@ -401,7 +402,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
             <span>Declined (↓)</span>
             <span className="text-[10px] px-2 py-0.5 rounded bg-rose-200 text-rose-900 font-bold">Drops</span>
           </div>
-          <div className="text-2xl font-extrabold text-rose-900 mt-1">-{rankDrops}</div>
+          <div className="text-2xl font-extrabold text-rose-900 mt-1">{rankDrops ? `−${rankDrops}` : '0'}</div>
           <div className="text-xs text-rose-700 mt-0.5 font-semibold">Dropped in SERP</div>
         </div>
 
@@ -613,9 +614,9 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-100/70 text-slate-600 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider">
+              <thead className="bg-slate-50 border-b border-slate-200">
                 <tr>
-                  <th className="w-10 py-3 px-3 text-center">
+                  <th className="w-10 py-2.5 px-3 text-center">
                     <input
                       type="checkbox"
                       checked={filteredKeywords.length > 0 && filteredKeywords.every(kw => selectedKeywordIds.has(kw.id))}
@@ -637,14 +638,10 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                       className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                     />
                   </th>
-                  <th className="py-3 px-4">Keyword & Target URL</th>
-                  <th className="py-3 px-3">Device & Geo</th>
-                  <th className="py-3 px-3">Category</th>
-                  <th className="py-3 px-3 text-center">Rank</th>
-                  <th className="py-3 px-3 text-center">Change</th>
-                  <th className="py-3 px-3 text-center">Best</th>
-                  <th className="py-3 px-3">SERP Features</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                  <th className={th}>Keyword</th>
+                  <th className={th + ' text-right'} title="Current Google position, change since the last check and best position">Rank</th>
+                  <th className={th + ' hidden md:table-cell'}>Market</th>
+                  <th className={th + ' w-20'}><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
@@ -654,122 +651,66 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                   const isLoss = rankChange < 0;
 
                   return (
-                    <tr key={kw.id} className={`hover:bg-slate-50 transition-colors ${selectedKeywordIds.has(kw.id) ? 'bg-blue-50/40' : ''}`}>
-                      <td className="w-10 py-3 px-3 text-center">
+                    <tr key={kw.id} onClick={() => setSelectedKeywordForResearch(kw)} className={`hover:bg-blue-50/40 transition-colors cursor-pointer ${selectedKeywordIds.has(kw.id) ? 'bg-blue-50/60' : ''}`}>
+                      <td className="w-10 py-2.5 px-3 text-center" onClick={e => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           checked={selectedKeywordIds.has(kw.id)}
                           onChange={() => handleToggleSelectKeyword(kw.id)}
                           className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                          aria-label={`Select ${kw.keyword}`}
                         />
                       </td>
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-900">{kw.keyword}</span>
-                          {kw.isBranded && (
-                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200 font-bold">
-                              Brand
-                            </span>
+                      <td className={td + ' max-w-0 w-full'}>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-semibold text-slate-900 truncate" title={kw.keyword}>{kw.keyword}</span>
+                          {kw.isBranded && <span className="shrink-0 text-[9px] px-1.5 rounded bg-purple-100 text-purple-800 border border-purple-200 font-bold">Brand</span>}
+                          {(kw.priority === 'critical' || kw.priority === 'high') && (
+                            <span className={`shrink-0 text-[9px] px-1.5 rounded capitalize font-semibold border ${kw.priority === 'critical' ? 'bg-rose-100 text-rose-800 border-rose-200' : 'bg-amber-100 text-amber-800 border-amber-200'}`}>{kw.priority}</span>
                           )}
-                          <span className={`text-[9px] px-1.5 py-0.5 rounded capitalize font-semibold ${
-                            kw.priority === 'critical' ? 'bg-rose-100 text-rose-800 border border-rose-200' :
-                            kw.priority === 'high' ? 'bg-amber-100 text-amber-800 border border-amber-200' :
-                            'bg-slate-100 text-slate-700 border border-slate-200'
-                          }`}>
-                            {kw.priority}
-                          </span>
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate max-w-xs mt-0.5 font-mono">
-                          {kw.targetUrl.replace(/^https?:\/\/[^/]+/, '') || '/'}
+                        <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[10px] text-slate-500">
+                          <span className="shrink-0">{kw.category}</span>
+                          <span className="font-mono truncate" title={kw.rankedUrl || kw.targetUrl}>{(kw.rankedUrl || kw.targetUrl || '').replace(/^https?:\/\/[^/]+/, '') || '/'}</span>
                         </div>
                       </td>
-
-                      <td className="py-3 px-3">
-                        <div className="flex items-center gap-1.5">
-                          {kw.device === 'mobile' || !kw.device ? (
-                            <span className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-semibold" title="Mobile Crawler">
-                              <Smartphone className="w-3 h-3 text-blue-600" />
-                              <span>Mobile</span>
-                            </span>
-                          ) : (
-                            <span className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-semibold" title="Desktop Crawler">
-                              <Monitor className="w-3 h-3 text-sky-600" />
-                              <span>Desktop</span>
-                            </span>
-                          )}
-                          <span className="text-[10px] px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 font-bold uppercase" title={getCountryName(kw.country)}>
-                            {kw.country || 'IN'}
-                          </span>
-                        </div>
-                      </td>
-
-                      <td className="py-3 px-3">
-                        <span className="text-[11px] font-medium text-slate-700 px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200">{kw.category}</span>
-                      </td>
-
-                      <td className="py-3 px-3 text-center">
+                      <td className={td}>
                         {kw.currentRank ? (
-                          <span className={`font-extrabold text-sm ${
-                            kw.currentRank <= 3 ? 'text-emerald-700' : kw.currentRank <= 10 ? 'text-purple-700' : 'text-slate-800'
-                          }`}>
-                            #{kw.currentRank}
-                          </span>
+                          <div className="text-right whitespace-nowrap leading-tight">
+                            <div className={`font-mono font-extrabold text-sm ${kw.currentRank <= 3 ? 'text-emerald-700' : kw.currentRank <= 10 ? 'text-blue-700' : 'text-slate-800'}`}>#{kw.currentRank}</div>
+                            <div className="text-[10px] font-mono mt-0.5">
+                              {rankChange !== 0 && <span className={`font-semibold ${isGain ? 'text-emerald-700' : 'text-rose-700'}`}>{isGain ? '▲' : '▼'}{Math.abs(rankChange)} </span>}
+                              <span className="text-slate-400">{kw.bestRank ? `best #${kw.bestRank}` : ''}</span>
+                            </div>
+                          </div>
                         ) : (
-                          <span className="text-slate-400 font-mono">Unranked</span>
+                          <div className="text-right text-[11px] text-slate-400 whitespace-nowrap">{kw.lastTrackedAt ? 'Not in top 100' : 'Not checked yet'}</div>
                         )}
                       </td>
-
-                      <td className="py-3 px-3 text-center">
-                        {rankChange !== 0 ? (
-                          <span className={`inline-flex items-center gap-0.5 font-bold text-xs ${
-                            isGain ? 'text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded' : 'text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded'
-                          }`}>
-                            {isGain ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-                            {isGain ? `+${rankChange}` : rankChange}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
+                      <td className={td + ' hidden md:table-cell whitespace-nowrap'}>
+                        <span className="inline-flex items-center gap-1 text-[11px] text-slate-600" title={`${kw.device === 'desktop' ? 'Desktop' : 'Mobile'} · ${getCountryName(kw.country)}`}>
+                          {kw.device === 'desktop' ? <Monitor className="w-3.5 h-3.5 text-slate-400" /> : <Smartphone className="w-3.5 h-3.5 text-slate-400" />}
+                          <span className="font-bold uppercase">{kw.country || 'IN'}</span>
+                        </span>
                       </td>
-
-                      <td className="py-3 px-3 text-center text-slate-600 font-mono font-semibold">
-                        {kw.bestRank ? `#${kw.bestRank}` : '—'}
+                      <td className={td + ' text-right whitespace-nowrap'} onClick={e => e.stopPropagation()}>
+                        <button
+                          onClick={() => setSelectedKeywordForResearch(kw)}
+                          className="p-1.5 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white transition"
+                          title="Research & plan"
+                          aria-label="Research and plan"
+                        >
+                          <BarChart3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteKeyword(kw.id)}
+                          className="p-1.5 ml-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                          title="Delete keyword"
+                          aria-label="Delete keyword"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </td>
-
-                      <td className="py-3 px-3">
-                        <div className="flex flex-wrap gap-1">
-                          {kw.serpFeatures && kw.serpFeatures.length > 0 ? (
-                            kw.serpFeatures.map((f, i) => (
-                              <span key={i} className="text-[9px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 font-medium">
-                                {f.replace('_', ' ')}
-                              </span>
-                            ))
-                          ) : (
-                            <span className="text-[10px] text-slate-400">Standard organic</span>
-                          )}
-                        </div>
-                      </td>
-
-                      <td className="py-3 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            onClick={() => setSelectedKeywordForResearch(kw)}
-                            className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[11px] font-bold transition-all flex items-center gap-1.5 shadow-xs"
-                            title="Open in-depth rank drop and SERP research"
-                          >
-                            <BarChart3 className="w-3.5 h-3.5" />
-                            <span>Research & Plan</span>
-                          </button>
-                          <button
-                            onClick={() => handleDeleteKeyword(kw.id)}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-100 transition-colors"
-                            title="Delete keyword"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-
                     </tr>
                   );
                 })}

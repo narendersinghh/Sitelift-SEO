@@ -19,6 +19,7 @@ import {
 import { DecliningPageItem, ActivityType, Website } from '../types';
 import { storage } from '../services/storage';
 import { today, addDays } from '../utils/dates';
+import { fmt, signed, ChangeCell, PositionCell, th, td } from './ui/metrics';
 
 interface PageDetailModalProps {
   item: DecliningPageItem | null;
@@ -224,7 +225,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                   <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Total GA4 Sessions</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{item.currentSessions.toLocaleString()}</div>
                   <div className="text-xs text-rose-600 font-bold mt-0.5">
-                    -{item.absoluteLoss.toLocaleString()} ({item.dropPercentage}%)
+                    {signed(-item.absoluteLoss)} ({signed(-item.dropPercentage,1,'%')})
                   </div>
                 </div>
 
@@ -232,7 +233,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                   <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Total GSC Clicks</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{item.currentClicks.toLocaleString()}</div>
                   <div className={`text-xs font-bold mt-0.5 ${item.clickChange < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
-                    {item.clickChange >= 0 ? '+' : ''}{item.clickChange.toLocaleString()} clicks
+                    {signed(item.clickChange)} clicks
                   </div>
                 </div>
 
@@ -259,115 +260,29 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                   <span className="text-[11px] text-slate-500">All data directly computed from Google Search Console</span>
                 </div>
 
+                <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-100 text-slate-600 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider">
+                  <thead className="bg-slate-100 border-b border-slate-200">
                     <tr>
-                      <th className="py-3.5 px-4">Performance Metric</th>
-                      <th className="py-3.5 px-4 text-center bg-blue-50/70 text-blue-800">Branded Queries</th>
-                      <th className="py-3.5 px-4 text-center bg-purple-50/70 text-purple-800">Non-Branded Queries</th>
-                      <th className="py-3.5 px-4 text-right">Variance / Insight</th>
+                      <th className={th}>Metric</th>
+                      <th className={`${th} text-right text-blue-800`}>Branded</th>
+                      <th className={`${th} text-right text-purple-800`}>Non-branded</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white">
-                    {/* Clicks Row */}
-                    <tr className="hover:bg-slate-50 transition-colors">
-                      <td className="py-3.5 px-4 font-bold text-slate-800">Organic Clicks</td>
-                      <td className="py-3.5 px-4 text-center bg-blue-50/40">
-                        <div className="font-bold text-slate-900 font-mono">{research.brandClicks.toLocaleString()}</div>
-                        <div className="text-[11px] text-slate-500 font-mono">Prev: {research.prevBrandClicks.toLocaleString()}</div>
-                      </td>
-                      <td className="py-3.5 px-4 text-center bg-purple-50/40">
-                        <div className="font-bold text-slate-900 font-mono">{research.nonBrandClicks.toLocaleString()}</div>
-                        <div className="text-[11px] text-slate-500 font-mono">Prev: {research.prevNonBrandClicks.toLocaleString()}</div>
-                      </td>
-                      <td className="py-3.5 px-4 text-right">
-                        <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                          research.nonBrandLoss > research.brandLoss
-                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                            : 'bg-amber-50 text-amber-700 border border-amber-200'
-                        }`}>
-                          {research.nonBrandLoss > research.brandLoss ? 'Non-Brand Loss Dominant' : 'Brand Loss Dominant'}
-                        </span>
-                      </td>
-                    </tr>
-
-                    {/* Lost Clicks Row */}
-                    <tr className="hover:bg-slate-50 transition-colors">
-                      <td className="py-3.5 px-4 font-bold text-slate-800">Lost Clicks</td>
-                      <td className="py-3.5 px-4 text-center bg-blue-50/40 font-mono font-bold text-amber-600">
-                        -{research.brandLoss} (-{research.brandLossPct}%)
-                      </td>
-                      <td className="py-3.5 px-4 text-center bg-purple-50/40 font-mono font-bold text-rose-600">
-                        -{research.nonBrandLoss} (-{research.nonBrandLossPct}%)
-                      </td>
-                      <td className="py-3.5 px-4 text-right text-slate-600 text-[11px]">
-                        Total {research.brandLoss + research.nonBrandLoss} lost clicks
-                      </td>
-                    </tr>
-
-                    {/* Impressions Row */}
-                    <tr className="hover:bg-slate-50 transition-colors">
-                      <td className="py-3.5 px-4 font-bold text-slate-800">Search Impressions</td>
-                      <td className="py-3.5 px-4 text-center bg-blue-50/40">
-                        <div className="font-bold text-slate-900 font-mono">{research.brandImpressions.toLocaleString()}</div>
-                        <div className="text-[11px] text-slate-500 font-mono">Prev: {research.prevBrandImpressions.toLocaleString()}</div>
-                      </td>
-                      <td className="py-3.5 px-4 text-center bg-purple-50/40">
-                        <div className="font-bold text-slate-900 font-mono">{research.nonBrandImpressions.toLocaleString()}</div>
-                        <div className="text-[11px] text-slate-500 font-mono">Prev: {research.prevNonBrandImpressions.toLocaleString()}</div>
-                      </td>
-                      <td className="py-3.5 px-4 text-right text-slate-600 font-mono text-[11px]">
-                        Imp Loss: -{research.nonBrandImpLoss} (NB) vs -{research.brandImpLoss} (B)
-                      </td>
-                    </tr>
-
-                    {/* CTR Row */}
-                    <tr className="hover:bg-slate-50 transition-colors">
-                      <td className="py-3.5 px-4 font-bold text-slate-800">Click-Through Rate (CTR)</td>
-                      <td className="py-3.5 px-4 text-center bg-blue-50/40">
-                        <div className="font-bold text-slate-900 font-mono">{research.brandCtr}%</div>
-                        <div className="text-[11px] text-slate-500 font-mono">Prev: {research.prevBrandCtr}%</div>
-                      </td>
-                      <td className="py-3.5 px-4 text-center bg-purple-50/40">
-                        <div className="font-bold text-slate-900 font-mono">{research.nonBrandCtr}%</div>
-                        <div className="text-[11px] text-slate-500 font-mono">Prev: {research.prevNonBrandCtr}%</div>
-                      </td>
-                      <td className="py-3.5 px-4 text-right text-slate-600 text-[11px]">
-                        {research.nonBrandCtr < research.prevNonBrandCtr ? 'Non-brand CTR dropped' : 'Non-brand CTR stable'}
-                      </td>
-                    </tr>
-
-                    {/* Avg Position Row */}
-                    <tr className="hover:bg-slate-50 transition-colors">
-                      <td className="py-3.5 px-4 font-bold text-slate-800">Average SERP Position</td>
-                      <td className="py-3.5 px-4 text-center bg-blue-50/40">
-                        <div className="font-bold text-slate-900 font-mono">#{research.brandAvgPosition}</div>
-                        <div className="text-[11px] text-slate-500 font-mono">Prev: #{research.prevBrandAvgPosition}</div>
-                      </td>
-                      <td className="py-3.5 px-4 text-center bg-purple-50/40">
-                        <div className="font-bold text-slate-900 font-mono">#{research.nonBrandAvgPosition}</div>
-                        <div className="text-[11px] text-slate-500 font-mono">Prev: #{research.prevNonBrandAvgPosition}</div>
-                      </td>
-                      <td className="py-3.5 px-4 text-right text-slate-600 text-[11px]">
-                        {research.nonBrandAvgPosition > research.prevNonBrandAvgPosition ? 'Ranking slippage detected' : 'Positions preserved'}
-                      </td>
-                    </tr>
-
-                    {/* Distinct Queries Count */}
-                    <tr className="hover:bg-slate-50 transition-colors">
-                      <td className="py-3.5 px-4 font-bold text-slate-800">Ranking Queries Count</td>
-                      <td className="py-3.5 px-4 text-center bg-blue-50/40 font-mono font-bold text-slate-800">
-                        {research.brandQueriesCount} branded queries
-                      </td>
-                      <td className="py-3.5 px-4 text-center bg-purple-50/40 font-mono font-bold text-slate-800">
-                        {research.nonBrandQueriesCount} non-branded queries
-                      </td>
-                      <td className="py-3.5 px-4 text-right text-slate-600 text-[11px]">
-                        {(research.nonBrandQueriesCount / (research.brandQueriesCount + research.nonBrandQueriesCount || 1) * 100).toFixed(0)}% non-brand query share
-                      </td>
-                    </tr>
+                    <tr><td className={`${td} font-bold text-slate-800`}>Clicks</td><td className={td}><ChangeCell cur={research.brandClicks} prev={research.prevBrandClicks} showPct /></td><td className={td}><ChangeCell cur={research.nonBrandClicks} prev={research.prevNonBrandClicks} showPct /></td></tr>
+                    <tr><td className={`${td} font-bold text-slate-800`}>Impressions</td><td className={td}><ChangeCell cur={research.brandImpressions} prev={research.prevBrandImpressions} showPct /></td><td className={td}><ChangeCell cur={research.nonBrandImpressions} prev={research.prevNonBrandImpressions} showPct /></td></tr>
+                    <tr><td className={`${td} font-bold text-slate-800`}>CTR</td><td className={td}><ChangeCell cur={Number(research.brandCtr)} prev={Number(research.prevBrandCtr)} d={1} suffix="%" /></td><td className={td}><ChangeCell cur={Number(research.nonBrandCtr)} prev={Number(research.prevNonBrandCtr)} d={1} suffix="%" /></td></tr>
+                    <tr><td className={`${td} font-bold text-slate-800`}>Avg position</td><td className={td}><PositionCell cur={Number(research.brandAvgPosition)} prev={Number(research.prevBrandAvgPosition)} /></td><td className={td}><PositionCell cur={Number(research.nonBrandAvgPosition)} prev={Number(research.prevNonBrandAvgPosition)} /></td></tr>
+                    <tr><td className={`${td} font-bold text-slate-800`}>Queries</td><td className={`${td} text-right font-mono font-bold`}>{fmt(research.brandQueriesCount)}</td><td className={`${td} text-right font-mono font-bold`}>{fmt(research.nonBrandQueriesCount)}</td></tr>
                   </tbody>
                 </table>
+                </div>
+                <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-600">
+                  {research.brandLoss + research.nonBrandLoss > 0
+                    ? <>Most of the drop comes from <strong className="text-slate-900">{research.nonBrandLoss >= research.brandLoss ? 'non-branded' : 'branded'}</strong> searches ({fmt(Math.max(research.nonBrandLoss, research.brandLoss))} of {fmt(research.brandLoss + research.nonBrandLoss)} lost clicks).</>
+                    : <>Search clicks are not down for this page; the drop is in GA4 sessions from other channels.</>}
+                </div>
               </div>
 
               {/* Quick Actions to Drill Down */}
@@ -418,7 +333,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                   <div className="text-[10px] font-bold text-blue-700 uppercase tracking-wider">Branded Clicks</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{research.brandClicks.toLocaleString()}</div>
                   <div className="text-xs text-amber-600 font-bold mt-0.5">
-                    -{research.brandLoss} ({research.brandLossPct}% drop)
+                    {signed(-research.brandLoss)} ({signed(-Number(research.brandLossPct),1,'%')})
                   </div>
                   <div className="text-[10px] text-slate-500 mt-1">Prev: {research.prevBrandClicks.toLocaleString()} clicks</div>
                 </div>
@@ -429,7 +344,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                   <div className="text-xs text-slate-700 font-medium mt-0.5">
                     Prev: {research.prevBrandImpressions.toLocaleString()}
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-1">Loss: -{research.brandImpLoss.toLocaleString()} ({research.brandImpLossPct}%)</div>
+                  <div className="text-[10px] text-slate-500 mt-1">Impressions: {signed(-research.brandImpLoss)} ({signed(-Number(research.brandImpLossPct),1,'%')})</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
@@ -464,27 +379,19 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                 ) : (
                   <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-xs">
                     <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-100 text-slate-600 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider">
+                      <thead className="bg-slate-100 border-b border-slate-200">
                         <tr>
-                          <th className="py-3 px-4">Branded Query</th>
-                          <th className="py-3 px-3 text-right">Previous Clicks</th>
-                          <th className="py-3 px-3 text-right">Current Clicks</th>
-                          <th className="py-3 px-3 text-right">Click Loss</th>
-                          <th className="py-3 px-3 text-right">Prev Pos</th>
-                          <th className="py-3 px-3 text-right">Cur Pos</th>
+                          <th className={th}>Branded query</th>
+                          <th className={`${th} text-right`}>Clicks</th>
+                          <th className={`${th} text-right`}>Position</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 bg-white">
                         {brandedQueries.map((q, idx) => (
                           <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                            <td className="py-3 px-4 font-bold text-blue-700">{q.query}</td>
-                            <td className="py-3 px-3 text-right text-slate-500 font-mono">{q.previousClicks}</td>
-                            <td className="py-3 px-3 text-right text-slate-900 font-mono font-bold">{q.currentClicks}</td>
-                            <td className="py-3 px-3 text-right">
-                              <span className="font-bold text-amber-600 font-mono">-{q.clickLoss}</span>
-                            </td>
-                            <td className="py-3 px-3 text-right text-slate-500 font-mono">#{q.previousPosition}</td>
-                            <td className="py-3 px-3 text-right font-bold text-blue-600 font-mono">#{q.currentPosition}</td>
+                            <td className={`${td} max-w-0 w-full`}><div className="font-bold text-blue-700 truncate" title={q.query}>{q.query}</div></td>
+                            <td className={td}><ChangeCell cur={q.currentClicks} prev={q.previousClicks} /></td>
+                            <td className={td}><PositionCell cur={Number(q.currentPosition)} prev={Number(q.previousPosition)} /></td>
                           </tr>
                         ))}
                       </tbody>
@@ -506,7 +413,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                   <div className="text-[10px] font-bold text-purple-700 uppercase tracking-wider">Non-Brand Clicks</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{research.nonBrandClicks.toLocaleString()}</div>
                   <div className="text-xs text-rose-600 font-bold mt-0.5">
-                    -{research.nonBrandLoss} ({research.nonBrandLossPct}% drop)
+                    {signed(-research.nonBrandLoss)} ({signed(-Number(research.nonBrandLossPct),1,'%')})
                   </div>
                   <div className="text-[10px] text-slate-500 mt-1">Prev: {research.prevNonBrandClicks.toLocaleString()} clicks</div>
                 </div>
@@ -517,7 +424,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                   <div className="text-xs text-slate-700 font-medium mt-0.5">
                     Prev: {research.prevNonBrandImpressions.toLocaleString()}
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-1">Loss: -{research.nonBrandImpLoss.toLocaleString()} ({research.nonBrandImpLossPct}%)</div>
+                  <div className="text-[10px] text-slate-500 mt-1">Impressions: {signed(-research.nonBrandImpLoss)} ({signed(-Number(research.nonBrandImpLossPct),1,'%')})</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
@@ -552,27 +459,19 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                 ) : (
                   <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-xs">
                     <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-100 text-slate-600 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider">
+                      <thead className="bg-slate-100 border-b border-slate-200">
                         <tr>
-                          <th className="py-3 px-4">Non-Branded Query</th>
-                          <th className="py-3 px-3 text-right">Previous Clicks</th>
-                          <th className="py-3 px-3 text-right">Current Clicks</th>
-                          <th className="py-3 px-3 text-right">Click Loss</th>
-                          <th className="py-3 px-3 text-right">Prev Pos</th>
-                          <th className="py-3 px-3 text-right">Cur Pos</th>
+                          <th className={th}>Non-branded query</th>
+                          <th className={`${th} text-right`}>Clicks</th>
+                          <th className={`${th} text-right`}>Position</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 bg-white">
                         {nonBrandedQueries.map((q, idx) => (
                           <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                            <td className="py-3 px-4 font-bold text-slate-900">{q.query}</td>
-                            <td className="py-3 px-3 text-right text-slate-500 font-mono">{q.previousClicks}</td>
-                            <td className="py-3 px-3 text-right text-slate-900 font-mono font-bold">{q.currentClicks}</td>
-                            <td className="py-3 px-3 text-right">
-                              <span className="font-bold text-rose-600 font-mono">-{q.clickLoss}</span>
-                            </td>
-                            <td className="py-3 px-3 text-right text-slate-500 font-mono">#{q.previousPosition}</td>
-                            <td className="py-3 px-3 text-right font-bold text-amber-600 font-mono">#{q.currentPosition}</td>
+                            <td className={`${td} max-w-0 w-full`}><div className="font-bold text-slate-900 truncate" title={q.query}>{q.query}</div></td>
+                            <td className={td}><ChangeCell cur={q.currentClicks} prev={q.previousClicks} /></td>
+                            <td className={td}><PositionCell cur={Number(q.currentPosition)} prev={Number(q.previousPosition)} /></td>
                           </tr>
                         ))}
                       </tbody>

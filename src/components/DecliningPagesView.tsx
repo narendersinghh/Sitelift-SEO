@@ -20,6 +20,7 @@ import { Website, DecliningPageItem } from '../types';
 import { computeDecliningPages, DecliningPagesFilterOptions } from '../services/decliningPagesEngine';
 import { storage } from '../services/storage';
 import { dataEndDate, rollingWindow, monthStart, monthEnd } from '../utils/dates';
+import { fmt, signed, ChangeCell, PositionCell, th, td } from './ui/metrics';
 
 interface DecliningPagesViewProps {
   website: Website;
@@ -530,128 +531,79 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
 
       {/* Declining Pages Table */}
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+        <div className="px-4 py-2.5 border-b border-slate-100 text-[11px] text-slate-500 flex items-center justify-between gap-2 flex-wrap">
+          <span>Click a row for the full diagnosis (CTR, losing queries, recommendations).</span>
+          <span className="font-mono">{fmt(decliningPages.length)} page{decliningPages.length === 1 ? '' : 's'}</span>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs text-slate-800">
-            <thead className="bg-slate-100/70 border-b border-slate-200 text-[10px] uppercase font-bold text-slate-600 tracking-wider">
+            <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
-                <th className="px-4 py-3">Priority</th>
-                <th className="px-4 py-3">Declining Page URL</th>
-                <th className="px-4 py-3 text-right">Previous Sessions</th>
-                <th className="px-4 py-3 text-right">Current Sessions</th>
-                <th className="px-4 py-3 text-right">Session Loss</th>
-                <th className="px-4 py-3 text-right">Decline %</th>
-                <th className="px-4 py-3 text-right">GSC Clicks Lost</th>
-                <th className="px-4 py-3 text-right">CTR Shift</th>
-                <th className="px-4 py-3 text-right">Avg Position</th>
-                <th className="px-4 py-3 text-center">Action Plan</th>
+                <th className={th}>Page</th>
+                <th className={th + ' text-right'} title="GA4 sessions: current period vs comparison period">Sessions</th>
+                <th className={th + ' text-right hidden md:table-cell'} title="Search Console clicks: current vs comparison period">Search clicks</th>
+                <th className={th + ' text-right hidden lg:table-cell'} title="Average Google position (lower is better)">Avg position</th>
+                <th className={th + ' text-right hidden sm:table-cell'}>Priority</th>
+                <th className={th + ' w-10'}><span className="sr-only">Open</span></th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 font-sans bg-white">
+            <tbody className="divide-y divide-slate-100 bg-white">
               {paginatedPages.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-6 py-12 text-center text-slate-400">
+                  <td colSpan={6} className="px-6 py-12 text-center text-slate-400">
                     <AlertCircle className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                    <p className="text-sm font-bold text-slate-700">No Declining Pages Found</p>
+                    <p className="text-sm font-bold text-slate-700">No declining pages</p>
                     <p className="text-xs text-slate-500 mt-1">
-                      No URLs exceeded the &gt;{minDropPct}% traffic drop threshold for the selected comparative date range.
+                      No page dropped more than {minDropPct}% in the selected period. Try a longer period or lower the thresholds under Filters.
                     </p>
                   </td>
                 </tr>
               ) : (
-                paginatedPages.map((item, idx) => (
-                  <tr key={idx} className="hover:bg-slate-50 transition-colors group">
-                    
-                    {/* Priority Badge */}
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${getPriorityBadge(item.priorityLevel, item.priorityScore)}`}>
-                        {item.priorityLevel}
-                        <span className="text-[9px] opacity-75 font-mono">({item.priorityScore})</span>
-                      </span>
-                    </td>
-
-                    {/* Page Path & Category */}
-                    <td className="px-4 py-3 min-w-[240px]">
-                      <div className="font-bold text-slate-900 truncate max-w-xs flex items-center gap-1.5">
-                        <span className="truncate">{item.cleanPath}</span>
-                        <a
-                          href={item.pageUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-blue-600 transition-opacity"
-                        >
+                paginatedPages.map(item => (
+                  <tr key={item.pageUrl} onClick={() => onOpenPageDetail(item)} className="hover:bg-blue-50/40 transition-colors group cursor-pointer">
+                    <td className={td + ' max-w-0 w-full'}>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-semibold text-slate-900 truncate" title={item.cleanPath}>{item.cleanPath}</span>
+                        <a href={item.pageUrl} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="shrink-0 text-slate-300 hover:text-blue-600" aria-label="Open page">
                           <ExternalLink className="w-3 h-3" />
                         </a>
                       </div>
-                      <div className="flex items-center gap-2 mt-0.5">
-                        <span className="text-[10px] text-slate-500 font-medium">
-                          {item.pageCategory}
-                        </span>
-                        {item.topLosingQueries[0] && (
-                          <span className="text-[10px] text-blue-700 truncate max-w-[160px] font-mono font-medium">
-                            ↳ {item.topLosingQueries[0].query}
-                          </span>
-                        )}
+                      <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[10px]">
+                        <span className="text-slate-500 shrink-0">{item.pageCategory}</span>
+                        <span className={`sm:hidden inline-flex px-1.5 rounded font-bold uppercase border ${getPriorityBadge(item.priorityLevel, item.priorityScore)}`}>{item.priorityLevel}</span>
+                        {item.topLosingQueries[0] && <span className="text-blue-700 truncate font-mono" title={item.topLosingQueries[0].query}>↳ {item.topLosingQueries[0].query}</span>}
                       </div>
                     </td>
-
-                    {/* Previous Sessions */}
-                    <td className="px-4 py-3 text-right font-mono text-slate-600">
-                      {item.previousSessions.toLocaleString()}
+                    <td className={td}>
+                      <div className="text-right whitespace-nowrap leading-tight">
+                        <div className="font-mono font-bold text-slate-900">{fmt(item.currentSessions)}</div>
+                        <div className="text-[10px] font-mono mt-0.5">
+                          <span className="text-slate-400">{fmt(item.previousSessions)} → </span>
+                          <span className="font-semibold text-rose-700">{signed(-item.absoluteLoss)} ({signed(-item.dropPercentage, 1, '%')})</span>
+                        </div>
+                      </div>
                     </td>
-
-                    {/* Current Sessions */}
-                    <td className="px-4 py-3 text-right font-mono text-slate-900 font-bold">
-                      {item.currentSessions.toLocaleString()}
+                    <td className={td + ' hidden md:table-cell'}>
+                      <ChangeCell cur={item.currentClicks} prev={item.previousClicks} />
                     </td>
-
-                    {/* Session Loss */}
-                    <td className="px-4 py-3 text-right font-mono font-bold text-rose-700 whitespace-nowrap">
-                      -{item.absoluteLoss.toLocaleString()}
+                    <td className={td + ' hidden lg:table-cell'}>
+                      <PositionCell cur={item.currentAvgPosition} prev={item.previousAvgPosition} />
                     </td>
-
-                    {/* Decline Percentage */}
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <span className="font-mono font-bold text-rose-800 bg-rose-100 px-2 py-0.5 rounded-md border border-rose-200">
-                        -{item.dropPercentage}%
+                    <td className={td + ' text-right hidden sm:table-cell'}>
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border whitespace-nowrap ${getPriorityBadge(item.priorityLevel, item.priorityScore)}`} title={`Priority score ${item.priorityScore}/100`}>
+                        {item.priorityLevel} <span className="font-mono opacity-70">{item.priorityScore}</span>
                       </span>
                     </td>
-
-                    {/* Clicks Lost (GSC) */}
-                    <td className="px-4 py-3 text-right font-mono text-amber-800 font-semibold">
-                      {item.clickChange < 0 ? item.clickChange : `-${item.previousClicks - item.currentClicks}`}
-                    </td>
-
-                    {/* CTR Shift */}
-                    <td className="px-4 py-3 text-right font-mono text-slate-700">
-                      <span className={item.currentCtr < item.previousCtr ? 'text-rose-700 font-bold' : 'text-slate-700'}>
-                        {item.currentCtr}%
-                      </span>
-                      <span className="text-[10px] text-slate-400 ml-1">
-                        (was {item.previousCtr}%)
-                      </span>
-                    </td>
-
-                    {/* Position Change */}
-                    <td className="px-4 py-3 text-right font-mono text-slate-700 whitespace-nowrap">
-                      <span className={item.currentAvgPosition > item.previousAvgPosition ? 'text-rose-700 font-bold' : 'text-emerald-700 font-bold'}>
-                        #{item.currentAvgPosition}
-                      </span>
-                      <span className="text-[10px] text-slate-400 ml-1">
-                        (was #{item.previousAvgPosition})
-                      </span>
-                    </td>
-
-                    {/* Action Plan Button */}
-                    <td className="px-4 py-3 text-center whitespace-nowrap">
+                    <td className={td + ' text-right'}>
                       <button
-                        onClick={() => onOpenPageDetail(item)}
-                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs shadow-xs flex items-center gap-1.5 transition-all mx-auto"
+                        onClick={e => { e.stopPropagation(); onOpenPageDetail(item); }}
+                        className="p-1.5 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white transition"
+                        title="Diagnose & plan fixes"
+                        aria-label="Diagnose and plan fixes"
                       >
-                        <BarChart3 className="w-3.5 h-3.5" />
-                        <span>Research & Plan</span>
+                        <BarChart3 className="w-4 h-4" />
                       </button>
                     </td>
-
                   </tr>
                 ))
               )}

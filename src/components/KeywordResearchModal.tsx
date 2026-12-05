@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { Website, Keyword, ActivityType } from '../types';
 import { storage } from '../services/storage';
+import { fmt, PositionCell, StackCell, th, td } from './ui/metrics';
 import { today, addDays } from '../utils/dates';
 
 interface KeywordResearchModalProps {
@@ -329,7 +330,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                   <div className={`text-xs font-bold mt-0.5 flex items-center gap-1 ${
                     rankDiff > 0 ? 'text-emerald-600' : rankDiff < 0 ? 'text-rose-600' : 'text-slate-500'
                   }`}>
-                    {rankDiff > 0 ? `+${rankDiff} positions up` : rankDiff < 0 ? `${rankDiff} positions down` : 'Stable position'}
+                    {rankDiff > 0 ? `▲${rankDiff} positions up` : rankDiff < 0 ? `▼${Math.abs(rankDiff)} positions down` : 'Stable position'}
                   </div>
                   <div className="text-[10px] text-slate-500 mt-1">Device: {keyword.device || 'mobile'}</div>
                 </div>
@@ -382,10 +383,11 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
               <div className="p-5 bg-white border border-slate-200 rounded-2xl space-y-3 shadow-xs">
                 <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
                   <ShieldAlert className="w-4 h-4 text-amber-600" />
-                  Active SERP Features for "{keyword.keyword}"
+                  SERP features for “{keyword.keyword}”
                 </h4>
                 <div className="flex flex-wrap gap-2 pt-1">
-                  {(keyword.serpFeatures && keyword.serpFeatures.length > 0 ? keyword.serpFeatures : ['ai_overview', 'people_also_ask', 'featured_snippet']).map((feature, idx) => (
+                  {!keyword.serpFeatures?.length && <span className="text-xs text-slate-500">No SERP features recorded. They are captured when you use a SERP API provider (Settings → Rank tracker).</span>}
+                  {(keyword.serpFeatures || []).map((feature, idx) => (
                     <span
                       key={idx}
                       className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1.5"
@@ -465,30 +467,26 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                   </div>
                 ) : (
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 text-[10px] uppercase font-bold text-slate-500 border-b border-slate-200">
+                    <thead className="bg-slate-50 border-b border-slate-200">
                       <tr>
-                        <th className="px-4 py-2.5">Search Query</th>
-                        <th className="px-4 py-2.5 text-right">Impressions</th>
-                        <th className="px-4 py-2.5 text-right">Clicks</th>
-                        <th className="px-4 py-2.5 text-right">CTR</th>
-                        <th className="px-4 py-2.5 text-right">Position</th>
+                        <th className={th}>Search query</th>
+                        <th className={`${th} text-right`}>Clicks</th>
+                        <th className={`${th} text-right hidden sm:table-cell`}>Impressions</th>
+                        <th className={`${th} text-right`}>Position</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {relatedGscQueries.slice(0, 15).map((q, idx) => (
                         <tr key={idx} className="hover:bg-slate-50">
-                          <td className="px-4 py-2.5 font-bold text-slate-900 font-mono flex items-center gap-1.5">
-                            <span>{q.query}</span>
-                            {q.isBranded && (
-                              <span className="text-[9px] px-1.5 py-0.2 bg-amber-100 text-amber-800 rounded font-bold border border-amber-200">
-                                Brand
-                              </span>
-                            )}
+                          <td className={`${td} max-w-0 w-full`}>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-bold text-slate-900 truncate" title={q.query}>{q.query}</span>
+                              {q.isBranded && <span className="shrink-0 text-[9px] px-1.5 bg-amber-100 text-amber-800 rounded font-bold border border-amber-200">Brand</span>}
+                            </div>
                           </td>
-                          <td className="px-4 py-2.5 text-right font-mono text-slate-700">{q.impressions.toLocaleString()}</td>
-                          <td className="px-4 py-2.5 text-right font-mono text-emerald-700 font-bold">{q.clicks.toLocaleString()}</td>
-                          <td className="px-4 py-2.5 text-right font-mono text-slate-700">{q.ctr}%</td>
-                          <td className="px-4 py-2.5 text-right font-mono text-slate-700">#{q.position}</td>
+                          <td className={td}><StackCell main={fmt(q.clicks)} sub={`${fmt(Number(q.ctr), 1)}% CTR`} /></td>
+                          <td className={`${td} hidden sm:table-cell text-right font-mono text-slate-700`}>{fmt(q.impressions)}</td>
+                          <td className={td}><PositionCell cur={Number(q.position)} /></td>
                         </tr>
                       ))}
                     </tbody>
@@ -518,41 +516,23 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
 
               <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-xs">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-100 text-slate-600 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider">
+                  <thead className="bg-slate-100 border-b border-slate-200">
                     <tr>
-                      <th className="py-3.5 px-4">Tracking Date</th>
-                      <th className="py-3.5 px-4">Recorded Google Rank</th>
-                      <th className="py-3.5 px-4">Rank Drift / Change</th>
-                      <th className="py-3.5 px-4">Device & Locality</th>
-                      <th className="py-3.5 px-4 text-right">Status</th>
+                      <th className={th}>Date</th>
+                      <th className={`${th} text-right`}>Rank</th>
+                      <th className={`${th} text-right`}>Change</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white">
                     {rankSnapshots.map((snap, idx) => (
                       <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                        <td className="py-3.5 px-4 font-mono text-slate-800 flex items-center gap-2 font-bold">
-                          <Calendar className="w-3.5 h-3.5 text-blue-600" />
-                          <span>{snap.snapshotDate}</span>
+                        <td className={`${td} font-mono text-slate-800 font-bold w-full`}>
+                          {snap.snapshotDate}
+                          {snap.device && snap.device !== (keyword.device || 'desktop') && <span className="ml-2 text-[10px] text-slate-400 capitalize font-sans font-normal">{snap.device}</span>}
                         </td>
-                        <td className="py-3.5 px-4">
-                          <span className="font-mono font-bold text-slate-900 text-sm">#{snap.rank}</span>
-                        </td>
-                        <td className="py-3.5 px-4 font-mono">
-                          {snap.rankChange > 0 ? (
-                            <span className="text-emerald-600 font-bold">+{snap.rankChange} (Improved)</span>
-                          ) : snap.rankChange < 0 ? (
-                            <span className="text-rose-600 font-bold">{snap.rankChange} (Dropped)</span>
-                          ) : (
-                            <span className="text-slate-500 font-medium">0 (Maintained)</span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4 text-slate-700 capitalize font-medium">
-                          {snap.device || keyword.device || 'desktop'} • {keyword.country || 'Global'}
-                        </td>
-                        <td className="py-3.5 px-4 text-right">
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
-                            Synced
-                          </span>
+                        <td className={`${td} text-right font-mono font-bold text-slate-900`}>{snap.rank ? `#${snap.rank}` : <span className="text-slate-400 font-normal">Not in top 100</span>}</td>
+                        <td className={`${td} text-right font-mono font-bold whitespace-nowrap ${snap.rankChange > 0 ? 'text-emerald-700' : snap.rankChange < 0 ? 'text-rose-700' : 'text-slate-400'}`}>
+                          {snap.rankChange > 0 ? `▲${snap.rankChange}` : snap.rankChange < 0 ? `▼${Math.abs(snap.rankChange)}` : '='}
                         </td>
                       </tr>
                     ))}

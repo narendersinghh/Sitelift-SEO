@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { SyncJob, Website } from '../types';
 import { storage } from '../services/storage';
+import { fmt, StackCell, th, td } from './ui/metrics';
 import { getEffectiveTimezone } from '../data/geoConstants';
 import { triggerAutomatedRun } from '../services/automationRunner';
 
@@ -217,52 +218,46 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website, onRefresh }
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-100/70 text-slate-700 border-b border-slate-200 font-bold text-xs uppercase tracking-wider">
+            <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
-                <th className="py-3.5 px-6">Job Type</th>
-                <th className="py-3.5 px-4">Status</th>
-                <th className="py-3.5 px-4 text-right">Records</th>
-                <th className="py-3.5 px-4">Execution Time</th>
-                <th className="py-3.5 px-6">Summary / Diagnostics</th>
+                <th className={th}>Job</th>
+                <th className={th}>Status</th>
+                <th className={th + ' text-right hidden sm:table-cell'}>Records</th>
+                <th className={th + ' text-right hidden md:table-cell'}>When</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
-              {jobs.map(job => (
-                <tr key={job.id} className="hover:bg-slate-50 transition-colors">
-                  <td className="py-3.5 px-6">
-                    <div className="font-bold text-slate-900 uppercase text-xs">
-                      {job.jobType.replace(/_/g, ' ')}
-                    </div>
-                    <div className="text-xs text-slate-400 font-mono">{job.id}</div>
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold ${
-                      job.status === 'success' || job.status === 'completed' ? 'bg-emerald-100 text-emerald-900 border border-emerald-200' :
-                      job.status === 'error' ? 'bg-rose-100 text-rose-900 border border-rose-200' :
-                      'bg-amber-100 text-amber-900 border border-amber-200'
-                    }`}>
-                      {job.status === 'success' || job.status === 'completed' ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> : <AlertCircle className="w-3.5 h-3.5" />}
-                      <span className="capitalize">{job.status}</span>
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900 text-xs">
-                    {job.recordsProcessed != null ? job.recordsProcessed.toLocaleString() : '—'}
-                  </td>
-                  <td className="py-3.5 px-4 font-mono text-slate-600 text-xs">
-                    <div>{job.startedAt.replace('T', ' ').slice(0, 19)}</div>
-                    {job.endedAt && (
-                      <div className="text-[11px] text-slate-400">Duration: ~1.2s</div>
-                    )}
-                  </td>
-                  <td className="py-3.5 px-6 text-xs text-slate-700 max-w-xs font-medium">
-                    {job.errorMessage ? (
-                      <span className="text-rose-700 font-semibold">{job.errorMessage}</span>
-                    ) : (
-                      <span>Completed automated sync cycle.</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {jobs.length === 0 && (
+                <tr><td colSpan={4} className="px-6 py-10 text-center text-slate-500">No sync jobs yet. They appear here after a Google sync, rank check or automation run.</td></tr>
+              )}
+              {jobs.map(job => {
+                const ok = job.status === 'success' || job.status === 'completed';
+                const bad = job.status === 'error' || job.status === 'failed';
+                const secs = job.endedAt ? Math.max(0, (new Date(job.endedAt).getTime() - new Date(job.startedAt).getTime()) / 1000) : null;
+                const when = new Date(job.startedAt);
+                return (
+                  <tr key={job.id} className="hover:bg-slate-50 transition-colors">
+                    <td className={td + ' max-w-0 w-full'}>
+                      <div className="font-semibold text-slate-900 capitalize truncate">{job.jobType.replace(/_/g, ' ')}</div>
+                      {job.errorMessage ? (
+                        <div className="text-[11px] text-rose-700 mt-0.5 line-clamp-2" title={job.errorMessage}>{job.errorMessage}</div>
+                      ) : (
+                        <div className="text-[10px] text-slate-400 mt-0.5 md:hidden">{when.toLocaleString()}</div>
+                      )}
+                    </td>
+                    <td className={td + ' whitespace-nowrap'}>
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border ${ok ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : bad ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`}>
+                        {ok ? <CheckCircle2 className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
+                        <span className="capitalize">{ok ? 'Done' : job.status}</span>
+                      </span>
+                    </td>
+                    <td className={td + ' hidden sm:table-cell'}><StackCell main={job.recordsProcessed != null ? fmt(job.recordsProcessed) : '—'} /></td>
+                    <td className={td + ' hidden md:table-cell'}>
+                      <StackCell main={<span className="font-sans font-medium text-slate-700">{when.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, {when.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>} sub={secs !== null ? (secs < 60 ? `${fmt(secs, 1)}s` : `${fmt(secs / 60, 1)} min`) : undefined} />
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

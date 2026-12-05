@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { Website, SubmittedPageItem, Activity, ActivityType } from '../types';
 import { storage } from '../services/storage';
+import { fmt, compact, StackCell, PositionCell, th, td } from './ui/metrics';
 
 interface AllPagesViewProps {
   website: Website;
@@ -487,7 +488,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
       <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs text-slate-700">
-            <thead className="bg-slate-50 border-b border-slate-200 text-[10px] uppercase font-bold text-slate-500 tracking-wider">
+            <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
                 <th className="w-10 px-3 py-3 text-center">
                   <input
@@ -511,20 +512,18 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                     className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
                   />
                 </th>
-                <th className="px-4 py-3">Submitted URL & Category</th>
-                <th className="px-4 py-3">Search status</th>
-                <th className="px-4 py-3 text-right">GSC Impressions</th>
-                <th className="px-4 py-3 text-right">GSC Clicks</th>
-                <th className="px-4 py-3 text-right">CTR</th>
-                <th className="px-4 py-3 text-right">Avg Position</th>
-                <th className="px-4 py-3 text-right">GA4 Sessions</th>
-                <th className="px-4 py-3 text-center">Action</th>
+                <th className={th}>Page</th>
+                <th className={th + ' text-right'} title="Search Console clicks, with click-through rate">Clicks</th>
+                <th className={th + ' text-right hidden md:table-cell'} title="Search Console impressions">Impressions</th>
+                <th className={th + ' text-right hidden md:table-cell'} title="Average Google position (lower is better)">Position</th>
+                <th className={th + ' text-right hidden sm:table-cell'} title="GA4 sessions">Sessions</th>
+                <th className={th + ' w-20'}><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-sans bg-white">
               {paginatedPages.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-6 py-14 text-center text-slate-500">
+                  <td colSpan={7} className="px-6 py-14 text-center text-slate-500">
                     {totalCount === 0 ? (
                       <div className="max-w-md mx-auto space-y-3">
                         <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto border border-blue-200 shadow-xs">
@@ -567,107 +566,63 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                 </tr>
               ) : (
                 paginatedPages.map(page => (
-                  <tr key={page.id} className={`hover:bg-slate-50/80 transition-colors group ${selectedPageIds.has(page.id) ? 'bg-blue-50/40' : ''}`}>
-                    
-                    {/* Checkbox */}
-                    <td className="w-10 px-3 py-3 text-center">
+                  <tr key={page.id} onClick={() => setSelectedPageForModal(page)} className={`hover:bg-blue-50/40 transition-colors group cursor-pointer ${selectedPageIds.has(page.id) ? 'bg-blue-50/60' : ''}`}>
+                    <td className="w-10 px-3 py-2.5 text-center" onClick={e => e.stopPropagation()}>
                       <input
                         type="checkbox"
                         checked={selectedPageIds.has(page.id)}
                         onChange={() => handleToggleSelectPage(page.id)}
                         className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        aria-label={`Select ${page.cleanPath}`}
                       />
                     </td>
-
-                    {/* URL Path & Title */}
-                    <td className="px-4 py-3 min-w-[240px]">
-                      <div className="font-bold text-slate-900 truncate max-w-xs flex items-center gap-1.5">
-                        <span className="truncate">{page.cleanPath}</span>
-                        <a
-                          href={page.pageUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-blue-600 transition-opacity"
-                        >
+                    <td className={td + ' max-w-0 w-full'}>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-semibold text-slate-900 truncate" title={page.cleanPath}>{page.cleanPath}</span>
+                        <a href={page.pageUrl} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="shrink-0 text-slate-300 hover:text-blue-600" aria-label="Open page">
                           <ExternalLink className="w-3 h-3" />
                         </a>
                       </div>
-                      <div className="flex items-center gap-2 mt-0.5">
-                        <span className="text-[10px] font-semibold text-indigo-700 bg-indigo-50 px-2 py-0.2 rounded border border-indigo-100">{page.category}</span>
-                        {page.topQueries[0] && (
-                          <span className="text-[10px] text-slate-500 truncate max-w-[150px] font-mono">
-                            ↳ {page.topQueries[0].query}
-                          </span>
-                        )}
+                      <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[10px]">
+                        <span className="font-semibold text-indigo-700 bg-indigo-50 px-1.5 rounded border border-indigo-100 shrink-0">{page.category}</span>
+                        {page.indexStatus !== 'indexed' ? (
+                          <span className="shrink-0">{getStatusBadge(page.indexStatus, page.indexStatusLabel)}</span>
+                        ) : page.totalImpressions === 0 ? (
+                          <span className="text-slate-400 shrink-0">{page.indexStatusLabel}</span>
+                        ) : null}
+                        {page.topQueries[0] && <span className="text-slate-500 truncate font-mono" title={page.topQueries[0].query}>↳ {page.topQueries[0].query}</span>}
                       </div>
                     </td>
-
-                    {/* Index Status */}
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      {getStatusBadge(page.indexStatus, page.indexStatusLabel)}
+                    <td className={td}>
+                      <StackCell main={fmt(page.totalClicks)} sub={page.totalImpressions > 0 ? `${fmt(page.ctr, 1)}% CTR` : undefined} />
                     </td>
-
-
-                    {/* Impressions */}
-                    <td className="px-4 py-3 text-right font-mono text-slate-700 font-medium">
-                      {page.totalImpressions > 0 ? (
-                        page.totalImpressions.toLocaleString()
-                      ) : (
-                        <span className="text-slate-400 font-normal">0</span>
-                      )}
+                    <td className={td + ' hidden md:table-cell'}>
+                      <StackCell main={compact(page.totalImpressions)} />
                     </td>
-
-                    {/* Clicks */}
-                    <td className="px-4 py-3 text-right font-mono font-bold text-slate-900">
-                      {page.totalClicks > 0 ? (
-                        page.totalClicks.toLocaleString()
-                      ) : (
-                        <span className="text-slate-400 font-normal">0</span>
-                      )}
+                    <td className={td + ' hidden md:table-cell'}>
+                      <PositionCell cur={page.avgPosition} />
                     </td>
-
-                    {/* CTR */}
-                    <td className="px-4 py-3 text-right font-mono text-slate-700 font-medium">
-                      {page.ctr > 0 ? `${page.ctr}%` : <span className="text-slate-400">0.0%</span>}
+                    <td className={td + ' hidden sm:table-cell'}>
+                      <StackCell main={fmt(page.totalSessions)} />
                     </td>
-
-                    {/* Avg Position */}
-                    <td className="px-4 py-3 text-right font-mono font-semibold">
-                      {page.avgPosition > 0 ? (
-                        <span className={page.avgPosition <= 10 ? 'text-emerald-700' : 'text-slate-700'}>
-                          #{page.avgPosition}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">–</span>
-                      )}
+                    <td className={td + ' text-right whitespace-nowrap'} onClick={e => e.stopPropagation()}>
+                      <button
+                        onClick={() => setSelectedPageForModal(page)}
+                        className="p-1.5 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white transition"
+                        title="Page details & plan"
+                        aria-label="Page details and plan"
+                      >
+                        <BarChart3 className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={e => handleDeleteSingle(page.id, e)}
+                        className="p-1.5 ml-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                        title="Remove this page"
+                        aria-label="Remove this page"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </td>
-
-                    {/* GA4 Sessions */}
-                    <td className="px-4 py-3 text-right font-mono font-bold text-blue-700">
-                      {page.totalSessions > 0 ? page.totalSessions.toLocaleString() : <span className="text-slate-400">0</span>}
-                    </td>
-
-                    {/* Action Buttons: Research & Plan + Individual Delete */}
-                    <td className="px-4 py-3 text-center whitespace-nowrap">
-                      <div className="flex items-center justify-center gap-1.5">
-                        <button
-                          onClick={() => setSelectedPageForModal(page)}
-                          className="px-2.5 py-1.5 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white font-bold rounded-xl text-xs border border-blue-200 hover:border-blue-600 flex items-center gap-1 transition-all shadow-xs"
-                          title="Open Page Performance Research & Planning"
-                        >
-                          <BarChart3 className="w-3.5 h-3.5" />
-                          <span>Research & Plan</span>
-                        </button>
-                        <button
-                          onClick={(e) => handleDeleteSingle(page.id, e)}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition-colors border border-transparent hover:border-rose-200"
-                          title="Remove this page"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </td>
-
                   </tr>
                 ))
               )}
@@ -825,33 +780,20 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                         <span className="text-[10px] text-slate-500">Source: Keyword Tracking Engine</span>
                       </div>
                       <table className="w-full text-left text-xs">
-                        <thead className="bg-slate-50 text-[10px] uppercase font-bold text-slate-500 border-b border-slate-200">
+                        <thead className="bg-slate-50 border-b border-slate-200">
                           <tr>
-                            <th className="px-4 py-2.5">Keyword</th>
-                            <th className="px-4 py-2.5">Device & Geo</th>
-                            <th className="px-4 py-2.5">Category</th>
-                            <th className="px-4 py-2.5 text-right">Current Rank</th>
-                            <th className="px-4 py-2.5 text-right">Status</th>
+                            <th className={th}>Keyword</th>
+                            <th className={`${th} text-right`}>Rank</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                           {trackedKws.map((kw) => (
                             <tr key={kw.id} className="hover:bg-slate-50">
-                              <td className="px-4 py-2.5 font-bold text-slate-900 font-mono">
-                                {kw.keyword}
+                              <td className={`${td} max-w-0 w-full`}>
+                                <div className="font-bold text-slate-900 truncate" title={kw.keyword}>{kw.keyword}</div>
+                                <div className="text-[10px] text-slate-500 truncate capitalize">{kw.device || 'mobile'} · {kw.country || 'Global'}{kw.category ? ` · ${kw.category}` : ''}</div>
                               </td>
-                              <td className="px-4 py-2.5 text-slate-600">
-                                {kw.device || 'mobile'} • {kw.country || 'Global'}
-                              </td>
-                              <td className="px-4 py-2.5 text-slate-600">
-                                {kw.category || 'General'}
-                              </td>
-                              <td className="px-4 py-2.5 text-right font-bold text-slate-900">
-                                #{kw.currentRank || '–'}
-                              </td>
-                              <td className="px-4 py-2.5 text-right font-semibold text-emerald-700 capitalize">
-                                {kw.status}
-                              </td>
+                              <td className={`${td} text-right font-mono font-bold text-slate-900 whitespace-nowrap`}>{kw.currentRank ? `#${kw.currentRank}` : <span className="text-slate-400 font-normal font-sans">Not ranked</span>}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -882,30 +824,26 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                         ) : (
                           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
                             <table className="w-full text-left text-xs">
-                              <thead className="bg-slate-50 text-[10px] uppercase font-bold text-slate-500 border-b border-slate-200">
+                              <thead className="bg-slate-50 border-b border-slate-200">
                                 <tr>
-                                  <th className="px-4 py-2.5">Search Query</th>
-                                  <th className="px-4 py-2.5 text-right">Impressions</th>
-                                  <th className="px-4 py-2.5 text-right">Clicks</th>
-                                  <th className="px-4 py-2.5 text-right">CTR</th>
-                                  <th className="px-4 py-2.5 text-right">Avg Position</th>
+                                  <th className={th}>Search query</th>
+                                  <th className={`${th} text-right`}>Clicks</th>
+                                  <th className={`${th} text-right hidden sm:table-cell`}>Impressions</th>
+                                  <th className={`${th} text-right`}>Position</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100">
                                 {queriesToShow.map((q, qIdx) => (
                                   <tr key={qIdx} className="hover:bg-slate-50">
-                                    <td className="px-4 py-2.5 font-bold text-slate-900 font-mono flex items-center gap-2">
-                                      <span>{q.query}</span>
-                                      {q.isBranded && (
-                                        <span className="text-[9px] px-1.5 py-0.2 bg-amber-100 text-amber-800 rounded font-bold border border-amber-200">
-                                          Brand
-                                        </span>
-                                      )}
+                                    <td className={`${td} max-w-0 w-full`}>
+                                      <div className="flex items-center gap-1.5 min-w-0">
+                                        <span className="font-bold text-slate-900 truncate" title={q.query}>{q.query}</span>
+                                        {q.isBranded && <span className="shrink-0 text-[9px] px-1.5 bg-amber-100 text-amber-800 rounded font-bold border border-amber-200">Brand</span>}
+                                      </div>
                                     </td>
-                                    <td className="px-4 py-2.5 text-right font-mono text-slate-700">{q.impressions.toLocaleString()}</td>
-                                    <td className="px-4 py-2.5 text-right font-mono text-emerald-700 font-bold">{q.clicks.toLocaleString()}</td>
-                                    <td className="px-4 py-2.5 text-right font-mono text-slate-700">{q.ctr}%</td>
-                                    <td className="px-4 py-2.5 text-right font-mono text-slate-700 font-semibold">#{q.position}</td>
+                                    <td className={td}><StackCell main={fmt(q.clicks)} sub={`${fmt(Number(q.ctr), 1)}% CTR`} /></td>
+                                    <td className={`${td} hidden sm:table-cell text-right font-mono text-slate-700`}>{fmt(q.impressions)}</td>
+                                    <td className={td}><PositionCell cur={Number(q.position)} /></td>
                                   </tr>
                                 ))}
                               </tbody>
