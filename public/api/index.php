@@ -15,6 +15,8 @@ require __DIR__ . '/lib/google.php';
 require __DIR__ . '/lib/serp.php';
 require __DIR__ . '/lib/updater.php';
 require __DIR__ . '/lib/state.php';
+require __DIR__ . '/lib/cron_google.php';
+require __DIR__ . '/lib/cron.php';
 
 set_exception_handler(function (Throwable $e) {
     error_log('Sitelift: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
@@ -525,6 +527,11 @@ switch ($r0) {
         if ($r1 === 'extras' && $method === 'POST') {
             google_extras(body());
         }
+        break;
+
+    /* ---------------------------- Scheduler ---------------------------- */
+    case 'cron':
+        cron_route($r1, $method);
         break;
 
     /* ----------------------------- Updates ----------------------------- */
