@@ -1,0 +1,80 @@
+# Sitelift SEO: status and roadmap
+
+_Last reviewed: 5 December 2026_
+
+This is based on a full code audit and a browser test of every screen on desktop and mobile. Status legend:
+- ✅ done in this update
+- 🔜 next
+- 🗓 later
+
+## 1. Fixed in this update
+
+| Area | What changed |
+|---|---|
+| Data tables | Related columns merged into two-line cells. Low-priority columns hidden on phones, with details in row popups. All +/− values use one formatter, so "--1", "+-5" and "-0" no longer appear. |
+| Reports | Client-ready monthly report with your company branding, more sections, notes per section, print/PDF, HTML and CSV export. See §2. |
+| Company profile | Settings → Company holds the details of the agency preparing reports: logo, contact details, brand colour, footer. |
+| App Updates | Update from GitHub (latest release or latest commit, public or private repository). Automatic backup and one-click rollback. |
+| Logo | New mark and wordmark, favicon. |
+| Honest data | Removed numbers and labels the app made up (pipeline page details, fallback positions, "detected" SERP features, "Data-verified" badges, rank #15 for unranked keywords). Index status is now "not checked" instead of a fake 100%. |
+| Automation | Insights and tasks are generated once per site per month instead of on every run, with no more duplicates. AI suggestions arrive as "suggested". |
+| Dates and maths | Month windows are correct in IST. Average positions are weighted by impressions. Brand detection falls back to the domain name. |
+| Security | Login lockout per account, counting failed attempts only. Sessions are revoked when a password changes. File locking on sessions and throttling. No internal errors leak to the browser. Limits on rank-check API calls. |
+
+## 2. What the report now contains
+
+The cover carries your company details. Sections, in order:
+- Executive summary: KPIs, with an auto-written narrative of wins, losses and the work done.
+- Traffic trend chart: this month vs last month.
+- Top pages and top queries, with branded vs non-branded split.
+- Keyword ranking distribution, gainers and losers.
+- Declining pages and the recovery plan.
+- Work completed, work in progress and next month's plan.
+- Optimization wins.
+
+Each section can be turned on or off, reordered, and given your own commentary. Export as print/PDF, a self-contained HTML file, or CSV.
+
+## 3. Known gaps, by priority
+
+### 🔜 Next (highest value)
+
+1. **Server-side scheduler.** Today, automatic syncs, rank checks and reports run only while someone has the app open. Add a secure cron URL (`/api/cron?token=…`) for an hPanel cron job, so everything runs nightly on the server. _Effort: M._
+2. **Keep full history.** Each Google sync replaces a site's data with the last 90 days, so older history is lost. Merge by date instead, so year-on-year comparisons and older reports work. _Effort: S–M._
+3. **Accurate site totals.**
+   - Sessions are summed from page-level GA4 rows, which over-counts sessions that view several pages.
+   - Search Console totals are summed from query rows, which under-counts because Google hides anonymised queries.
+   Fetch the totals separately. _Effort: S–M._
+4. **Roles and per-client access.**
+   - Everyone is an admin today, and the "project access" setting is shown but not enforced.
+   - Add Admin / Manager / Viewer roles and filter data by assigned websites on the server.
+   _Effort: M._
+5. **Keep API keys on the server.**
+   - SERP and AI keys are currently sent to the browser.
+   - Store them server-side and send AI calls through the server.
+   _Effort: M._
+6. **Scheduled email reports and alerts.** Monthly report emails to clients. Alerts for traffic drops, ranking drops and sync failures, by email or Slack. _Effort: M._
+7. **Shareable read-only report links** for clients, with no login. _Effort: M._
+8. **Indexing and Core Web Vitals.**
+   - Use the URL Inspection and Sitemaps APIs for real index status.
+   - Use the PageSpeed Insights / CrUX APIs for Core Web Vitals.
+   _Effort: M._
+9. **Charts and annotations** on the dashboard (for example "title changed on 12 Nov"), so wins can be tied to work done. _Effort: M._
+10. **Rank tracking depth.** Store the top 10 results and SERP features from each check, label each rank live or estimate, and check beyond position 10 where the provider allows. _Effort: S–M._
+
+### 🗓 Later
+- Two-factor login (TOTP) for staff.
+- Audit log of logins, user changes and settings changes.
+- Full data backup and download.
+- GA4 conversions broken down by event (key events).
+- Competitor tracking and share of voice from stored SERP results.
+- Backlink monitoring through a provider API (DataForSEO or Ahrefs).
+- Technical site audit / crawler, run in small batches by the scheduler.
+- AI content briefs built from the SERP top 10 and Search Console queries.
+- Database storage (SQLite or MySQL) once data grows beyond a few sites × a year of history.
+- White-label client portal on a custom domain.
+
+## 4. Suggested phases
+
+- **Phase 1 (1–2 weeks): reliable data.** Scheduler, history merge, accurate totals, keys on the server, roles.
+- **Phase 2 (3–4 weeks): agency workflow.** Email reports and alerts, share links, charts and annotations, indexing and CWV, rank-tracking depth.
+- **Phase 3: growth features.** Competitors, backlinks, site audit, content briefs, database storage, white-label portal.

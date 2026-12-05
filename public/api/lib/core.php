@@ -197,13 +197,32 @@ function set_session_cookie(string $value, int $expires): void
     ]);
 }
 
+/** Run $fn while holding an exclusive lock, so concurrent requests cannot lose each other's writes. */
+function with_lock(string $name, callable $fn)
+{
+    $fp = @fopen(data_dir() . '/.lock-' . preg_replace('/[^a-z0-9_-]/i', '', $name), 'c');
+    if ($fp) {
+        flock($fp, LOCK_EX);
+    }
+    try {
+        return $fn();
+    } finally {
+        if ($fp) {
+            flock($fp, LOCK_UN);
+            fclose($fp);
+        }
+    }
+}
+
 function create_session(array $user, bool $remember): void
 {
     $token = bin2hex(random_bytes(32));
     $ttl = $remember ? 60 * 60 * 24 * 30 : 60 * 60 * 12;
-    $all = sessions();
-    $all[hash('sha256', $token)] = ['uid' => $user['id'], 'exp' => time() + $ttl, 'remember' => $remember];
-    write_json('sessions.json', $all);
+    with_lock('sessions', function () use ($token, $ttl, $user, $remember) {
+        $all = sessions();
+        $all[hash('sha256', $token)] = ['uid' => $user['id'], 'exp' => time() + $ttl, 'remember' => $remember];
+        write_json('sessions.json', $all);
+    });
     set_session_cookie($token, $remember ? time() + $ttl : 0);
 }
 
@@ -211,11 +230,28 @@ function destroy_session(): void
 {
     $token = $_COOKIE[cookie_name()] ?? '';
     if ($token !== '') {
-        $all = sessions();
-        unset($all[hash('sha256', $token)]);
-        write_json('sessions.json', $all);
+        with_lock('sessions', function () use ($token) {
+            $all = sessions();
+            unset($all[hash('sha256', $token)]);
+            write_json('sessions.json', $all);
+        });
     }
     set_session_cookie('', time() - 3600);
+}
+
+/** Sign a user out everywhere (optionally keeping the current browser), e.g. after a password change. */
+function revoke_user_sessions(string $uid, bool $keepCurrent = false): void
+{
+    $keep = $keepCurrent ? hash('sha256', (string) ($_COOKIE[cookie_name()] ?? '')) : '';
+    with_lock('sessions', function () use ($uid, $keep) {
+        $all = sessions();
+        foreach ($all as $k => $s) {
+            if (($s['uid'] ?? '') === $uid && $k !== $keep) {
+                unset($all[$k]);
+            }
+        }
+        write_json('sessions.json', $all);
+    });
 }
 
 function current_user(): ?array
@@ -253,7 +289,22 @@ function require_user(): array
 }
 
 /** Simple file-based throttle: max $limit attempts per $window seconds per key. */
-function throttle(string $key, int $limit = 8, int $window = 600): void
+function throttle(string $key, int $limit = 8, int $window = 600, bool $record = true): void
+{
+    with_lock('throttle', fn() => throttle_locked($key, $limit, $window, $record));
+}
+
+/** Record a failed attempt without checking the limit (used for failed logins). */
+function throttle_hit(string $key): void
+{
+    with_lock('throttle', function () use ($key) {
+        $all = read_json('throttle.json', []);
+        $all[$key][] = time();
+        write_json('throttle.json', $all);
+    });
+}
+
+function throttle_locked(string $key, int $limit, int $window, bool $record): void
 {
     $all = read_json('throttle.json', []);
     $now = time();
@@ -268,8 +319,10 @@ function throttle(string $key, int $limit = 8, int $window = 600): void
         write_json('throttle.json', $all);
         json_error(429, 'TOO_MANY_ATTEMPTS', 'Too many attempts. Please wait a few minutes and try again.');
     }
-    $hits[] = $now;
-    $all[$key] = $hits;
+    if ($record) {
+        $hits[] = $now;
+        $all[$key] = $hits;
+    }
     write_json('throttle.json', $all);
 }
 
