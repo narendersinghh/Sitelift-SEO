@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { UserAccount, UserStatus, Website } from '../types';
 import { storage } from '../services/storage';
+import { th, td } from './ui/metrics';
 
 interface UsersViewProps {
   onRefresh?: () => void;
@@ -375,153 +376,75 @@ export const UsersView: React.FC<UsersViewProps> = ({ onRefresh }) => {
       {/* Admins Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                <th className="py-3.5 px-4">Admin</th>
-                <th className="py-3.5 px-4">Role</th>
-                <th className="py-3.5 px-4">Project Access Scope</th>
-                <th className="py-3.5 px-4">Status</th>
-                <th className="py-3.5 px-4">Last Login</th>
-                <th className="py-3.5 px-4 text-right">Actions</th>
+              <tr className="bg-slate-50 border-b border-slate-200">
+                <th className={th}>Admin</th>
+                <th className={`${th} hidden md:table-cell`}>Project access</th>
+                <th className={`${th} hidden sm:table-cell`}>Status</th>
+                <th className={`${th} text-right`}><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
+            <tbody className="divide-y divide-slate-100">
               {filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-slate-500">
+                  <td colSpan={4} className="py-12 text-center text-slate-500">
                     <div className="flex flex-col items-center justify-center space-y-2">
                       <Users className="w-8 h-8 text-slate-300" />
                       <p className="font-semibold text-slate-700">No admins found</p>
-                      <p className="text-xs text-slate-400 max-w-sm">
-                        No administrator accounts match your current filters.
-                      </p>
+                      <p className="text-xs text-slate-400 max-w-sm">No administrator accounts match your current filters.</p>
                     </div>
                   </td>
                 </tr>
               ) : (
                 filteredUsers.map(user => {
                   const isAllProjects = user.assignedWebsiteIds.includes('all');
-                  const assignedWebsites = isAllProjects
-                    ? websites
-                    : websites.filter(w => user.assignedWebsiteIds.includes(w.id));
-
+                  const assignedWebsites = isAllProjects ? websites : websites.filter(w => user.assignedWebsiteIds.includes(w.id));
+                  const scopeLabel = isAllProjects ? `All projects (${websites.length})` : `${assignedWebsites.length} ${assignedWebsites.length === 1 ? 'project' : 'projects'}`;
+                  const active = user.status === 'active';
+                  const lastLogin = user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleDateString() : 'Never signed in';
                   return (
                     <tr key={user.id} className="hover:bg-slate-50/70 transition-colors">
-                      {/* Admin Info */}
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-xl bg-teal-100 border border-teal-200 text-teal-800 font-bold flex items-center justify-center shrink-0 uppercase text-xs shadow-xs">
+                      <td className={`${td} max-w-0 w-full`}>
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-9 h-9 rounded-xl bg-slate-900 text-white font-bold flex items-center justify-center shrink-0 uppercase text-xs">
                             {user.name.split(' ').map(n => n[0]).join('').substring(0, 2)}
                           </div>
                           <div className="min-w-0">
-                            <div className="font-bold text-slate-900 truncate">
-                              {user.name}
+                            <div className="font-bold text-slate-900 truncate flex items-center gap-1.5">
+                              <span className="truncate">{user.name}</span>
+                              <span className={`sm:hidden w-1.5 h-1.5 rounded-full shrink-0 ${active ? 'bg-emerald-500' : 'bg-slate-400'}`} title={active ? 'Active' : 'Inactive'} />
                             </div>
-                            <div className="text-slate-500 text-[11px] truncate flex items-center gap-1">
-                              <Mail className="w-3 h-3 text-slate-400" />
-                              <span>{user.email}</span>
-                            </div>
-                            {user.title && (
-                              <div className="text-slate-400 text-[10px] truncate mt-0.5">
-                                {user.title}
-                              </div>
-                            )}
+                            <div className="text-slate-500 text-[11px] truncate" title={user.email}>{user.email}{user.title ? ` · ${user.title}` : ''}</div>
+                            <div className="md:hidden text-[10px] text-slate-400 truncate">{scopeLabel}</div>
                           </div>
                         </div>
                       </td>
-
-                      {/* Single Role Badge: Admin */}
-                      <td className="py-3.5 px-4">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200">
-                          <Shield className="w-3 h-3 text-teal-600" />
-                          <span>Admin</span>
+                      <td className={`${td} hidden md:table-cell whitespace-nowrap`}>
+                        <div className="inline-flex items-center gap-1.5 font-semibold text-slate-800" title={isAllProjects ? 'Access to every project, including new ones' : assignedWebsites.map(s => s.name).join(', ')}>
+                          {isAllProjects ? <Globe className="w-3.5 h-3.5 text-[#101ec5]" /> : <FolderKanban className="w-3.5 h-3.5 text-slate-500" />}
+                          <span>{scopeLabel}</span>
+                        </div>
+                        {!isAllProjects && assignedWebsites.length > 0 && (
+                          <div className="text-[10px] text-slate-400 truncate max-w-[200px]">{assignedWebsites.map(s => s.name).join(', ')}</div>
+                        )}
+                      </td>
+                      <td className={`${td} hidden sm:table-cell whitespace-nowrap`}>
+                        <span className={`inline-flex items-center gap-1.5 font-bold ${active ? 'text-emerald-700' : 'text-slate-500'}`}>
+                          <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                          {active ? 'Active' : 'Inactive'}
                         </span>
+                        <div className="text-[10px] text-slate-400 mt-0.5">{user.lastLoginAt ? `Last login ${lastLogin}` : lastLogin}</div>
                       </td>
-
-                      {/* Project Scope */}
-                      <td className="py-3.5 px-4">
-                        {isAllProjects ? (
-                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-50 text-blue-800 border border-blue-200 rounded-lg text-xs font-semibold">
-                            <Globe className="w-3.5 h-3.5 text-blue-600" />
-                            <span>All Projects ({websites.length})</span>
-                          </div>
-                        ) : (
-                          <div className="space-y-1">
-                            <div className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-slate-100 text-slate-800 border border-slate-200 rounded-lg text-xs font-semibold">
-                              <FolderKanban className="w-3.5 h-3.5 text-slate-600" />
-                              <span>{assignedWebsites.length} {assignedWebsites.length === 1 ? 'Project' : 'Projects'}</span>
-                            </div>
-                            <div className="flex flex-wrap gap-1 max-w-xs">
-                              {assignedWebsites.map(site => (
-                                <span
-                                  key={site.id}
-                                  className="text-[10px] px-1.5 py-0.5 bg-slate-50 border border-slate-200 text-slate-600 rounded"
-                                >
-                                  {site.name}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </td>
-
-                      {/* Status */}
-                      <td className="py-3.5 px-4">
-                        {user.status === 'active' ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-lg text-xs font-bold">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                            <span>Active</span>
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 text-slate-600 border border-slate-200 rounded-lg text-xs font-semibold">
-                            <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
-                            <span>Inactive</span>
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Last Login */}
-                      <td className="py-3.5 px-4 text-slate-600 text-xs">
-                        {user.lastLoginAt ? (
-                          <span className="flex items-center gap-1 text-slate-600">
-                            <Clock className="w-3 h-3 text-slate-400" />
-                            <span>{new Date(user.lastLoginAt).toLocaleDateString()}</span>
-                          </span>
-                        ) : (
-                          <span className="text-slate-400 italic">Never</span>
-                        )}
-                      </td>
-
-                      {/* Actions */}
-                      <td className="py-3.5 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            onClick={() => handleToggleStatus(user)}
-                            className={`p-1.5 rounded-lg transition ${
-                              user.status === 'active'
-                                ? 'hover:bg-slate-100 text-slate-500 hover:text-slate-800'
-                                : 'hover:bg-emerald-50 text-slate-400 hover:text-emerald-700'
-                            }`}
-                            title={user.status === 'active' ? 'Mark Inactive' : 'Activate Admin'}
-                          >
-                            <Power className={`w-4 h-4 ${user.status === 'active' ? 'text-emerald-600' : 'text-slate-400'}`} />
+                      <td className={`${td} text-right whitespace-nowrap`}>
+                        <div className="flex items-center justify-end gap-0.5">
+                          <button onClick={() => handleToggleStatus(user)} className="p-1.5 rounded-lg hover:bg-slate-100 transition" title={active ? 'Deactivate admin' : 'Activate admin'} aria-label={active ? 'Deactivate admin' : 'Activate admin'}>
+                            <Power className={`w-4 h-4 ${active ? 'text-emerald-600' : 'text-slate-400'}`} />
                           </button>
-
-                          <button
-                            onClick={() => handleOpenEditModal(user)}
-                            className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-blue-700 transition"
-                            title="Edit Admin"
-                          >
-                            <Edit2 className="w-4 h-4 text-blue-600" />
+                          <button onClick={() => handleOpenEditModal(user)} className="p-1.5 hover:bg-slate-100 rounded-lg transition" title="Edit admin" aria-label="Edit admin">
+                            <Edit2 className="w-4 h-4 text-[#101ec5]" />
                           </button>
-
-                          <button
-                            onClick={() => setDeleteConfirmUser(user)}
-                            disabled={users.length <= 1}
-                            className="p-1.5 hover:bg-rose-50 rounded-lg text-slate-400 hover:text-rose-600 transition disabled:opacity-25 disabled:hover:bg-transparent"
-                            title="Delete Admin"
-                          >
+                          <button onClick={() => setDeleteConfirmUser(user)} disabled={users.length <= 1} className="p-1.5 hover:bg-rose-50 rounded-lg transition disabled:opacity-25 disabled:hover:bg-transparent" title={users.length <= 1 ? 'You cannot delete the only admin' : 'Delete admin'} aria-label="Delete admin">
                             <Trash2 className="w-4 h-4 text-rose-500" />
                           </button>
                         </div>

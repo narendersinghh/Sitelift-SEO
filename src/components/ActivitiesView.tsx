@@ -25,6 +25,7 @@ import { Website, Activity, ActivityStatus, ActivityType, EffortLevel, ImpactLev
 import { storage } from '../services/storage';
 import { generateMonthlyActivities } from '../services/activityGenerator';
 import { today, addDays, monthStart, monthEnd, currentMonth } from '../utils/dates';
+import { th, td } from './ui/metrics';
 
 interface ActivitiesViewProps {
   website: Website;
@@ -938,90 +939,63 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
       ) : (
         /* List View */
         <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
+          <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-700 font-bold uppercase text-[10px] tracking-wider">
-                <th className="py-3.5 px-4">Task Details</th>
-                <th className="py-3.5 px-3">Type</th>
-                <th className="py-3.5 px-3">Priority</th>
-                <th className="py-3.5 px-3">Effort / Impact</th>
-                <th className="py-3.5 px-3">Status</th>
-                <th className="py-3.5 px-3">Assignee & Due Date</th>
-                <th className="py-3.5 px-3 text-right">Actions</th>
+            <thead className="bg-slate-50 border-b border-slate-200">
+              <tr>
+                <th className={th}>Task</th>
+                <th className={th}>Status</th>
+                <th className={th + ' hidden md:table-cell'}>Owner & due</th>
+                <th className={th + ' w-20'}><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredActivities.map(act => (
                 <tr key={act.id} className="hover:bg-slate-50/70 transition-colors">
-                  <td className="py-3.5 px-4">
-                    <div className="font-bold text-slate-900">{act.title}</div>
-                    <div className="text-slate-500 text-[11px] line-clamp-1 mt-0.5">{act.description}</div>
-                    {act.relatedPageUrl && (
-                      <div className="text-[10px] text-blue-600 font-mono mt-0.5">{act.relatedPageUrl}</div>
-                    )}
+                  <td className={td + ' max-w-0 w-full'}>
+                    <div className="font-semibold text-slate-900 truncate" title={act.description || act.title}>{act.title}</div>
+                    <div className="flex items-center gap-1.5 mt-0.5 min-w-0 text-[10px] text-slate-500">
+                      <span className={`px-1.5 rounded uppercase font-bold shrink-0 ${act.priority === 'critical' ? 'bg-rose-100 text-rose-800' : act.priority === 'high' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{act.priority}</span>
+                      <span className="capitalize shrink-0">{act.type.replace(/_/g, ' ')}</span>
+                      <span className="shrink-0 hidden sm:inline">· effort {act.effort} · impact {act.impact}</span>
+                      {act.relatedPageUrl && <span className="text-blue-700 font-mono truncate" title={act.relatedPageUrl}>· {act.relatedPageUrl.replace(/^https?:\/\/[^/]+/, '') || '/'}</span>}
+                    </div>
                   </td>
-                  <td className="py-3.5 px-3">
-                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-semibold capitalize">
-                      {act.type.replace(/_/g, ' ')}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-3">
-                    <span className={`text-[10px] px-2 py-0.5 rounded-full uppercase font-bold tracking-wider ${
-                      act.priority === 'critical'
-                        ? 'bg-rose-100 text-rose-800'
-                        : act.priority === 'high'
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-slate-100 text-slate-700'
-                    }`}>
-                      {act.priority}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-3 text-slate-600">
-                    <div>Effort: <span className="font-semibold text-slate-800 capitalize">{act.effort}</span></div>
-                    <div>Impact: <span className="font-semibold text-slate-800 capitalize">{act.impact}</span></div>
-                  </td>
-                  <td className="py-3.5 px-3">
+                  <td className={td}>
                     <select
                       value={act.status}
                       onChange={e => handleUpdateStatus(act.id, e.target.value as any)}
-                      className={`text-xs font-bold px-2 py-1 rounded-lg border focus:outline-none ${
-                        act.status === 'completed'
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                          : act.status === 'in_progress'
-                          ? 'bg-amber-50 text-amber-800 border-amber-300'
-                          : 'bg-slate-50 text-slate-700 border-slate-300'
+                      aria-label="Task status"
+                      className={`text-[11px] font-bold px-2 py-1 rounded-lg border focus:outline-none ${
+                        act.status === 'completed' ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                        : act.status === 'in_progress' ? 'bg-amber-50 text-amber-800 border-amber-300'
+                        : 'bg-slate-50 text-slate-700 border-slate-300'
                       }`}
                     >
+                      <option value="suggested">Suggested</option>
                       <option value="approved">Approved</option>
-                      <option value="in_progress">In Progress</option>
+                      <option value="in_progress">In progress</option>
                       <option value="completed">Completed</option>
                       <option value="ignored">Ignored</option>
                     </select>
                   </td>
-                  <td className="py-3.5 px-3 text-slate-700">
-                    <div className="font-semibold">{act.assignedUser || 'Unassigned'}</div>
+                  <td className={td + ' hidden md:table-cell whitespace-nowrap'}>
+                    <div className="font-semibold text-slate-700">{act.assignedUser || 'Unassigned'}</div>
                     <div className="text-[10px] text-slate-500">{act.dueDate || 'No due date'}</div>
                   </td>
-                  <td className="py-3.5 px-3 text-right">
-                    <div className="flex justify-end gap-1.5">
-                      <button
-                        onClick={() => handleEditClick(act)}
-                        className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-slate-100 transition-colors"
-                      >
-                        <Edit2 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        onClick={() => handleDelete(act.id)}
-                        className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-100 transition-colors"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                  <td className={td + ' text-right whitespace-nowrap'}>
+                    <button onClick={() => handleEditClick(act)} className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-slate-100 transition-colors" title="Edit task" aria-label="Edit task">
+                      <Edit2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button onClick={() => handleDelete(act.id)} className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-slate-100 transition-colors" title="Delete task" aria-label="Delete task">
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 

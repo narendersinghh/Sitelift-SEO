@@ -21,6 +21,7 @@ import { Website, MonthlyReport } from '../types';
 import { storage } from '../services/storage';
 import { generateReportSnapshot } from '../services/reportGenerator';
 import { prevMonth, recentMonths, monthLabel, currentMonth } from '../utils/dates';
+import { fmt, signed, StackCell, th, td } from './ui/metrics';
 
 interface ReportsViewProps {
   website: Website;
@@ -137,7 +138,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
   <table>
     <thead><tr><th>Page Path</th><th>Traffic Loss</th><th>Current Traffic</th></tr></thead>
     <tbody>
-      ${activeReport.snapshotData.decliningPages.map(p => `<tr><td>${p.path}</td><td>-${p.sessionLoss}</td><td>${p.currentSessions}</td></tr>`).join('')}
+      ${activeReport.snapshotData.decliningPages.map(p => `<tr><td>${p.path}</td><td>${signed(-Math.abs(p.sessionLoss))}</td><td>${fmt(p.currentSessions)}</td></tr>`).join('')}
     </tbody>
   </table>
 
@@ -304,7 +305,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
                         {activeReport.snapshotData.executiveSummary.totalSessions.toLocaleString()}
                       </div>
                       <div className={`text-xs font-bold mt-1 ${activeReport.snapshotData.executiveSummary.sessionsGrowthMoM >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                        {activeReport.snapshotData.executiveSummary.sessionsGrowthMoM >= 0 ? '+' : ''}{activeReport.snapshotData.executiveSummary.sessionsGrowthMoM}% vs prev. month
+                        {signed(Number(activeReport.snapshotData.executiveSummary.sessionsGrowthMoM),1,'%')} vs prev. month
                       </div>
                     </div>
 
@@ -314,7 +315,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
                         {activeReport.snapshotData.executiveSummary.organicClicks.toLocaleString()}
                       </div>
                       <div className={`text-xs font-bold mt-1 ${activeReport.snapshotData.executiveSummary.clicksGrowthMoM >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                        {activeReport.snapshotData.executiveSummary.clicksGrowthMoM >= 0 ? '+' : ''}{activeReport.snapshotData.executiveSummary.clicksGrowthMoM}% vs prev. month
+                        {signed(Number(activeReport.snapshotData.executiveSummary.clicksGrowthMoM),1,'%')} vs prev. month
                       </div>
                     </div>
 
@@ -347,21 +348,25 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
                   <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">2. Declining Pages & Mitigation</h3>
                   <div className="border border-slate-200 rounded-xl overflow-hidden shadow-xs">
                     <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 text-slate-500 font-bold border-b border-slate-200">
+                      <thead className="bg-slate-50 border-b border-slate-200">
                         <tr>
-                          <th className="py-2.5 px-3">Page Path</th>
-                          <th className="py-2.5 px-3">Category</th>
-                          <th className="py-2.5 px-3 text-right">Traffic Lost</th>
-                          <th className="py-2.5 px-3 text-right">Current Traffic</th>
+                          <th className={th}>Page</th>
+                          <th className={`${th} text-right`}>Sessions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 bg-white">
+                        {activeReport.snapshotData.decliningPages.length === 0 && (
+                          <tr><td colSpan={2} className={`${td} text-center text-slate-400 py-6`}>No pages lost meaningful traffic this month.</td></tr>
+                        )}
                         {activeReport.snapshotData.decliningPages.map((p, idx) => (
                           <tr key={idx} className="hover:bg-slate-50">
-                            <td className="py-2.5 px-3 font-bold text-slate-900">{p.path}</td>
-                            <td className="py-2.5 px-3 text-indigo-700 font-semibold">{p.category}</td>
-                            <td className="py-2.5 px-3 text-right font-bold text-rose-700">-{p.sessionLoss.toLocaleString()}</td>
-                            <td className="py-2.5 px-3 text-right text-slate-700 font-mono">{p.currentSessions.toLocaleString()}</td>
+                            <td className={`${td} max-w-0 w-full`}>
+                              <div className="font-bold text-slate-900 truncate" title={p.path}>{p.path}</div>
+                              {p.category && <div className="text-[10px] text-slate-500 truncate">{p.category}</div>}
+                            </td>
+                            <td className={td}>
+                              <StackCell main={fmt(p.currentSessions)} sub={<span className="text-rose-700 font-semibold">{signed(-Math.abs(p.sessionLoss))} vs last month</span>} />
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -391,7 +396,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
                           <div key={idx} className="flex items-center justify-between text-[11px]">
                             <span className="text-slate-700 font-semibold truncate max-w-[200px]">{m.keyword}</span>
                             <span className={m.change > 0 ? 'text-emerald-700 font-bold' : 'text-rose-700 font-bold'}>
-                              #{m.oldRank} &rarr; #{m.newRank} ({m.change > 0 ? `+${m.change}` : m.change})
+                              #{m.oldRank} &rarr; #{m.newRank} ({signed(m.change)})
                             </span>
                           </div>
                         ))}
