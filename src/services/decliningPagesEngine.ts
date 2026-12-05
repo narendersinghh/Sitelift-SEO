@@ -1,4 +1,4 @@
-import { dataEndDate } from '../utils/dates';
+import { addDays, dataEndDate, rollingWindow } from '../utils/dates';
 import { PageMetricDaily, GscQueryMetricDaily, DecliningPageItem, DecliningPriority, PageResearchBreakdown } from '../types';
 import { storage } from './storage';
 
@@ -123,6 +123,524 @@ export function resolveKeywordCategory(
   return fallbackCategory;
 }
 
+/* ------------------------------------------------------------------ */
+/* Date helpers (string-based, timezone safe)                          */
+/* ------------------------------------------------------------------ */
+const dayNum = (s: string) => {
+  const [y, m, d] = s.split('-').map(Number);
+  return Math.round(Date.UTC(y, m - 1, d) / 86400000);
+};
+/** Same calendar date `years` years away; 29 Feb becomes 28 Feb in non-leap years. */
+const shiftYears = (s: string, years: number) => {
+  const y = Number(s.slice(0, 4)) + years;
+  let md = s.slice(4);
+  if (md === '-02-29' && !(y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0))) md = '-02-28';
+  return `${y}${md}`;
+};
+/** First / last day of the calendar month `offset` months away from the month containing `s`. */
+const monthBounds = (s: string, offset: number): [string, string] => {
+  let y = Number(s.slice(0, 4));
+  let m = Number(s.slice(5, 7)) - 1 + offset;
+  y += Math.floor(m / 12);
+  m = ((m % 12) + 12) % 12;
+  const ym = `${y}-${String(m + 1).padStart(2, '0')}`;
+  const nextStart = m === 11 ? `${y + 1}-01-01` : `${y}-${String(m + 2).padStart(2, '0')}-01`;
+  return [`${ym}-01`, addDays(nextStart, -1)];
+};
+
+/* ------------------------------------------------------------------ */
+/* Aggregation helpers                                                  */
+/* ------------------------------------------------------------------ */
+
+/** Impression-weighted position accumulator (rows without a position are ignored). */
+interface PosAcc {
+  w: number;
+  i: number;
+}
+const posAcc = (): PosAcc => ({ w: 0, i: 0 });
+const addPos = (a: PosAcc, position: number, impressions: number) => {
+  if (!(position > 0)) return;
+  const imp = Math.max(1, impressions || 0);
+  a.w += position * imp;
+  a.i += imp;
+};
+/** Weighted average position, or 0 when there is no data (UI shows "—"). */
+const avgPos = (a: PosAcc) => (a.i ? Number((a.w / a.i).toFixed(1)) : 0);
+
+interface PageAgg {
+  pagePath: string;
+  fullUrl: string;
+  category: string;
+  curSessions: number;
+  prevSessions: number;
+  curConversions: number;
+  prevConversions: number;
+  curEngaged: number;
+  prevEngaged: number;
+}
+
+interface QueryAgg {
+  query: string;
+  isBranded: boolean;
+  curClicks: number;
+  prevClicks: number;
+  curImp: number;
+  prevImp: number;
+  curPos: PosAcc;
+  prevPos: PosAcc;
+}
+
+interface GscAgg {
+  curClicks: number;
+  prevClicks: number;
+  curImp: number;
+  prevImp: number;
+  curBrandClicks: number;
+  prevBrandClicks: number;
+  curNonBrandClicks: number;
+  prevNonBrandClicks: number;
+  curBrandImp: number;
+  prevBrandImp: number;
+  curNonBrandImp: number;
+  prevNonBrandImp: number;
+  curBrandPos: PosAcc;
+  prevBrandPos: PosAcc;
+  curNonBrandPos: PosAcc;
+  prevNonBrandPos: PosAcc;
+  curPos: PosAcc;
+  prevPos: PosAcc;
+  queries: Record<string, QueryAgg>;
+}
+
+const emptyGscAgg = (): GscAgg => ({
+  curClicks: 0,
+  prevClicks: 0,
+  curImp: 0,
+  prevImp: 0,
+  curBrandClicks: 0,
+  prevBrandClicks: 0,
+  curNonBrandClicks: 0,
+  prevNonBrandClicks: 0,
+  curBrandImp: 0,
+  prevBrandImp: 0,
+  curNonBrandImp: 0,
+  prevNonBrandImp: 0,
+  curBrandPos: posAcc(),
+  prevBrandPos: posAcc(),
+  curNonBrandPos: posAcc(),
+  prevNonBrandPos: posAcc(),
+  curPos: posAcc(),
+  prevPos: posAcc(),
+  queries: {}
+});
+
+interface Windows {
+  curStart: string;
+  curEnd: string;
+  prevStart: string;
+  prevEnd: string;
+}
+
+const emptyPageAgg = (pagePath: string, fullUrl: string, category: string): PageAgg => ({
+  pagePath,
+  fullUrl,
+  category,
+  curSessions: 0,
+  prevSessions: 0,
+  curConversions: 0,
+  prevConversions: 0,
+  curEngaged: 0,
+  prevEngaged: 0
+});
+
+const addPageRow = (p: PageAgg, m: PageMetricDaily, w: Windows) => {
+  if (m.date >= w.curStart && m.date <= w.curEnd) {
+    p.curSessions += m.sessions;
+    p.curConversions += m.conversions;
+    p.curEngaged += m.engagedSessions;
+  } else if (m.date >= w.prevStart && m.date <= w.prevEnd) {
+    p.prevSessions += m.sessions;
+    p.prevConversions += m.conversions;
+    p.prevEngaged += m.engagedSessions;
+  }
+};
+
+const addGscRow = (a: GscAgg, g: GscQueryMetricDaily, w: Windows) => {
+  const isCur = g.date >= w.curStart && g.date <= w.curEnd;
+  const isPrev = !isCur && g.date >= w.prevStart && g.date <= w.prevEnd;
+  if (!isCur && !isPrev) return;
+  if (!a.queries[g.query]) {
+    a.queries[g.query] = {
+      query: g.query,
+      isBranded: g.isBranded,
+      curClicks: 0,
+      prevClicks: 0,
+      curImp: 0,
+      prevImp: 0,
+      curPos: posAcc(),
+      prevPos: posAcc()
+    };
+  }
+  const q = a.queries[g.query];
+  if (isCur) {
+    a.curClicks += g.clicks;
+    a.curImp += g.impressions;
+    addPos(a.curPos, g.position, g.impressions);
+    if (g.isBranded) {
+      a.curBrandClicks += g.clicks;
+      a.curBrandImp += g.impressions;
+      addPos(a.curBrandPos, g.position, g.impressions);
+    } else {
+      a.curNonBrandClicks += g.clicks;
+      a.curNonBrandImp += g.impressions;
+      addPos(a.curNonBrandPos, g.position, g.impressions);
+    }
+    q.curClicks += g.clicks;
+    q.curImp += g.impressions;
+    addPos(q.curPos, g.position, g.impressions);
+  } else {
+    a.prevClicks += g.clicks;
+    a.prevImp += g.impressions;
+    addPos(a.prevPos, g.position, g.impressions);
+    if (g.isBranded) {
+      a.prevBrandClicks += g.clicks;
+      a.prevBrandImp += g.impressions;
+      addPos(a.prevBrandPos, g.position, g.impressions);
+    } else {
+      a.prevNonBrandClicks += g.clicks;
+      a.prevNonBrandImp += g.impressions;
+      addPos(a.prevNonBrandPos, g.position, g.impressions);
+    }
+    q.prevClicks += g.clicks;
+    q.prevImp += g.impressions;
+    addPos(q.prevPos, g.position, g.impressions);
+  }
+};
+
+const pct = (num: number, den: number, d = 1) => (den > 0 ? Number(((num / den) * 100).toFixed(d)) : 0);
+
+/**
+ * Builds the full diagnosis item for one page from aggregated GA4 + GSC data.
+ * Every number comes from stored metrics; fields without data are 0 (shown as "—").
+ * `queryMode` 'losing' lists queries that lost clicks; 'top' lists the page's top queries.
+ */
+function buildPageItem(
+  p: PageAgg,
+  gscData: GscAgg,
+  labels: { dateRangeLabel: string; comparisonPeriodLabel: string },
+  queryMode: 'losing' | 'top' = 'losing'
+): DecliningPageItem {
+  const sessionChange = p.curSessions - p.prevSessions;
+  const absoluteLoss = Math.max(0, -sessionChange);
+  const dropPct = p.prevSessions > 0 ? Number(((absoluteLoss / p.prevSessions) * 100).toFixed(1)) : 0;
+
+  const curCtr = pct(gscData.curClicks, gscData.curImp, 2);
+  const prevCtr = pct(gscData.prevClicks, gscData.prevImp, 2);
+  const curAvgPos = avgPos(gscData.curPos);
+  const prevAvgPos = avgPos(gscData.prevPos);
+
+  const convLoss = Math.max(0, p.prevConversions - p.curConversions);
+
+  // Calculate priority score (0 to 100)
+  const lossPart = Math.min(100, absoluteLoss / 50) * 0.4;
+  const dropPctPart = Math.min(100, dropPct) * 0.35;
+  const baseVolumePart = Math.min(100, p.prevSessions / 100) * 0.15;
+  const convPart = Math.min(100, convLoss * 15) * 0.1;
+
+  const rawScore = Math.round(lossPart + dropPctPart + baseVolumePart + convPart);
+  const priorityScore = Math.max(1, Math.min(99, rawScore));
+
+  let priorityLevel: DecliningPriority = 'low';
+  if (priorityScore >= 70) priorityLevel = 'critical';
+  else if (priorityScore >= 50) priorityLevel = 'high';
+  else if (priorityScore >= 30) priorityLevel = 'medium';
+
+  // Queries (positions are impression-weighted; 0 = no data in that period)
+  const allQueries = Object.values(gscData.queries).map(q => ({
+    query: q.query,
+    isBranded: q.isBranded,
+    previousClicks: q.prevClicks,
+    currentClicks: q.curClicks,
+    clickLoss: q.prevClicks - q.curClicks,
+    previousPosition: avgPos(q.prevPos),
+    currentPosition: avgPos(q.curPos)
+  }));
+  const queryList =
+    queryMode === 'losing'
+      ? allQueries
+          .filter(q => q.clickLoss > 0)
+          .sort((a, b) => b.clickLoss - a.clickLoss)
+          .slice(0, 8)
+      : allQueries
+          .filter(q => q.currentClicks > 0 || q.previousClicks > 0)
+          .sort((a, b) => b.currentClicks + b.previousClicks - (a.currentClicks + a.previousClicks))
+          .slice(0, 8);
+
+  // Brand vs Non-Brand Detailed Metrics
+  const brandLoss = Math.max(0, gscData.prevBrandClicks - gscData.curBrandClicks);
+  const brandLossPct = pct(brandLoss, gscData.prevBrandClicks);
+  const brandImpLoss = Math.max(0, gscData.prevBrandImp - gscData.curBrandImp);
+  const brandImpLossPct = pct(brandImpLoss, gscData.prevBrandImp);
+  const brandCtr = pct(gscData.curBrandClicks, gscData.curBrandImp, 2);
+  const prevBrandCtr = pct(gscData.prevBrandClicks, gscData.prevBrandImp, 2);
+  const brandAvgPosition = avgPos(gscData.curBrandPos);
+  const prevBrandAvgPosition = avgPos(gscData.prevBrandPos);
+  const brandQueriesCount = Object.values(gscData.queries).filter(q => q.isBranded).length;
+
+  const nonBrandLoss = Math.max(0, gscData.prevNonBrandClicks - gscData.curNonBrandClicks);
+  const nonBrandLossPct = pct(nonBrandLoss, gscData.prevNonBrandClicks);
+  const nonBrandImpLoss = Math.max(0, gscData.prevNonBrandImp - gscData.curNonBrandImp);
+  const nonBrandImpLossPct = pct(nonBrandImpLoss, gscData.prevNonBrandImp);
+  const nonBrandCtr = pct(gscData.curNonBrandClicks, gscData.curNonBrandImp, 2);
+  const prevNonBrandCtr = pct(gscData.prevNonBrandClicks, gscData.prevNonBrandImp, 2);
+  const nonBrandAvgPosition = avgPos(gscData.curNonBrandPos);
+  const prevNonBrandAvgPosition = avgPos(gscData.prevNonBrandPos);
+  const nonBrandQueriesCount = Object.values(gscData.queries).filter(q => !q.isBranded).length;
+
+  // CTR vs Impression vs Position matrix (rule-based)
+  const ctrChangeRatio = prevCtr > 0 ? curCtr / prevCtr : 1;
+  const impChangeRatio = gscData.prevImp > 0 ? gscData.curImp / gscData.prevImp : 1;
+  const hasPositions = curAvgPos > 0 && prevAvgPos > 0;
+  const posDropDelta = hasPositions ? curAvgPos - prevAvgPos : 0;
+
+  let ctrStatus: 'severe_drop' | 'mild_drop' | 'stable' | 'improved' = 'stable';
+  if (ctrChangeRatio < 0.7) ctrStatus = 'severe_drop';
+  else if (ctrChangeRatio < 0.9) ctrStatus = 'mild_drop';
+  else if (ctrChangeRatio > 1.05) ctrStatus = 'improved';
+
+  let impressionsStatus: 'severe_drop' | 'mild_drop' | 'stable' | 'improved' = 'stable';
+  if (impChangeRatio < 0.7) impressionsStatus = 'severe_drop';
+  else if (impChangeRatio < 0.9) impressionsStatus = 'mild_drop';
+  else if (impChangeRatio > 1.05) impressionsStatus = 'improved';
+
+  let rankingStatus: 'severe_drop' | 'mild_drop' | 'stable' | 'improved' = 'stable';
+  if (posDropDelta > 3.0) rankingStatus = 'severe_drop';
+  else if (posDropDelta > 1.0) rankingStatus = 'mild_drop';
+  else if (posDropDelta < -0.5) rankingStatus = 'improved';
+
+  const hasGsc = gscData.curImp > 0 || gscData.prevImp > 0;
+
+  let primaryFactor: 'ctr_collapse' | 'impression_decay' | 'ranking_drop' | 'mixed_decay' = 'mixed_decay';
+  let primaryFactorLabel = hasGsc ? 'Mixed signals' : 'No Search Console data for this page';
+  let factorExplanation = hasGsc
+    ? 'No single search metric explains the change; positions, impressions and CTR moved together or only slightly.'
+    : 'Search Console has no rows for this page in these periods, so the search-side cause cannot be assessed.';
+
+  if (ctrStatus === 'severe_drop' && (impressionsStatus === 'stable' || impressionsStatus === 'improved')) {
+    primaryFactor = 'ctr_collapse';
+    primaryFactorLabel = 'CTR drop with stable impressions';
+    factorExplanation = `Impressions held steady but CTR fell from ${prevCtr}% to ${curCtr}%. Possible causes to check: a new AI Overview or other SERP feature above the result, a weaker title/meta snippet, or an outdated date in the snippet.`;
+  } else if (rankingStatus === 'severe_drop' || (posDropDelta > 2 && impChangeRatio < 0.8)) {
+    primaryFactor = 'ranking_drop';
+    primaryFactorLabel = 'Average position fell';
+    factorExplanation = `Average position moved from ${prevAvgPos} to ${curAvgPos} (impression-weighted). Possible causes to check: competitor content updates or a Google algorithm update.`;
+  } else if (impressionsStatus === 'severe_drop' && ctrStatus !== 'severe_drop') {
+    primaryFactor = 'impression_decay';
+    primaryFactorLabel = 'Impressions fell';
+    factorExplanation = `Impressions fell from ${gscData.prevImp.toLocaleString()} to ${gscData.curImp.toLocaleString()}. Possible causes to check: seasonality, lost long-tail visibility, or searchers moving to other queries.`;
+  }
+
+  // Hypotheses to check manually (not detected from SERP data).
+  const serpFeatureShifts: string[] = [];
+  if (primaryFactor === 'ctr_collapse') {
+    serpFeatureShifts.push(
+      'Check if an AI Overview now shows above the result',
+      'Check if People Also Ask / other features were added',
+      'Check if the snippet shows an old date'
+    );
+  } else if (primaryFactor === 'ranking_drop') {
+    serpFeatureShifts.push(
+      'Check for newer competitor pages on the lost queries',
+      'Check if forum / UGC results (e.g. Reddit) now rank higher',
+      'Check if a featured snippet was lost'
+    );
+  } else if (hasGsc) {
+    serpFeatureShifts.push('Check for seasonal / demand changes (Google Trends)', 'Check if video or other SERP features were added');
+  }
+
+  // Remediation Roadmap
+  const lostQuery = queryList[0]?.query;
+  const queryNames = queryList.map(q => q.query).slice(0, 2);
+  const actionPlan = [
+    {
+      title: 'Title Tag & Hook Optimization',
+      category: 'CTR Optimization',
+      priority: (primaryFactor === 'ctr_collapse' ? 'critical' : 'high') as 'critical' | 'high' | 'medium',
+      action: `Update <title> and meta description for ${p.pagePath}. Include an updated value proposition${lostQuery ? ` and target the query "${lostQuery}"` : ''}.`
+    },
+    {
+      title: 'Content Depth & Freshness Audit',
+      category: 'Content Refresh',
+      priority: (primaryFactor === 'ranking_drop' ? 'critical' : 'high') as 'critical' | 'high' | 'medium',
+      action: queryNames.length
+        ? `Expand core sections addressing search intent for "${queryNames.join('" & "')}". Add structured comparison tables and FAQ schema where relevant.`
+        : 'Review the page against current search intent. Add structured comparison tables and FAQ schema where relevant.'
+    },
+    {
+      title: 'Internal Linking Boost',
+      category: 'Technical & Architecture',
+      priority: 'medium' as 'critical' | 'high' | 'medium',
+      action: `Add 3-5 contextual internal links from high-authority parent pages to ${p.pagePath} using exact/partial anchor variations.`
+    }
+  ];
+
+  // Suggested action logic
+  let suggestedAction = 'Review search intent and update main sections';
+  if (primaryFactor === 'ctr_collapse') {
+    suggestedAction = 'CTR dropped: revamp meta title, test a stronger hook & structured data';
+  } else if (dropPct > 45 && lostQuery) {
+    suggestedAction = `Pillar refresh: recover rankings on "${lostQuery}"`;
+  } else if (hasPositions && curAvgPos > prevAvgPos + 3) {
+    suggestedAction = 'Re-optimize Title tag, H1 & schema to regain ranking';
+  } else if (p.category === 'Features' || p.category === 'Pricing') {
+    suggestedAction = 'High-value commercial page: audit intent & internal links';
+  }
+
+  const research: PageResearchBreakdown = {
+    brandClicks: gscData.curBrandClicks,
+    prevBrandClicks: gscData.prevBrandClicks,
+    brandLoss,
+    brandLossPct,
+    brandImpressions: gscData.curBrandImp,
+    prevBrandImpressions: gscData.prevBrandImp,
+    brandImpLoss,
+    brandImpLossPct,
+    brandCtr,
+    prevBrandCtr,
+    brandAvgPosition,
+    prevBrandAvgPosition,
+    brandQueriesCount,
+
+    nonBrandClicks: gscData.curNonBrandClicks,
+    prevNonBrandClicks: gscData.prevNonBrandClicks,
+    nonBrandLoss,
+    nonBrandLossPct,
+    nonBrandImpressions: gscData.curNonBrandImp,
+    prevNonBrandImpressions: gscData.prevNonBrandImp,
+    nonBrandImpLoss,
+    nonBrandImpLossPct,
+    nonBrandCtr,
+    prevNonBrandCtr,
+    nonBrandAvgPosition,
+    prevNonBrandAvgPosition,
+    nonBrandQueriesCount,
+
+    isBrandDeclining: brandLossPct > 15,
+    isNonBrandDeclining: nonBrandLossPct > 10,
+    ctrStatus,
+    impressionsStatus,
+    rankingStatus,
+    primaryFactor,
+    primaryFactorLabel,
+    factorExplanation,
+    serpFeatureShifts,
+    actionPlan
+  };
+
+  return {
+    pageUrl: p.fullUrl,
+    cleanPath: p.pagePath,
+    pageCategory: p.category,
+    currentSessions: p.curSessions,
+    previousSessions: p.prevSessions,
+    sessionChange,
+    absoluteLoss,
+    dropPercentage: dropPct,
+    currentClicks: gscData.curClicks,
+    previousClicks: gscData.prevClicks,
+    clickChange: gscData.curClicks - gscData.prevClicks,
+    currentImpressions: gscData.curImp,
+    previousImpressions: gscData.prevImp,
+    currentCtr: curCtr,
+    previousCtr: prevCtr,
+    currentAvgPosition: curAvgPos,
+    previousAvgPosition: prevAvgPos,
+    conversionsLoss: convLoss,
+    priorityScore,
+    priorityLevel,
+    suggestedAction,
+    topLosingQueries: queryList,
+    research,
+    dateRangeLabel: labels.dateRangeLabel,
+    comparisonPeriodLabel: labels.comparisonPeriodLabel
+  };
+}
+
+/**
+ * Builds the diagnosis item for a single page over explicit windows, from stored
+ * GA4 + GSC metrics, without the "is it declining" thresholds.
+ */
+export function computePageItem(
+  websiteId: string,
+  cleanPath: string,
+  cur: [string, string],
+  prev: [string, string],
+  opts: { fullUrl?: string; category?: string; queryMode?: 'losing' | 'top' } = {}
+): DecliningPageItem {
+  const w: Windows = { curStart: cur[0], curEnd: cur[1], prevStart: prev[0], prevEnd: prev[1] };
+  const pageRows = storage.getPageMetrics(websiteId).filter(m => (m.cleanPath || m.pagePath) === cleanPath || m.pagePath === cleanPath);
+  const gscRows = storage.getGscMetrics(websiteId).filter(g => g.cleanPath === cleanPath);
+  const fullUrl = opts.fullUrl || pageRows[0]?.fullUrl || gscRows[0]?.pageUrl || cleanPath;
+  const category = opts.category || resolvePageCategory(cleanPath, fullUrl, websiteId, pageRows[0]?.category || 'General');
+
+  const p = emptyPageAgg(cleanPath, fullUrl, category);
+  pageRows.forEach(m => addPageRow(p, m, w));
+  const g = emptyGscAgg();
+  gscRows.forEach(r => addGscRow(g, r, w));
+
+  return buildPageItem(
+    p,
+    g,
+    { dateRangeLabel: `${w.curStart} to ${w.curEnd}`, comparisonPeriodLabel: `${w.prevStart} to ${w.prevEnd}` },
+    opts.queryMode || 'top'
+  );
+}
+
+/** Resolves the current / comparison windows for the declining-pages filters. */
+function resolveWindows(options: DecliningPagesFilterOptions, maxDateStr: string): Windows {
+  if (options.period === 'custom' && options.customStartDate && options.customEndDate) {
+    const curStart = options.customStartDate;
+    const curEnd = options.customEndDate;
+    if (options.comparisonStartDate && options.comparisonEndDate) {
+      return { curStart, curEnd, prevStart: options.comparisonStartDate, prevEnd: options.comparisonEndDate };
+    }
+    if (options.comparisonMode === 'yoy') {
+      return { curStart, curEnd, prevStart: shiftYears(curStart, -1), prevEnd: shiftYears(curEnd, -1) };
+    }
+    // Previous period with matching day span
+    const span = Math.max(1, dayNum(curEnd) - dayNum(curStart));
+    const prevEnd = addDays(curStart, -1);
+    return { curStart, curEnd, prevStart: addDays(prevEnd, -span), prevEnd };
+  }
+
+  if (options.period === 'last_month') {
+    // Current period: the last full calendar month before the latest data date
+    const [curStart, curEnd] = monthBounds(maxDateStr, -1);
+    if (options.comparisonStartDate && options.comparisonEndDate) {
+      return { curStart, curEnd, prevStart: options.comparisonStartDate, prevEnd: options.comparisonEndDate };
+    }
+    if (options.comparisonMode === 'yoy') {
+      const [prevStart, prevEnd] = monthBounds(shiftYears(curStart, -1), 0);
+      return { curStart, curEnd, prevStart, prevEnd };
+    }
+    const [prevStart, prevEnd] = monthBounds(maxDateStr, -2);
+    return { curStart, curEnd, prevStart, prevEnd };
+  }
+
+  let periodDays = 28;
+  if (options.period === '7d') periodDays = 7;
+  else if (options.period === '14d') periodDays = 14;
+
+  const [curStart, curEnd, compStart, compEnd] = rollingWindow(periodDays, maxDateStr);
+  if (options.comparisonStartDate && options.comparisonEndDate) {
+    return { curStart, curEnd, prevStart: options.comparisonStartDate, prevEnd: options.comparisonEndDate };
+  }
+  if (options.comparisonMode === 'yoy') {
+    return { curStart, curEnd, prevStart: shiftYears(curStart, -1), prevEnd: shiftYears(curEnd, -1) };
+  }
+  return { curStart, curEnd, prevStart: compStart, prevEnd: compEnd };
+}
+
 export function computeDecliningPages(
   websiteId: string,
   options: DecliningPagesFilterOptions
@@ -143,110 +661,17 @@ export function computeDecliningPages(
 
   // Determine date ranges
   const maxDateStr = dataEndDate(pageMetrics.map(m => m.date));
-  const refDate = new Date(maxDateStr);
-
-  let curStartStr: string;
-  let curEndStr: string;
-  let prevStartStr: string;
-  let prevEndStr: string;
-
-  if (options.period === 'custom' && options.customStartDate && options.customEndDate) {
-    curStartStr = options.customStartDate;
-    curEndStr = options.customEndDate;
-
-    if (options.comparisonStartDate && options.comparisonEndDate) {
-      prevStartStr = options.comparisonStartDate;
-      prevEndStr = options.comparisonEndDate;
-    } else if (options.comparisonMode === 'yoy') {
-      const cStart = new Date(options.customStartDate);
-      const cEnd = new Date(options.customEndDate);
-      cStart.setFullYear(cStart.getFullYear() - 1);
-      cEnd.setFullYear(cEnd.getFullYear() - 1);
-      prevStartStr = cStart.toISOString().slice(0, 10);
-      prevEndStr = cEnd.toISOString().slice(0, 10);
-    } else {
-      // Default: Previous period with matching day span
-      const cStart = new Date(options.customStartDate);
-      const cEnd = new Date(options.customEndDate);
-      const diffMs = Math.max(24 * 60 * 60 * 1000, cEnd.getTime() - cStart.getTime());
-      const pEnd = new Date(cStart.getTime() - 24 * 60 * 60 * 1000);
-      const pStart = new Date(pEnd.getTime() - diffMs);
-      prevStartStr = pStart.toISOString().slice(0, 10);
-      prevEndStr = pEnd.toISOString().slice(0, 10);
-    }
-  } else if (options.period === 'last_month') {
-    // Current Period: Last Full Calendar Month (the month before refDate)
-    const refYear = refDate.getFullYear();
-    const refMonth = refDate.getMonth(); // 0-indexed (0=Jan, 7=Aug)
-    const lastMonthStart = new Date(refYear, refMonth - 1, 1);
-    const lastMonthEnd = new Date(refYear, refMonth, 0); // last day of prev month
-
-    curStartStr = lastMonthStart.toISOString().slice(0, 10);
-    curEndStr = lastMonthEnd.toISOString().slice(0, 10);
-
-    if (options.comparisonStartDate && options.comparisonEndDate) {
-      prevStartStr = options.comparisonStartDate;
-      prevEndStr = options.comparisonEndDate;
-    } else if (options.comparisonMode === 'yoy') {
-      const yoyStart = new Date(refYear - 1, refMonth - 1, 1);
-      const yoyEnd = new Date(refYear - 1, refMonth, 0);
-      prevStartStr = yoyStart.toISOString().slice(0, 10);
-      prevEndStr = yoyEnd.toISOString().slice(0, 10);
-    } else {
-      // Compare to month prior to last month 
-      const prevMonthStart = new Date(refYear, refMonth - 2, 1);
-      const prevMonthEnd = new Date(refYear, refMonth - 1, 0);
-      prevStartStr = prevMonthStart.toISOString().slice(0, 10);
-      prevEndStr = prevMonthEnd.toISOString().slice(0, 10);
-    }
-  } else {
-    let periodDays = 28;
-    if (options.period === '7d') periodDays = 7;
-    else if (options.period === '14d') periodDays = 14;
-    else if (options.period === '28d') periodDays = 28;
-
-    const currentEnd = new Date(refDate);
-    const currentStart = new Date(refDate.getTime() - (periodDays - 1) * 24 * 60 * 60 * 1000);
-
-    curStartStr = currentStart.toISOString().slice(0, 10);
-    curEndStr = currentEnd.toISOString().slice(0, 10);
-
-    if (options.comparisonStartDate && options.comparisonEndDate) {
-      prevStartStr = options.comparisonStartDate;
-      prevEndStr = options.comparisonEndDate;
-    } else if (options.comparisonMode === 'yoy') {
-      const yStart = new Date(currentStart);
-      const yEnd = new Date(currentEnd);
-      yStart.setFullYear(yStart.getFullYear() - 1);
-      yEnd.setFullYear(yEnd.getFullYear() - 1);
-      prevStartStr = yStart.toISOString().slice(0, 10);
-      prevEndStr = yEnd.toISOString().slice(0, 10);
-    } else {
-      const prevEnd = new Date(currentStart.getTime() - 1 * 24 * 60 * 60 * 1000);
-      const prevStart = new Date(prevEnd.getTime() - (periodDays - 1) * 24 * 60 * 60 * 1000);
-      prevStartStr = prevStart.toISOString().slice(0, 10);
-      prevEndStr = prevEnd.toISOString().slice(0, 10);
-    }
-  }
+  const w = resolveWindows(options, maxDateStr);
+  const curStartStr = w.curStart;
+  const curEndStr = w.curEnd;
+  const prevStartStr = w.prevStart;
+  const prevEndStr = w.prevEnd;
 
   const dateRangeLabel = `${curStartStr} to ${curEndStr}`;
   const comparisonPeriodLabel = `${prevStartStr} to ${prevEndStr}`;
 
   // Filter GA4 metrics
-  const pageMap: Record<
-    string,
-    {
-      pagePath: string;
-      fullUrl: string;
-      category: string;
-      curSessions: number;
-      prevSessions: number;
-      curConversions: number;
-      prevConversions: number;
-      curEngaged: number;
-      prevEngaged: number;
-    }
-  > = {};
+  const pageMap: Record<string, PageAgg> = {};
 
   pageMetrics.forEach(m => {
     // Dynamic category resolution using website's specific category rules
@@ -261,68 +686,12 @@ export function computeDecliningPages(
     if (options.device && options.device !== 'all' && m.device !== options.device) return;
     if (options.urlContains && !m.pagePath.toLowerCase().includes(options.urlContains.toLowerCase())) return;
 
-    if (!pageMap[m.pagePath]) {
-      pageMap[m.pagePath] = {
-        pagePath: m.pagePath,
-        fullUrl: m.fullUrl,
-        category: dynamicCategory,
-        curSessions: 0,
-        prevSessions: 0,
-        curConversions: 0,
-        prevConversions: 0,
-        curEngaged: 0,
-        prevEngaged: 0
-      };
-    }
-
-    if (m.date >= curStartStr && m.date <= curEndStr) {
-      pageMap[m.pagePath].curSessions += m.sessions;
-      pageMap[m.pagePath].curConversions += m.conversions;
-      pageMap[m.pagePath].curEngaged += m.engagedSessions;
-    } else if (m.date >= prevStartStr && m.date <= prevEndStr) {
-      pageMap[m.pagePath].prevSessions += m.sessions;
-      pageMap[m.pagePath].prevConversions += m.conversions;
-      pageMap[m.pagePath].prevEngaged += m.engagedSessions;
-    }
+    if (!pageMap[m.pagePath]) pageMap[m.pagePath] = emptyPageAgg(m.pagePath, m.fullUrl, dynamicCategory);
+    addPageRow(pageMap[m.pagePath], m, w);
   });
 
   // Aggregate GSC query metrics by page and query with brand/non-brand tracking
-  const gscPageMap: Record<
-    string,
-    {
-      curClicks: number;
-      prevClicks: number;
-      curImp: number;
-      prevImp: number;
-      curBrandClicks: number;
-      prevBrandClicks: number;
-      curNonBrandClicks: number;
-      prevNonBrandClicks: number;
-      curBrandImp: number;
-      prevBrandImp: number;
-      curNonBrandImp: number;
-      prevNonBrandImp: number;
-      curBrandPositions: number[];
-      prevBrandPositions: number[];
-      curNonBrandPositions: number[];
-      prevNonBrandPositions: number[];
-      curPositions: number[];
-      prevPositions: number[];
-      queries: Record<
-        string,
-        {
-          query: string;
-          isBranded: boolean;
-          curClicks: number;
-          prevClicks: number;
-          curImp: number;
-          prevImp: number;
-          curPos: number[];
-          prevPos: number[];
-        }
-      >;
-    }
-  > = {};
+  const gscPageMap: Record<string, GscAgg> = {};
 
   gscMetrics.forEach(g => {
     if (options.brandedFilter === 'branded' && !g.isBranded) return;
@@ -332,76 +701,8 @@ export function computeDecliningPages(
     if (options.device && options.device !== 'all' && g.device !== options.device) return;
 
     const path = g.cleanPath;
-    if (!gscPageMap[path]) {
-      gscPageMap[path] = {
-        curClicks: 0,
-        prevClicks: 0,
-        curImp: 0,
-        prevImp: 0,
-        curBrandClicks: 0,
-        prevBrandClicks: 0,
-        curNonBrandClicks: 0,
-        prevNonBrandClicks: 0,
-        curBrandImp: 0,
-        prevBrandImp: 0,
-        curNonBrandImp: 0,
-        prevNonBrandImp: 0,
-        curBrandPositions: [],
-        prevBrandPositions: [],
-        curNonBrandPositions: [],
-        prevNonBrandPositions: [],
-        curPositions: [],
-        prevPositions: [],
-        queries: {}
-      };
-    }
-
-    if (!gscPageMap[path].queries[g.query]) {
-      gscPageMap[path].queries[g.query] = {
-        query: g.query,
-        isBranded: g.isBranded,
-        curClicks: 0,
-        prevClicks: 0,
-        curImp: 0,
-        prevImp: 0,
-        curPos: [],
-        prevPos: []
-      };
-    }
-
-    if (g.date >= curStartStr && g.date <= curEndStr) {
-      gscPageMap[path].curClicks += g.clicks;
-      gscPageMap[path].curImp += g.impressions;
-      gscPageMap[path].curPositions.push(g.position);
-      if (g.isBranded) {
-        gscPageMap[path].curBrandClicks += g.clicks;
-        gscPageMap[path].curBrandImp += g.impressions;
-        gscPageMap[path].curBrandPositions.push(g.position);
-      } else {
-        gscPageMap[path].curNonBrandClicks += g.clicks;
-        gscPageMap[path].curNonBrandImp += g.impressions;
-        gscPageMap[path].curNonBrandPositions.push(g.position);
-      }
-      gscPageMap[path].queries[g.query].curClicks += g.clicks;
-      gscPageMap[path].queries[g.query].curImp += g.impressions;
-      gscPageMap[path].queries[g.query].curPos.push(g.position);
-    } else if (g.date >= prevStartStr && g.date <= prevEndStr) {
-      gscPageMap[path].prevClicks += g.clicks;
-      gscPageMap[path].prevImp += g.impressions;
-      gscPageMap[path].prevPositions.push(g.position);
-      if (g.isBranded) {
-        gscPageMap[path].prevBrandClicks += g.clicks;
-        gscPageMap[path].prevBrandImp += g.impressions;
-        gscPageMap[path].prevBrandPositions.push(g.position);
-      } else {
-        gscPageMap[path].prevNonBrandClicks += g.clicks;
-        gscPageMap[path].prevNonBrandImp += g.impressions;
-        gscPageMap[path].prevNonBrandPositions.push(g.position);
-      }
-      gscPageMap[path].queries[g.query].prevClicks += g.clicks;
-      gscPageMap[path].queries[g.query].prevImp += g.impressions;
-      gscPageMap[path].queries[g.query].prevPos.push(g.position);
-    }
+    if (!gscPageMap[path]) gscPageMap[path] = emptyGscAgg();
+    addGscRow(gscPageMap[path], g, w);
   });
 
   const minPrev = options.minPrevSessions ?? 50;
@@ -421,247 +722,7 @@ export function computeDecliningPages(
 
     if (absoluteLoss < minLoss || dropPct < minDropPct) return;
 
-    const gscData = gscPageMap[p.pagePath] || {
-      curClicks: 0,
-      prevClicks: 0,
-      curImp: 0,
-      prevImp: 0,
-      curBrandClicks: 0,
-      prevBrandClicks: 0,
-      curNonBrandClicks: 0,
-      prevNonBrandClicks: 0,
-      curBrandImp: 0,
-      prevBrandImp: 0,
-      curNonBrandImp: 0,
-      prevNonBrandImp: 0,
-      curBrandPositions: [],
-      prevBrandPositions: [],
-      curNonBrandPositions: [],
-      prevNonBrandPositions: [],
-      curPositions: [],
-      prevPositions: [],
-      queries: {}
-    };
-
-    const curCtr = gscData.curImp > 0 ? Number(((gscData.curClicks / gscData.curImp) * 100).toFixed(2)) : 0;
-    const prevCtr = gscData.prevImp > 0 ? Number(((gscData.prevClicks / gscData.prevImp) * 100).toFixed(2)) : 0;
-
-    const curAvgPos =
-      gscData.curPositions.length > 0
-        ? Number((gscData.curPositions.reduce((a, b) => a + b, 0) / gscData.curPositions.length).toFixed(1))
-        : 0;
-    const prevAvgPos =
-      gscData.prevPositions.length > 0
-        ? Number((gscData.prevPositions.reduce((a, b) => a + b, 0) / gscData.prevPositions.length).toFixed(1))
-        : 0;
-
-    const convLoss = Math.max(0, p.prevConversions - p.curConversions);
-
-    // Calculate priority score (0 to 100)
-    const lossPart = Math.min(100, (absoluteLoss / 50)) * 0.40;
-    const dropPctPart = Math.min(100, dropPct) * 0.35;
-    const baseVolumePart = Math.min(100, (p.prevSessions / 100)) * 0.15;
-    const convPart = Math.min(100, convLoss * 15) * 0.10;
-
-    const rawScore = Math.round(lossPart + dropPctPart + baseVolumePart + convPart);
-    const priorityScore = Math.max(1, Math.min(99, rawScore));
-
-    let priorityLevel: DecliningPriority = 'low';
-    if (priorityScore >= 70) priorityLevel = 'critical';
-    else if (priorityScore >= 50) priorityLevel = 'high';
-    else if (priorityScore >= 30) priorityLevel = 'medium';
-
-    // Top losing queries
-    const queryList = Object.values(gscData.queries)
-      .map(q => {
-        const curAvg = q.curPos.length > 0 ? q.curPos.reduce((a, b) => a + b, 0) / q.curPos.length : 0;
-        const prevAvg = q.prevPos.length > 0 ? q.prevPos.reduce((a, b) => a + b, 0) / q.prevPos.length : 0;
-        const cLoss = q.prevClicks - q.curClicks;
-        return {
-          query: q.query,
-          isBranded: q.isBranded,
-          previousClicks: q.prevClicks,
-          currentClicks: q.curClicks,
-          clickLoss: cLoss,
-          previousPosition: Number(prevAvg.toFixed(1)),
-          currentPosition: Number(curAvg.toFixed(1))
-        };
-      })
-      .filter(q => q.clickLoss > 0)
-      .sort((a, b) => b.clickLoss - a.clickLoss)
-      .slice(0, 8);
-
-    // Brand vs Non-Brand Detailed Metrics
-    const brandLoss = Math.max(0, gscData.prevBrandClicks - gscData.curBrandClicks);
-    const brandLossPct = gscData.prevBrandClicks > 0 ? Number(((brandLoss / gscData.prevBrandClicks) * 100).toFixed(1)) : 0;
-    const brandImpLoss = Math.max(0, gscData.prevBrandImp - gscData.curBrandImp);
-    const brandImpLossPct = gscData.prevBrandImp > 0 ? Number(((brandImpLoss / gscData.prevBrandImp) * 100).toFixed(1)) : 0;
-    const brandCtr = gscData.curBrandImp > 0 ? Number(((gscData.curBrandClicks / gscData.curBrandImp) * 100).toFixed(2)) : 0;
-    const prevBrandCtr = gscData.prevBrandImp > 0 ? Number(((gscData.prevBrandClicks / gscData.prevBrandImp) * 100).toFixed(2)) : 0;
-    const brandAvgPosition = gscData.curBrandPositions.length > 0 ? Number((gscData.curBrandPositions.reduce((a, b) => a + b, 0) / gscData.curBrandPositions.length).toFixed(1)) : 1.2;
-    const prevBrandAvgPosition = gscData.prevBrandPositions.length > 0 ? Number((gscData.prevBrandPositions.reduce((a, b) => a + b, 0) / gscData.prevBrandPositions.length).toFixed(1)) : 1.1;
-    const brandQueriesCount = Object.values(gscData.queries).filter(q => q.isBranded).length;
-
-    const nonBrandLoss = Math.max(0, gscData.prevNonBrandClicks - gscData.curNonBrandClicks);
-    const nonBrandLossPct = gscData.prevNonBrandClicks > 0 ? Number(((nonBrandLoss / gscData.prevNonBrandClicks) * 100).toFixed(1)) : 0;
-    const nonBrandImpLoss = Math.max(0, gscData.prevNonBrandImp - gscData.curNonBrandImp);
-    const nonBrandImpLossPct = gscData.prevNonBrandImp > 0 ? Number(((nonBrandImpLoss / gscData.prevNonBrandImp) * 100).toFixed(1)) : 0;
-    const nonBrandCtr = gscData.curNonBrandImp > 0 ? Number(((gscData.curNonBrandClicks / gscData.curNonBrandImp) * 100).toFixed(2)) : 0;
-    const prevNonBrandCtr = gscData.prevNonBrandImp > 0 ? Number(((gscData.prevNonBrandClicks / gscData.prevNonBrandImp) * 100).toFixed(2)) : 0;
-    const nonBrandAvgPosition = gscData.curNonBrandPositions.length > 0 ? Number((gscData.curNonBrandPositions.reduce((a, b) => a + b, 0) / gscData.curNonBrandPositions.length).toFixed(1)) : (curAvgPos || 8.4);
-    const prevNonBrandAvgPosition = gscData.prevNonBrandPositions.length > 0 ? Number((gscData.prevNonBrandPositions.reduce((a, b) => a + b, 0) / gscData.prevNonBrandPositions.length).toFixed(1)) : (prevAvgPos || 5.2);
-    const nonBrandQueriesCount = Object.values(gscData.queries).filter(q => !q.isBranded).length;
-
-    // CTR vs Impression vs Position Matrix Diagnosis
-    const ctrChangeRatio = prevCtr > 0 ? curCtr / prevCtr : 1;
-    const impChangeRatio = gscData.prevImp > 0 ? gscData.curImp / gscData.prevImp : 1;
-    const posDropDelta = curAvgPos - prevAvgPos;
-
-    let ctrStatus: 'severe_drop' | 'mild_drop' | 'stable' | 'improved' = 'stable';
-    if (ctrChangeRatio < 0.70) ctrStatus = 'severe_drop';
-    else if (ctrChangeRatio < 0.90) ctrStatus = 'mild_drop';
-    else if (ctrChangeRatio > 1.05) ctrStatus = 'improved';
-
-    let impressionsStatus: 'severe_drop' | 'mild_drop' | 'stable' | 'improved' = 'stable';
-    if (impChangeRatio < 0.70) impressionsStatus = 'severe_drop';
-    else if (impChangeRatio < 0.90) impressionsStatus = 'mild_drop';
-    else if (impChangeRatio > 1.05) impressionsStatus = 'improved';
-
-    let rankingStatus: 'severe_drop' | 'mild_drop' | 'stable' | 'improved' = 'stable';
-    if (posDropDelta > 3.0) rankingStatus = 'severe_drop';
-    else if (posDropDelta > 1.0) rankingStatus = 'mild_drop';
-    else if (posDropDelta < -0.5) rankingStatus = 'improved';
-
-    let primaryFactor: 'ctr_collapse' | 'impression_decay' | 'ranking_drop' | 'mixed_decay' = 'mixed_decay';
-    let primaryFactorLabel = 'Multi-Factor Organic Erosion';
-    let factorExplanation = 'Traffic drop is distributed across position drift, impressions, and click-through friction.';
-
-    if (ctrStatus === 'severe_drop' && (impressionsStatus === 'stable' || impressionsStatus === 'improved')) {
-      primaryFactor = 'ctr_collapse';
-      primaryFactorLabel = 'CTR Degradation / SERP Snippet Decay';
-      factorExplanation = 'Search impressions remained stable, but organic click-through rate dropped sharply. Likely caused by Google AI Overviews, unappealing meta snippet, or date badge staleness.';
-    } else if (rankingStatus === 'severe_drop' || (posDropDelta > 2 && impChangeRatio < 0.8)) {
-      primaryFactor = 'ranking_drop';
-      primaryFactorLabel = 'Keyword Position & Ranking Fall';
-      factorExplanation = `Average ranking slipped from #${prevAvgPos || '—'} to #${curAvgPos || '—'}. Competitor content updates or algorithmic re-evaluation displaced this page from top-3 positions.`;
-    } else if (impressionsStatus === 'severe_drop' && ctrStatus !== 'severe_drop') {
-      primaryFactor = 'impression_decay';
-      primaryFactorLabel = 'Impression & Search Demand Loss';
-      factorExplanation = 'Search query impressions dropped significantly. Indicates topic seasonality, loss of long-tail keyword visibility, or search intent shifting to alternative queries.';
-    }
-
-    // Dynamic SERP Feature displacement tags
-    const serpFeatureShifts: string[] = [];
-    if (primaryFactor === 'ctr_collapse') {
-      serpFeatureShifts.push('AI Overview (SGE) Introduced Above Organic', 'Expanded PAA Accordions', 'Snippet Date Badge Aged');
-    } else if (primaryFactor === 'ranking_drop') {
-      serpFeatureShifts.push('Competitor New Comparison Guides', 'Reddit / UGC Discussions Ranked Higher', 'Featured Snippet Lost');
-    } else {
-      serpFeatureShifts.push('Search Demand Migration', 'Video Pack Insertion');
-    }
-
-    // Remediation Roadmap
-    const actionPlan = [
-      {
-        title: 'Title Tag & Hook Optimization',
-        category: 'CTR Optimization',
-        priority: (primaryFactor === 'ctr_collapse' ? 'critical' : 'high') as 'critical' | 'high' | 'medium',
-        action: `Update <title> and meta description for ${p.pagePath}. Include updated value proposition and target lost query "${queryList[0]?.query || 'core keyword'}".`
-      },
-      {
-        title: 'Content Depth & Freshness Audit',
-        category: 'Content Refresh',
-        priority: (primaryFactor === 'ranking_drop' ? 'critical' : 'high') as 'critical' | 'high' | 'medium',
-        action: `Expand core sections addressing search intent for "${queryList.map(q => q.query).slice(0, 2).join(' & ')}". Add structured comparison tables and FAQ schema.`
-      },
-      {
-        title: 'Internal Linking Boost',
-        category: 'Technical & Architecture',
-        priority: 'medium' as 'critical' | 'high' | 'medium',
-        action: `Add 3-5 contextual internal links from high-authority parent pages to ${p.pagePath} using exact/partial anchor variations.`
-      }
-    ];
-
-    // Suggested action logic
-    let suggestedAction = 'Review search intent and update main sections';
-    if (primaryFactor === 'ctr_collapse') {
-      suggestedAction = 'CTR drop detected: Revamp meta title, test emotional hook & structured data';
-    } else if (dropPct > 45 && queryList.length > 0) {
-      suggestedAction = `Pillar refresh: Recover lost rankings on "${queryList[0].query}"`;
-    } else if (prevAvgPos > 0 && curAvgPos > prevAvgPos + 3) {
-      suggestedAction = 'Re-optimize Title tag, H1 & schema to regain ranking';
-    } else if (p.category === 'Features' || p.category === 'Pricing') {
-      suggestedAction = 'High-value commercial page: Audit intent & internal links immediately';
-    }
-
-    const research: PageResearchBreakdown = {
-      brandClicks: gscData.curBrandClicks,
-      prevBrandClicks: gscData.prevBrandClicks,
-      brandLoss,
-      brandLossPct,
-      brandImpressions: gscData.curBrandImp,
-      prevBrandImpressions: gscData.prevBrandImp,
-      brandImpLoss,
-      brandImpLossPct,
-      brandCtr,
-      prevBrandCtr,
-      brandAvgPosition,
-      prevBrandAvgPosition,
-      brandQueriesCount,
-
-      nonBrandClicks: gscData.curNonBrandClicks,
-      prevNonBrandClicks: gscData.prevNonBrandClicks,
-      nonBrandLoss,
-      nonBrandLossPct,
-      nonBrandImpressions: gscData.curNonBrandImp,
-      prevNonBrandImpressions: gscData.prevNonBrandImp,
-      nonBrandImpLoss,
-      nonBrandImpLossPct,
-      nonBrandCtr,
-      prevNonBrandCtr,
-      nonBrandAvgPosition,
-      prevNonBrandAvgPosition,
-      nonBrandQueriesCount,
-
-      isBrandDeclining: brandLossPct > 15,
-      isNonBrandDeclining: nonBrandLossPct > 10,
-      ctrStatus,
-      impressionsStatus,
-      rankingStatus,
-      primaryFactor,
-      primaryFactorLabel,
-      factorExplanation,
-      serpFeatureShifts,
-      actionPlan
-    };
-
-    items.push({
-      pageUrl: p.fullUrl,
-      cleanPath: p.pagePath,
-      pageCategory: p.category,
-      currentSessions: p.curSessions,
-      previousSessions: p.prevSessions,
-      sessionChange,
-      absoluteLoss,
-      dropPercentage: dropPct,
-      currentClicks: gscData.curClicks,
-      previousClicks: gscData.prevClicks,
-      clickChange: gscData.curClicks - gscData.prevClicks,
-      currentImpressions: gscData.curImp,
-      previousImpressions: gscData.prevImp,
-      currentCtr: curCtr,
-      previousCtr: prevCtr,
-      currentAvgPosition: curAvgPos,
-      previousAvgPosition: prevAvgPos,
-      conversionsLoss: convLoss,
-      priorityScore,
-      priorityLevel,
-      suggestedAction,
-      topLosingQueries: queryList,
-      research,
-      dateRangeLabel,
-      comparisonPeriodLabel
-    });
+    items.push(buildPageItem(p, gscPageMap[p.pagePath] || emptyGscAgg(), { dateRangeLabel, comparisonPeriodLabel }, 'losing'));
   });
 
   // Sort items

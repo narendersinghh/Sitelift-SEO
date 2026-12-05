@@ -444,6 +444,13 @@ class StorageService {
       .sort((a, b) => (b.snapshotDate || '').localeCompare(a.snapshotDate || ''));
   }
 
+  /** One snapshot per keyword per day: replaces that day's snapshot if there is one. */
+  public upsertRankSnapshot(snapshot: KeywordRankSnapshot): void {
+    const list = this.get<KeywordRankSnapshot[]>(STORAGE_KEYS.RANK_SNAPSHOTS, initialRankSnapshots).filter(s => !(s.keywordId === snapshot.keywordId && s.snapshotDate === snapshot.snapshotDate));
+    list.push(snapshot);
+    this.set(STORAGE_KEYS.RANK_SNAPSHOTS, list);
+  }
+
   public saveRankSnapshot(snapshot: KeywordRankSnapshot): void {
     const list = this.get<KeywordRankSnapshot[]>(STORAGE_KEYS.RANK_SNAPSHOTS, initialRankSnapshots);
     list.push(snapshot);
@@ -557,6 +564,8 @@ class StorageService {
         clicks: number;
         impressions: number;
         positions: number[];
+        posW: number;
+        posI: number;
         queries: Record<string, { query: string; clicks: number; impressions: number; ctr: number; position: number; isBranded: boolean }>;
       }
     > = {};
@@ -572,6 +581,8 @@ class StorageService {
           clicks: 0,
           impressions: 0,
           positions: [],
+          posW: 0,
+          posI: 0,
           queries: {}
         };
       }
@@ -589,12 +600,18 @@ class StorageService {
           clicks: 0,
           impressions: 0,
           positions: [],
+          posW: 0,
+          posI: 0,
           queries: {}
         };
       }
       urlMap[url].clicks += g.clicks;
       urlMap[url].impressions += g.impressions;
-      if (g.position > 0) urlMap[url].positions.push(g.position);
+      if (g.position > 0) {
+        urlMap[url].positions.push(g.position);
+        urlMap[url].posW += g.position * (g.impressions || 0);
+        urlMap[url].posI += g.impressions || 0;
+      }
 
       if (!urlMap[url].queries[g.query]) {
         urlMap[url].queries[g.query] = {
@@ -615,13 +632,15 @@ class StorageService {
 
 
     const result: SubmittedPageItem[] = Object.values(urlMap).map((entry, idx) => {
-      const avgPos = entry.positions.length > 0
-        ? Number((entry.positions.reduce((a, b) => a + b, 0) / entry.positions.length).toFixed(1))
-        : 0;
+      // Impression-weighted, like Search Console itself.
+      const avgPos = entry.posI > 0
+        ? Number((entry.posW / entry.posI).toFixed(1))
+        : entry.positions.length > 0 ? Number((entry.positions.reduce((a, b) => a + b, 0) / entry.positions.length).toFixed(1)) : 0;
       const ctr = entry.impressions > 0 ? Number(((entry.clicks / entry.impressions) * 100).toFixed(2)) : 0;
       
       // Search Console only reports pages that appeared in results, so impressions prove indexing.
-      const indexStatus: PageIndexStatus = 'indexed';
+      // Impressions prove a page is indexed; without URL Inspection anything else is unknown.
+      const indexStatus: PageIndexStatus = entry.impressions > 0 ? 'indexed' : 'unknown';
       const indexStatusLabel = entry.impressions > 0 ? 'Indexed (has impressions)' : entry.sessions > 0 ? 'Getting traffic' : 'No search data yet';
 
       const isZeroTraffic = entry.sessions === 0 && entry.clicks === 0;
@@ -652,7 +671,6 @@ class StorageService {
         indexStatus,
         indexStatusLabel,
         lastCrawledAt: '',
-        sitemapSubmitted: true,
         totalSessions: entry.sessions,
         totalClicks: entry.clicks,
         totalImpressions: entry.impressions,
@@ -662,8 +680,6 @@ class StorageService {
         isZeroImpressions,
         isTopPerformer,
         topQueries: topQueriesList,
-        mobileUsability: 'good',
-        coreWebVitals: 'good'
       };
     });
 

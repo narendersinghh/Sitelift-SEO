@@ -92,19 +92,19 @@ export const CompanyProfileSettings: React.FC<{
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className={labelCls}>Company name</label>
-            <input className={input} value={value.name} onChange={e => set('name', e.target.value)} placeholder="Your agency name" maxLength={120} />
+            <label htmlFor="cp-company-name" className={labelCls}>Company name</label>
+            <input id="cp-company-name" className={input} value={value.name} onChange={e => set('name', e.target.value)} placeholder="Your agency name" maxLength={120} />
           </div>
           <div>
-            <label className={labelCls}>Prepared by (default)</label>
-            <input className={input} value={value.preparedBy} onChange={e => set('preparedBy', e.target.value)} placeholder="e.g. account manager name" maxLength={120} />
+            <label htmlFor="cp-prepared-by-default" className={labelCls}>Prepared by (default)</label>
+            <input id="cp-prepared-by-default" className={input} value={value.preparedBy} onChange={e => set('preparedBy', e.target.value)} placeholder="e.g. account manager name" maxLength={120} />
           </div>
         </div>
 
         <div>
-          <label className={labelCls}>Logo</label>
+          <label htmlFor="cp-logo" className={labelCls}>Logo</label>
           <div className="flex flex-col sm:flex-row gap-2">
-            <input
+            <input id="cp-logo"
               className={`${input} min-w-0`}
               value={isDataLogo ? '' : value.logoUrl}
               onChange={e => set('logoUrl', e.target.value)}
@@ -145,21 +145,21 @@ export const CompanyProfileSettings: React.FC<{
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className={labelCls}>Website</label>
-            <input className={input} value={value.website} onChange={e => set('website', e.target.value)} placeholder="www.example.com" maxLength={200} />
+            <label htmlFor="cp-website" className={labelCls}>Website</label>
+            <input id="cp-website" className={input} value={value.website} onChange={e => set('website', e.target.value)} placeholder="www.example.com" maxLength={200} />
           </div>
           <div>
-            <label className={labelCls}>Email</label>
-            <input className={input} type="email" value={value.email} onChange={e => set('email', e.target.value)} placeholder="hello@example.com" maxLength={200} />
+            <label htmlFor="cp-email" className={labelCls}>Email</label>
+            <input id="cp-email" className={input} type="email" value={value.email} onChange={e => set('email', e.target.value)} placeholder="hello@example.com" maxLength={200} />
           </div>
           <div>
-            <label className={labelCls}>Phone</label>
-            <input className={input} value={value.phone} onChange={e => set('phone', e.target.value)} placeholder="+1 555 0100" maxLength={60} />
+            <label htmlFor="cp-phone" className={labelCls}>Phone</label>
+            <input id="cp-phone" className={input} value={value.phone} onChange={e => set('phone', e.target.value)} placeholder="+1 555 0100" maxLength={60} />
           </div>
           <div>
-            <label className={labelCls}>Brand colour</label>
+            <label htmlFor="cp-brand-colour" className={labelCls}>Brand colour</label>
             <div className="flex gap-2">
-              <input
+              <input id="cp-brand-colour"
                 type="color"
                 value={color}
                 onChange={e => set('brandColor', e.target.value)}
@@ -172,13 +172,13 @@ export const CompanyProfileSettings: React.FC<{
         </div>
 
         <div>
-          <label className={labelCls}>Address</label>
-          <textarea className={input} rows={2} value={value.address} onChange={e => set('address', e.target.value)} placeholder="Street, city, country" maxLength={300} />
+          <label htmlFor="cp-address" className={labelCls}>Address</label>
+          <textarea id="cp-address" className={input} rows={2} value={value.address} onChange={e => set('address', e.target.value)} placeholder="Street, city, country" maxLength={300} />
         </div>
 
         <div>
-          <label className={labelCls}>Report footer / disclaimer</label>
-          <textarea
+          <label htmlFor="cp-report-footer-disclaimer" className={labelCls}>Report footer / disclaimer</label>
+          <textarea id="cp-report-footer-disclaimer"
             className={input}
             rows={3}
             value={value.footerText}

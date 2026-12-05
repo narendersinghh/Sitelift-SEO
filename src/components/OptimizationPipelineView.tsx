@@ -33,6 +33,7 @@ import {
   convertPipelineItemToDecliningPageItem
 } from '../services/optimizationPipelineEngine';
 import { storage } from '../services/storage';
+import { addDays, today } from '../utils/dates';
 import { ChangeCell, PositionCell, signed, th, td } from './ui/metrics';
 
 interface OptimizationPipelineViewProps {
@@ -64,8 +65,8 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
   const [taskType, setTaskType] = useState<ActivityType>('content_refresh');
   const [taskPriority, setTaskPriority] = useState<'low' | 'medium' | 'high' | 'critical'>('high');
   const [taskAssignee, setTaskAssignee] = useState('SEO Specialist');
-  const [taskDueDate, setTaskDueDate] = useState(new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10));
-  const [taskPlannedDate, setTaskPlannedDate] = useState(new Date().toISOString().slice(0, 10));
+  const [taskDueDate, setTaskDueDate] = useState(() => addDays(today(), 14));
+  const [taskPlannedDate, setTaskPlannedDate] = useState(() => today());
   const [taskNotes, setTaskNotes] = useState('');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
 
@@ -136,7 +137,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
     if (!target) return;
 
     target.status = newStatus;
-    const nowStr = new Date().toISOString().slice(0, 10);
+    const nowStr = today();
     if (newStatus === 'in_progress' && !target.startedDate) {
       target.startedDate = nowStr;
     }
@@ -174,11 +175,18 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
       'Last Activity Date'
     ];
 
+    // Every cell is quoted with embedded quotes doubled; text starting with = + - @ gets a leading
+    // apostrophe so spreadsheets do not run it as a formula (plain numbers like -12 stay numbers).
+    const csvCell = (v: string | number | null | undefined) => {
+      let t = v === null || v === undefined ? '' : String(v);
+      if (/^[=+\-@\t\r]/.test(t) && !/^[-+]?\d+(\.\d+)?%?$/.test(t)) t = `'${t}`;
+      return `"${t.replace(/"/g, '""')}"`;
+    };
     const rows = items.map(i => [
-      `"${i.pageUrl}"`,
-      `"${i.category}"`,
-      `"${i.stage}"`,
-      `"${i.outcome}"`,
+      i.pageUrl,
+      i.category,
+      i.stage,
+      i.outcome,
       i.activitiesCount,
       i.metrics.baselineSessions,
       i.metrics.currentSessions,
@@ -186,18 +194,18 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
       `${i.metrics.sessionsChangePct}%`,
       i.metrics.baselineClicks,
       i.metrics.currentClicks,
-      i.metrics.baselinePosition,
-      i.metrics.currentPosition,
+      i.metrics.baselinePosition || '', // 0 = no data
+      i.metrics.currentPosition || '',
       i.firstPlannedDate,
       i.lastActivityDate
     ]);
 
-    const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const csvContent = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))].join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.setAttribute('href', url);
-    link.setAttribute('download', `optimization-pipeline-${website.domain}-${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `optimization-pipeline-${website.domain}-${today()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -285,7 +293,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
           </div>
           <div className="text-2xl font-extrabold text-emerald-900">{summary.winRatePct}%</div>
           <div className="text-xs text-emerald-700 mt-1 font-semibold">
-            <span className="text-emerald-900 font-bold">{summary.positiveWinsCount} positive wins</span> verified
+            <span className="text-emerald-900 font-bold">{summary.positiveWinsCount} positive wins</span> measured
           </div>
         </div>
 

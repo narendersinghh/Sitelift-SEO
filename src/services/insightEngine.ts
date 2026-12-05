@@ -1,6 +1,33 @@
-import { Insight, InsightSeverity } from '../types';
+import { Insight, InsightSeverity, InsightType } from '../types';
 import { storage } from './storage';
 import { computeDecliningPages } from './decliningPagesEngine';
+import { addDays, currentMonth, dataEndDate, ymd } from '../utils/dates';
+
+/** Short deterministic hash for ids. */
+export const stableHash = (s: string) => {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+};
+
+const pathOf = (url?: string) => (url || '').replace(/^https?:\/\/[^/]+/, '').replace(/[?#].*$/, '') || '/';
+
+/**
+ * Stable dedupe key: type + page (page-level insights) or query (query-level insights) + month.
+ * Does not include changing numbers (percentages, ranks), so the same issue is only raised once a month.
+ */
+export const insightDedupeKey = (type: InsightType | string, pageUrl: string | undefined, query: string | undefined, month: string) =>
+  type === 'traffic_decline' || type === 'content_decay'
+    ? `${type}|${pathOf(pageUrl).toLowerCase()}|${month}`
+    : `${type}|${(query || pathOf(pageUrl)).trim().toLowerCase()}|${month}`;
+
+const keyOfExisting = (i: Insight) => {
+  const stored = i.metricContext?.dedupeKey;
+  if (typeof stored === 'string' && stored) return stored;
+  const created = i.createdAt ? new Date(i.createdAt) : null;
+  const month = created && !Number.isNaN(created.getTime()) ? ymd(created).slice(0, 7) : '';
+  return insightDedupeKey(i.type, i.relatedPageUrl, i.relatedKeyword, month);
+};
 
 export function runInsightEngine(websiteId: string): Insight[] {
   const existingInsights = storage.getInsights(websiteId);
@@ -8,31 +35,46 @@ export function runInsightEngine(websiteId: string): Insight[] {
   const { items: decliningPages } = computeDecliningPages(websiteId, { period: '28d' });
   const gscMetrics = storage.getGscMetrics(websiteId);
 
+  const month = currentMonth();
   const newInsights: Insight[] = [];
   const nowStr = new Date().toISOString();
 
-  // 1. Traffic Decline Insights (from top declining pages)
-  decliningPages.slice(0, 3).forEach(dp => {
-    const mainLossQuery = dp.topLosingQueries[0]?.query || 'top organic queries';
-    newInsights.push({
-      id: `ins-gen-dec-${Math.random().toString(36).substr(2, 9)}`,
+  const make = (
+    base: Omit<Insight, 'id' | 'websiteId' | 'status' | 'createdAt' | 'metricContext'> & { metricContext: Record<string, any> }
+  ): Insight => {
+    const dedupeKey = insightDedupeKey(base.type, base.relatedPageUrl, base.relatedKeyword, month);
+    return {
+      ...base,
+      id: `ins-auto-${websiteId}-${month}-${base.type}-${stableHash(dedupeKey)}`,
       websiteId,
-      type: 'traffic_decline',
-      severity: dp.priorityLevel as InsightSeverity,
-      title: `${dp.dropPercentage}% organic traffic decline on ${dp.cleanPath}`,
-      description: `Page lost ${dp.absoluteLoss.toLocaleString()} sessions in the last 28 days compared to prior period. GSC shows click degradation especially on "${mainLossQuery}".`,
-      relatedPageUrl: dp.pageUrl,
-      relatedKeyword: dp.topLosingQueries[0]?.query,
-      metricContext: {
-        currentSessions: dp.currentSessions,
-        previousSessions: dp.previousSessions,
-        absoluteLoss: dp.absoluteLoss,
-        dropPercentage: dp.dropPercentage,
-        priorityScore: dp.priorityScore
-      },
+      metricContext: { ...base.metricContext, dedupeKey },
       status: 'active',
       createdAt: nowStr
-    });
+    };
+  };
+
+  // 1. Traffic Decline Insights (from top declining pages)
+  decliningPages.slice(0, 3).forEach(dp => {
+    const mainLossQuery = dp.topLosingQueries[0]?.query;
+    newInsights.push(
+      make({
+        type: 'traffic_decline',
+        severity: (dp.priorityLevel === 'low' ? 'info' : dp.priorityLevel) as InsightSeverity,
+        title: `${dp.dropPercentage}% organic traffic decline on ${dp.cleanPath}`,
+        description: `Page lost ${dp.absoluteLoss.toLocaleString()} sessions in the last 28 days compared to the prior 28 days.${
+          mainLossQuery ? ` In Search Console the biggest click loss is on "${mainLossQuery}".` : ''
+        }`,
+        relatedPageUrl: dp.pageUrl,
+        relatedKeyword: mainLossQuery,
+        metricContext: {
+          currentSessions: dp.currentSessions,
+          previousSessions: dp.previousSessions,
+          absoluteLoss: dp.absoluteLoss,
+          dropPercentage: dp.dropPercentage,
+          priorityScore: dp.priorityScore
+        }
+      })
+    );
   });
 
   // 2. Keyword Rank Drop Insights
@@ -40,87 +82,101 @@ export function runInsightEngine(websiteId: string): Insight[] {
     if (kw.currentRank && kw.previousRank && kw.currentRank > kw.previousRank) {
       const drop = kw.currentRank - kw.previousRank;
       if (drop >= 3 || (kw.previousRank <= 10 && kw.currentRank > 10)) {
-        newInsights.push({
-          id: `ins-gen-kw-${Math.random().toString(36).substr(2, 9)}`,
-          websiteId,
-          type: 'ranking_drop',
-          severity: kw.priority === 'critical' ? 'critical' : 'high',
-          title: `Keyword "${kw.keyword}" dropped ${drop} positions (from #${kw.previousRank} to #${kw.currentRank})`,
-          description: `Tracked keyword fell on ${kw.device} in ${kw.country}. Target URL is ${kw.targetUrl}. Priority level: ${kw.priority}.`,
-          relatedPageUrl: kw.targetUrl,
-          relatedKeyword: kw.keyword,
-          metricContext: {
-            previousRank: kw.previousRank,
-            currentRank: kw.currentRank,
-            rankChange: -drop,
-            intent: kw.intent
-          },
-          status: 'active',
-          createdAt: nowStr
-        });
+        newInsights.push(
+          make({
+            type: 'ranking_drop',
+            severity: kw.priority === 'critical' ? 'critical' : 'high',
+            title: `Keyword "${kw.keyword}" dropped ${drop} positions (from #${kw.previousRank} to #${kw.currentRank})`,
+            description: `Tracked keyword fell on ${kw.device} in ${kw.country}. Target URL is ${kw.targetUrl}. Priority level: ${kw.priority}.`,
+            relatedPageUrl: kw.targetUrl,
+            relatedKeyword: kw.keyword,
+            metricContext: {
+              previousRank: kw.previousRank,
+              currentRank: kw.currentRank,
+              rankChange: -drop,
+              intent: kw.intent
+            }
+          })
+        );
       }
     } else if (kw.currentRank && kw.previousRank && kw.currentRank < kw.previousRank && kw.currentRank <= 5) {
       // Keyword Win
-      newInsights.push({
-        id: `ins-gen-win-${Math.random().toString(36).substr(2, 9)}`,
-        websiteId,
-        type: 'keyword_win',
-        severity: 'info',
-        title: `Ranking gain: "${kw.keyword}" reached Top 5 position #${kw.currentRank}`,
-        description: `Gained +${kw.previousRank - kw.currentRank} positions. Target URL: ${kw.targetUrl}.`,
-        relatedPageUrl: kw.targetUrl,
-        relatedKeyword: kw.keyword,
-        metricContext: {
-          currentRank: kw.currentRank,
-          previousRank: kw.previousRank,
-          gain: kw.previousRank - kw.currentRank
-        },
-        status: 'active',
-        createdAt: nowStr
-      });
+      newInsights.push(
+        make({
+          type: 'keyword_win',
+          severity: 'info',
+          title: `Ranking gain: "${kw.keyword}" reached Top 5 position #${kw.currentRank}`,
+          description: `Gained +${kw.previousRank - kw.currentRank} positions. Target URL: ${kw.targetUrl}.`,
+          relatedPageUrl: kw.targetUrl,
+          relatedKeyword: kw.keyword,
+          metricContext: {
+            currentRank: kw.currentRank,
+            previousRank: kw.previousRank,
+            gain: kw.previousRank - kw.currentRank
+          }
+        })
+      );
     }
   });
 
-  // 3. CTR Opportunity Insights (High impressions, position <= 5, CTR < 5%)
-  const recentGsc = gscMetrics.slice(0, 300);
-  const queryMap: Record<string, { query: string; impressions: number; clicks: number; pos: number[]; url: string }> = {};
-  recentGsc.forEach(g => {
-    if (!queryMap[g.query]) {
-      queryMap[g.query] = { query: g.query, impressions: 0, clicks: 0, pos: [], url: g.pageUrl };
+  // 3. CTR Opportunity Insights: last 28 days of Search Console data, aggregated per query
+  //    (high impressions, impression-weighted position <= 5, CTR < 4.5%).
+  const end = dataEndDate(gscMetrics.map(g => g.date));
+  const start = addDays(end, -27);
+  const queryMap: Record<
+    string,
+    { query: string; impressions: number; clicks: number; posW: number; posI: number; pages: Record<string, number> }
+  > = {};
+  gscMetrics.forEach(g => {
+    if (g.date < start || g.date > end) return;
+    const q = (queryMap[g.query] ||= { query: g.query, impressions: 0, clicks: 0, posW: 0, posI: 0, pages: {} });
+    q.impressions += g.impressions;
+    q.clicks += g.clicks;
+    if (g.position > 0) {
+      const imp = Math.max(1, g.impressions);
+      q.posW += g.position * imp;
+      q.posI += imp;
     }
-    queryMap[g.query].impressions += g.impressions;
-    queryMap[g.query].clicks += g.clicks;
-    queryMap[g.query].pos.push(g.position);
+    q.pages[g.pageUrl] = (q.pages[g.pageUrl] || 0) + g.impressions;
   });
 
   Object.values(queryMap).forEach(q => {
-    const avgPos = q.pos.length > 0 ? q.pos.reduce((a, b) => a + b, 0) / q.pos.length : 10;
+    if (!q.posI) return;
+    const avgPos = q.posW / q.posI;
     const ctr = q.impressions > 0 ? (q.clicks / q.impressions) * 100 : 0;
     if (q.impressions >= 1200 && avgPos <= 5.0 && ctr < 4.5) {
-      newInsights.push({
-        id: `ins-gen-ctr-${Math.random().toString(36).substr(2, 9)}`,
-        websiteId,
-        type: 'ctr_opportunity',
-        severity: 'medium',
-        title: `CTR Opportunity for "${q.query}" (${q.impressions.toLocaleString()} impressions, ${ctr.toFixed(1)}% CTR)`,
-        description: `Query ranks at avg position ${avgPos.toFixed(1)} but CTR is below benchmark. A modernized title tag with high-converting modifier could yield significant click lift.`,
-        relatedPageUrl: q.url,
-        relatedKeyword: q.query,
-        metricContext: {
-          impressions: q.impressions,
-          clicks: q.clicks,
-          ctr: Number(ctr.toFixed(2)),
-          avgPosition: Number(avgPos.toFixed(1))
-        },
-        status: 'active',
-        createdAt: nowStr
-      });
+      const url = Object.entries(q.pages).sort((a, b) => b[1] - a[1])[0]?.[0];
+      newInsights.push(
+        make({
+          type: 'ctr_opportunity',
+          severity: 'medium',
+          title: `CTR Opportunity for "${q.query}" (${q.impressions.toLocaleString()} impressions, ${ctr.toFixed(1)}% CTR)`,
+          description: `In the last 28 days (${start} to ${end}) this query averaged position ${avgPos.toFixed(1)} with ${ctr.toFixed(1)}% CTR, which is low for that position. A stronger title tag and meta description may lift clicks.`,
+          relatedPageUrl: url,
+          relatedKeyword: q.query,
+          metricContext: {
+            impressions: q.impressions,
+            clicks: q.clicks,
+            ctr: Number(ctr.toFixed(2)),
+            avgPosition: Number(avgPos.toFixed(1)),
+            windowStart: start,
+            windowEnd: end
+          }
+        })
+      );
     }
   });
 
-  // Deduplicate against existing by title
-  const existingTitles = new Set(existingInsights.map(i => i.title));
-  const uniqueNew = newInsights.filter(n => !existingTitles.has(n.title));
+  // Deduplicate against existing insights by stable key (type + page/query + month), not by title.
+  const existingKeys = new Set(existingInsights.map(keyOfExisting));
+  const existingIds = new Set(existingInsights.map(i => i.id));
+  const seen = new Set<string>();
+  const uniqueNew = newInsights.filter(n => {
+    const key = n.metricContext.dedupeKey as string;
+    if (existingKeys.has(key) || existingIds.has(n.id) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 
   uniqueNew.forEach(n => storage.saveInsight(n));
 

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   TrendingUp,
   TrendingDown,
@@ -51,6 +51,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const globalSettings = storage.getGlobalSettings();
   const allWebsites = websites.length > 0 ? websites : storage.getWebsites();
 
+  // computeDecliningPages is expensive (all GA4 + GSC rows per site), so compute it once per site and
+  // only again when the site list or the stored metrics change. The stored arrays are replaced or grown
+  // on every sync, so their identity + length act as the data revision.
+  const allPageMetricsRef = storage.getPageMetrics();
+  const allGscMetricsRef = storage.getGscMetrics();
+  const declineSiteIds = Array.from(new Set([...(website ? [website.id] : []), ...allWebsites.map(w => w.id)])).join('|');
+  const declineBySite = useMemo(() => {
+    const map: Record<string, ReturnType<typeof computeDecliningPages>['summary']> = {};
+    declineSiteIds
+      .split('|')
+      .filter(Boolean)
+      .forEach(id => {
+        map[id] = computeDecliningPages(id, { period: '28d' }).summary;
+      });
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [declineSiteIds, allPageMetricsRef, allPageMetricsRef.length, allGscMetricsRef, allGscMetricsRef.length]);
+
   if (!website) {
     return (
       <div className="p-8 text-center bg-white border border-slate-200 rounded-3xl max-w-xl mx-auto my-12 shadow-sm space-y-4">
@@ -82,7 +100,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const gaConn = gaConnections[website.id];
   const gscConn = gscConnections[website.id];
 
-  const { summary: declineSummary } = computeDecliningPages(website.id, { period: '28d' });
+  const declineSummary = declineBySite[website.id] || computeDecliningPages(website.id, { period: '28d' }).summary;
 
   // Calculate totals for active website
   const gaWin = rollingWindow(28, dataEndDate(pageMetrics.map(m => m.date)));
@@ -95,7 +113,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const hasGa = !!gaConn?.propertyId;
   const hasGsc = !!gscConn?.siteUrl;
   const syncLabel = hasGa && hasGsc ? 'GA4 & Search Console linked' : hasGa ? 'GA4 linked · Search Console not linked' : hasGsc ? 'Search Console linked · GA4 not linked' : 'Google not linked yet';
-  const avgCtr = totalImpressions > 0 ? ((totalClicks / totalImpressions) * 100).toFixed(1) : '0.0';
+  const avgCtr = totalImpressions > 0 ? ((totalClicks / totalImpressions) * 100).toFixed(1) : null;
 
   const top3Keywords = keywords.filter(k => k.currentRank && k.currentRank <= 3);
   const top10Keywords = keywords.filter(k => k.currentRank && k.currentRank <= 10);
@@ -107,7 +125,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const sitePageMetrics = storage.getPageMetrics(site.id);
     const siteGscMetrics = storage.getGscMetrics(site.id);
     const siteKeywords = storage.getKeywords(site.id);
-    const siteDecline = computeDecliningPages(site.id, { period: '28d' });
+    const siteDecline = { summary: declineBySite[site.id] || computeDecliningPages(site.id, { period: '28d' }).summary };
 
     const sw = rollingWindow(28, dataEndDate(sitePageMetrics.map(m => m.date)));
     const cw = rollingWindow(28, dataEndDate(siteGscMetrics.map(m => m.date)));
@@ -218,7 +236,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="text-3xl font-extrabold text-slate-900 mt-2">{totalClicks.toLocaleString()}</div>
           <div className="text-xs text-slate-700 mt-1.5 flex items-center gap-2 font-semibold">
-            <span>CTR: <strong className="text-purple-800 font-bold">{avgCtr}%</strong></span>
+            <span>CTR: <strong className="text-purple-800 font-bold">{avgCtr !== null ? `${avgCtr}%` : '—'}</strong></span>
             <span className="text-slate-300">•</span>
             <span>Impr: <strong className="text-slate-900 font-bold">{compact(totalImpressions)}</strong></span>
             {clicksChange !== null && (

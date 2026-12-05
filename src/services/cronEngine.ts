@@ -1,7 +1,8 @@
 import { SyncJob } from '../types';
 import { storage } from './storage';
 import { runInsightEngine } from './insightEngine';
-import { generateMonthlyActivities } from './activityGenerator';
+import { generateMonthlyActivities, hasGeneratedActivitiesForMonth } from './activityGenerator';
+import { currentMonth, prevMonth } from '../utils/dates';
 import { generateReportSnapshot } from './reportGenerator';
 import { syncWebsiteGoogleData, googleApi } from './google';
 import { checkKeywordRanks } from './rankTracker';
@@ -69,16 +70,20 @@ export async function runCronJobs(
     }
 
     if (taskType === 'all' || taskType === 'activity_gen') {
+      // Insights dedupe by a stable key (type + page/query + month), so re-running is safe.
       runInsightEngine(site.id);
-      await generateMonthlyActivities(site.id, new Date().toISOString().slice(0, 7)).catch(() => []);
-      tasksRun.push(`Insights & activity planning (${site.name})`);
+      // Activity planning (may call a paid AI model) runs at most once per site per month,
+      // unless the activity_gen task is requested explicitly.
+      const month = currentMonth();
+      const explicit = taskType === 'activity_gen';
+      if (explicit || !hasGeneratedActivitiesForMonth(site.id, month)) {
+        await generateMonthlyActivities(site.id, month, { oncePerMonth: !explicit }).catch(() => []);
+        tasksRun.push(`Insights & activity planning ${month} (${site.name})`);
+      }
     }
 
     if (taskType === 'all' || taskType === 'report_gen') {
-      const prev = new Date();
-      prev.setDate(1);
-      prev.setMonth(prev.getMonth() - 1);
-      const month = prev.toISOString().slice(0, 7);
+      const month = prevMonth();
       if (!storage.getMonthlyReports(site.id).some(r => r.month === month)) {
         generateReportSnapshot(site, month);
         tasksRun.push(`Monthly report ${month} (${site.name})`);
