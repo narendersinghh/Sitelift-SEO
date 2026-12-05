@@ -31,6 +31,7 @@ import { storage } from '../services/storage';
 import { th, td } from './ui/metrics';
 import { evaluateRuleMatch, resolveKeywordCategory, resolvePageCategory } from '../services/decliningPagesEngine';
 import { Modal } from './ui/Modal';
+import { CapsuleTabs } from './ui/CapsuleTabs';
 
 /** Returns an error message when a regex pattern does not compile, else ''. */
 const regexError = (pattern: string) => {
@@ -544,7 +545,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
             </div>
             <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2.5">
               Category & Classification Rules
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+              <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
                 {rules.length} Active Rules
               </span>
             </h1>
@@ -586,30 +587,15 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
       <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
         <div className="flex items-center gap-2.5 flex-wrap">
           {/* View Mode Toggle */}
-          <div className="flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200">
-            <button
-              onClick={() => setViewMode('grouped')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
-                viewMode === 'grouped'
-                  ? 'bg-white text-blue-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <FolderTree className="w-4 h-4" />
-              Group by Category
-            </button>
-            <button
-              onClick={() => setViewMode('priority')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
-                viewMode === 'priority'
-                  ? 'bg-white text-blue-700 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <ListOrdered className="w-4 h-4" />
-              Priority Order Table
-            </button>
-          </div>
+          <CapsuleTabs
+            ariaLabel="Rules layout"
+            value={viewMode}
+            onChange={setViewMode}
+            tabs={[
+              { id: 'grouped', label: 'Group by Category', icon: FolderTree },
+              { id: 'priority', label: 'Priority Order Table', icon: ListOrdered }
+            ]}
+          />
 
           {/* Target Type Filter */}
           <select
@@ -716,7 +702,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                       <div>
                         <div className={`text-base font-bold ${theme.titleText} flex items-center gap-2`}>
                           <span>{group.category}</span>
-                          <span className={`text-xs px-2.5 py-0.5 rounded-full font-bold uppercase ${theme.badge}`}>
+                          <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-xs px-2.5 py-0.5 rounded-full font-bold uppercase ${theme.badge}`}>
                             {group.rules.length} {group.rules.length === 1 ? 'Rule' : 'Rules'}
                           </span>
                         </div>
@@ -755,13 +741,13 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                           >
                             <div className="space-y-1.5 flex-1 min-w-0">
                               <div className="flex items-center gap-2.5 flex-wrap">
-                                <span className="px-2.5 py-0.5 rounded-lg text-xs font-mono font-bold bg-blue-100 text-blue-900 border border-blue-200">
+                                <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-0.5 rounded-lg text-xs font-mono font-bold bg-blue-100 text-blue-900 border border-blue-200">
                                   Priority #{rule.priority}
                                 </span>
                                 <span className="text-sm font-bold text-slate-900">
                                   {rule.name}
                                 </span>
-                                <span className="px-2.5 py-0.5 rounded-lg text-xs uppercase font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-0.5 rounded-lg text-xs uppercase font-bold bg-slate-100 text-slate-700 border border-slate-200">
                                   {formatMatchTypeLabel(rule.matchType)}
                                 </span>
                               </div>
@@ -774,7 +760,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                                   </code>
                                 </div>
                                 <span>•</span>
-                                <span className="text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                                <span className="inline-flex items-center whitespace-nowrap shrink-0 text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
                                   {matchCount} {rule.targetType === 'url' ? 'URLs' : 'Keywords'} matched
                                 </span>
                               </div>
@@ -882,7 +868,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                           </div>
                         </td>
                         <td className={td + ' hidden sm:table-cell whitespace-nowrap'}>
-                          <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">{rule.category}</span>
+                          <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">{rule.category}</span>
                         </td>
                         <td className={td + ' text-right font-mono font-bold ' + (matchCount ? 'text-emerald-700' : 'text-slate-400')}>{matchCount}</td>
                         <td className={td + ' text-right'}>
@@ -966,7 +952,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
               </div>
               <div className="text-[11px] text-slate-500 line-clamp-1">{p.description}</div>
               <div className="mt-2 flex items-center gap-2">
-                <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                <span className="inline-flex items-center whitespace-nowrap shrink-0 px-1.5 py-0.2 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
                   {p.category}
                 </span>
                 <code className="text-[10px] text-slate-600 font-mono font-semibold">{p.pattern}</code>
@@ -1007,7 +993,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
           <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2 animate-in fade-in">
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-slate-600">Resolved Category:</span>
-              <span className="px-2.5 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+              <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
                 {testResult.category}
               </span>
             </div>

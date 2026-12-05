@@ -257,7 +257,8 @@ switch ($r0) {
             require_full_admin();
         }
         // Project context: a project with its own Google connection uses it for properties, tests and syncs.
-        $siteCtx = (string) ($_GET['websiteId'] ?? ($method === 'POST' ? (body()['websiteId'] ?? '') : ''));
+        $siteCtx = $_GET['websiteId'] ?? ($method === 'POST' ? (body()['websiteId'] ?? '') : '');
+        $siteCtx = is_scalar($siteCtx) ? (string) $siteCtx : '#invalid';
         if ($r1 === 'site') {
             $siteCtx = $r2;
         }
@@ -521,6 +522,9 @@ switch ($r0) {
         if ($r1 === 'fetch' && $method === 'POST') {
             google_fetch(body());
         }
+        if ($r1 === 'extras' && $method === 'POST') {
+            google_extras(body());
+        }
         break;
 
     /* ----------------------------- Updates ----------------------------- */
@@ -703,6 +707,165 @@ function google_fetch(array $b): void
             }
         }
         $out['ga4'] = $err ? ['error' => $err] : ['rows' => $rows];
+    }
+    json_out($out);
+}
+
+/**
+ * AI & search visibility data that the main sync does not cover.
+ * aiReferrals.rows: [date, sessionSource, landingPage, sessions, engagedSessions, keyEvents]   (GA4)
+ * searchTypes[type]: [date, clicks, impressions, position|null]   (Search Console, type = discover, googleNews, news, image, video, webMultimodal)
+ * branded.rows: [date, 'BRANDED'|'NON_BRANDED', clicks, impressions, position]   (Search Console brandedClassification)
+ * The Search Console queries and the first GA4 query run in parallel.
+ */
+function google_extras(array $b): void
+{
+    foreach (['siteUrl', 'propertyId'] as $k) {
+        if (isset($b[$k]) && !is_string($b[$k])) {
+            json_error(422, 'BAD_REQUEST', "{$k} must be a string.");
+        }
+    }
+    if (isset($b['days']) && !is_numeric($b['days'])) {
+        json_error(422, 'BAD_REQUEST', 'days must be a number.');
+    }
+    $site = trim((string) ($b['siteUrl'] ?? ''));
+    $pid = clean_property_id((string) ($b['propertyId'] ?? ''));
+    if ($site === '' && $pid === '') {
+        json_error(422, 'MISSING_SOURCE', 'Choose a Search Console property and/or GA4 property for this website first.');
+    }
+    if (strlen($site) > 300) {
+        json_error(422, 'BAD_REQUEST', 'siteUrl is too long.');
+    }
+    try {
+        google_access_token();
+    } catch (Throwable $e) {
+        json_error(400, 'NOT_CONNECTED', $e->getMessage());
+    }
+    $days = max(7, min(480, (int) ($b['days'] ?? 90)));
+    $end = gmdate('Y-m-d', strtotime('-1 day'));
+    $start = gmdate('Y-m-d', strtotime("-{$days} days"));
+    $out = ['startDate' => $start, 'endDate' => $end];
+
+    $types = ['discover', 'googleNews', 'news', 'image', 'video', 'webMultimodal'];
+    $reqs = [];
+    if ($site !== '') {
+        $url = gsc_query_url($site);
+        foreach ($types as $t) {
+            $reqs['type:' . $t] = ['POST', $url, ['startDate' => $start, 'endDate' => $end, 'dimensions' => ['date'], 'type' => $t, 'dataState' => 'all', 'rowLimit' => 25000], 120];
+        }
+        $reqs['branded'] = ['POST', $url, ['startDate' => $start, 'endDate' => $end, 'dimensions' => ['date', 'brandedClassification'], 'type' => 'web', 'dataState' => 'all', 'rowLimit' => 25000], 120];
+    }
+
+    // GA4: AI Assistant channel OR ai-assistant medium OR a known AI referrer domain (sessionSource).
+    $aiRegex = '^(chatgpt\.com|chat\.openai\.com|openai\.com|perplexity\.ai|www\.perplexity\.ai|gemini\.google\.com|bard\.google\.com|copilot\.microsoft\.com|copilot\.cloud\.microsoft|claude\.ai|chat\.deepseek\.com|deepseek\.com|grok\.com|x\.ai|meta\.ai|chat\.mistral\.ai|you\.com|phind\.com|poe\.com)$';
+    $ga4Valid = $pid !== '' && preg_match('/^\d+$/', $pid);
+    $clauses = [
+        'sessionDefaultChannelGroup' => ['EXACT', 'AI Assistant'],
+        'sessionMedium' => ['EXACT', 'ai-assistant'],
+        'sessionSource' => ['FULL_REGEXP', $aiRegex],
+    ];
+    $metricSets = [['sessions', 'engagedSessions', 'keyEvents'], ['sessions', 'engagedSessions', 'conversions']];
+    $ms = 0;
+    $ga4Req = function () use (&$clauses, &$ms, $metricSets, $start, $end, $pid): array {
+        $expr = [];
+        foreach ($clauses as $field => [$match, $value]) {
+            $expr[] = ['filter' => ['fieldName' => $field, 'stringFilter' => ['matchType' => $match, 'value' => $value]]];
+        }
+        return ['POST', ga4_report_url($pid), [
+            'dateRanges' => [['startDate' => $start, 'endDate' => $end]],
+            'dimensions' => [['name' => 'date'], ['name' => 'sessionSource'], ['name' => 'landingPage']],
+            'metrics' => array_map(fn($m) => ['name' => $m], $metricSets[$ms]),
+            'dimensionFilter' => ['orGroup' => ['expressions' => $expr]],
+            'orderBys' => [['dimension' => ['dimensionName' => 'date'], 'desc' => true]],
+            'limit' => 25000,
+        ], 120];
+    };
+    if ($ga4Valid) {
+        $reqs['ga4'] = $ga4Req();
+    }
+
+    $res = google_api_multi($reqs);
+
+    if ($pid !== '') {
+        if (!$ga4Valid) {
+            $out['aiReferrals'] = ['error' => ['message' => preg_match('/^G-/i', $pid) ? "\"{$pid}\" is a Measurement ID, not the numeric GA4 Property ID." : 'The GA4 Property ID must be numeric.', 'actionUrl' => null, 'reason' => null, 'status' => 422]];
+        } else {
+            [$status, $json] = $res['ga4'];
+            for ($attempt = 0; $status === 400 && $attempt < 4; $attempt++) {
+                $msg = (string) (is_array($json['error'] ?? null) ? ($json['error']['message'] ?? '') : ($json['error'] ?? ''));
+                if ($ms === 0 && stripos($msg, 'keyEvents') !== false) {
+                    $ms = 1;
+                } else {
+                    $drop = null;
+                    foreach ($clauses as $field => [, $value]) {
+                        if (stripos($msg, $field) !== false || stripos($msg, $value) !== false) {
+                            $drop = $field;
+                            break;
+                        }
+                    }
+                    if ($drop === null || count($clauses) < 2) {
+                        break;
+                    }
+                    unset($clauses[$drop]);
+                }
+                [$m, $u, $body, $t] = $ga4Req();
+                [$status, $json] = google_api($m, $u, $body, $t);
+            }
+            if ($status !== 200) {
+                $out['aiReferrals'] = ['error' => google_error($status, $json, 'Google Analytics Data API')];
+            } else {
+                $rows = [];
+                foreach (($json['rows'] ?? []) as $r) {
+                    $d = $r['dimensionValues'];
+                    $mv = $r['metricValues'];
+                    $date = $d[0]['value'];
+                    $rows[] = [substr($date, 0, 4) . '-' . substr($date, 4, 2) . '-' . substr($date, 6, 2), $d[1]['value'], $d[2]['value'], (int) $mv[0]['value'], (int) $mv[1]['value'], round((float) $mv[2]['value'], 2)];
+                }
+                $out['aiReferrals'] = ['rows' => $rows];
+            }
+        }
+    }
+
+    if ($site !== '') {
+        $out['searchTypes'] = [];
+        $typeErrors = [];
+        foreach ($types as $t) {
+            [$status, $json] = $res['type:' . $t];
+            if ($status === 400) {
+                continue; // search type not supported for this property / API version
+            }
+            if ($status !== 200) {
+                $typeErrors[] = ['type' => $t] + google_error($status, $json, 'Google Search Console API');
+                continue;
+            }
+            $noPos = in_array($t, ['discover', 'googleNews'], true);
+            $list = [];
+            foreach (($json['rows'] ?? []) as $r) {
+                $list[] = [$r['keys'][0], (int) $r['clicks'], (int) $r['impressions'], $noPos || !isset($r['position']) ? null : round((float) $r['position'], 1)];
+            }
+            $out['searchTypes'][$t] = $list;
+        }
+        if ($typeErrors) {
+            $out['searchTypesErrors'] = $typeErrors;
+        }
+        $out['searchTypes'] = (object) $out['searchTypes'];
+
+        [$status, $json] = $res['branded'];
+        if ($status === 400) {
+            $out['branded'] = ['eligible' => false, 'rows' => []];
+        } elseif ($status !== 200) {
+            $out['branded'] = ['error' => google_error($status, $json, 'Google Search Console API')];
+        } else {
+            $rows = [];
+            foreach (($json['rows'] ?? []) as $r) {
+                $cls = strtoupper((string) ($r['keys'][1] ?? ''));
+                if ($cls !== 'BRANDED' && $cls !== 'NON_BRANDED') {
+                    continue;
+                }
+                $rows[] = [$r['keys'][0], $cls, (int) $r['clicks'], (int) $r['impressions'], round((float) ($r['position'] ?? 0), 1)];
+            }
+            $out['branded'] = ['eligible' => (bool) $rows, 'rows' => $rows];
+        }
     }
     json_out($out);
 }

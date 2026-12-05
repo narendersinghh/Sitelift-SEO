@@ -269,7 +269,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ onRefresh }) => {
             <div>
               <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
                 <span>Users</span>
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-800 border border-teal-200">
+                <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-800 border border-teal-200">
                   {users.length} Admins
                 </span>
               </h1>

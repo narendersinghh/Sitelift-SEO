@@ -163,7 +163,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="space-y-0.5">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-lg font-bold text-slate-900 tracking-tight">{website.name}</h1>
-              <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold uppercase bg-emerald-100 text-emerald-800 border border-emerald-300">
+              <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded-full font-semibold uppercase bg-emerald-100 text-emerald-800 border border-emerald-300">
                 {website.status}
               </span>
               <span className="text-[11px] text-slate-500 font-mono">
@@ -265,8 +265,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="text-xs text-slate-600 font-semibold">({top10Keywords.length} in Top 10)</span>
           </div>
           <div className="text-xs text-slate-700 mt-1.5 flex items-center gap-2">
-            <span className="text-emerald-800 font-bold bg-emerald-100/90 border border-emerald-200 px-2 py-0.5 rounded-md">+{rankGains.length} gains</span>
-            <span className="text-rose-800 font-bold bg-rose-100/90 border border-rose-200 px-2 py-0.5 rounded-md">{rankDrops.length} drops</span>
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-emerald-800 font-bold bg-emerald-100/90 border border-emerald-200 px-2 py-0.5 rounded-md">+{rankGains.length} gains</span>
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-rose-800 font-bold bg-rose-100/90 border border-rose-200 px-2 py-0.5 rounded-md">{rankDrops.length} drops</span>
           </div>
         </div>
 
@@ -280,7 +280,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <AlertTriangle className="w-4 h-4 text-rose-600" />
               Declining Pages
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-rose-200/90 text-rose-950 text-[10px] font-bold border border-rose-300">
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full bg-rose-200/90 text-rose-950 text-[10px] font-bold border border-rose-300">
               {declineSummary.criticalCount} Critical
             </span>
           </div>
@@ -359,7 +359,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <td className={td + ' hidden md:table-cell'}><StackCell main={fmt(item.totalKeywords)} sub={item.totalKeywords ? `${item.top3} in top 3` : undefined} /></td>
                     <td className={td + ' text-right whitespace-nowrap'}>
                       {item.decliningCount > 0 ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200 text-[11px] font-bold">
+                        <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200 text-[11px] font-bold">
                           <AlertTriangle className="w-3 h-3 text-rose-600" />{item.decliningCount}
                         </span>
                       ) : (

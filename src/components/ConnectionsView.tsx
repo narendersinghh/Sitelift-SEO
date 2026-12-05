@@ -204,15 +204,15 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
   const googleDisconnected = !!status && !conn.connected;
   const Badge = ({ conn }: { conn?: { status: string; lastError?: string } }) =>
     !conn ? (
-      <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">Not set</span>
+      <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">Not set</span>
     ) : googleDisconnected ? (
       <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold whitespace-nowrap" title="The saved property is kept, but Google is not connected, so no data can be synced.">Google not connected</span>
     ) : conn.status === 'connected' ? (
-      <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">Connected</span>
+      <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">Connected</span>
     ) : conn.status === 'error' ? (
-      <span className="text-[11px] px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold">Needs attention</span>
+      <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold">Needs attention</span>
     ) : (
-      <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold">Not tested</span>
+      <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold">Not tested</span>
     );
 
   const TestLine = ({ t }: { t: TestState }) =>

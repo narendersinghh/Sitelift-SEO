@@ -14,18 +14,20 @@ import {
   Users as UsersIcon,
   Settings,
   DownloadCloud,
+  Bot,
   ChevronLeft,
   ChevronRight,
   LogOut,
   X
 } from 'lucide-react';
-import { Website, NavTab } from '../types';
+import { Website } from '../types';
 import { storage } from '../services/storage';
 import { LogoMark, Wordmark } from './ui/Logo';
+import type { AppTab } from '../utils/router';
 
 interface SidebarProps {
-  activeTab: NavTab;
-  onSelectTab: (tab: NavTab) => void;
+  activeTab: AppTab;
+  onSelectTab: (tab: AppTab) => void;
   websites: Website[];
   activeWebsite: Website | undefined;
   onLogout: () => void;
@@ -54,7 +56,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const connTitle = connCount === 2 ? 'GA4 & Search Console connected' : connCount === 1 ? 'Only one Google source connected' : 'Google not connected for this website';
 
   interface NavItem {
-    id: NavTab;
+    id: AppTab;
     label: string;
     icon: React.FC<{ className?: string }>;
     iconColor: string;
@@ -111,6 +113,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Sparkles,
           iconColor: 'text-pink-400',
           iconBg: 'bg-pink-500/10 group-hover:bg-pink-500/20'
+        },
+        {
+          id: 'ai_visibility',
+          label: 'AI & Search Visibility',
+          icon: Bot,
+          iconColor: 'text-yellow-300',
+          iconBg: 'bg-yellow-400/10 group-hover:bg-yellow-400/20'
         }
       ]
     },
@@ -189,7 +198,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   ];
 
-  const handleItemClick = (id: NavTab) => {
+  const handleItemClick = (id: AppTab) => {
     onSelectTab(id);
     onCloseMobile();
   };

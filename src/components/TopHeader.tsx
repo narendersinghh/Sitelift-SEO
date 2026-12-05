@@ -5,19 +5,20 @@ import {
   ChevronDown,
   Plus
 } from 'lucide-react';
-import { Website, NavTab } from '../types';
+import { Website } from '../types';
 import { storage } from '../services/storage';
+import type { AppTab } from '../utils/router';
 
 interface TopHeaderProps {
-  activeTab: NavTab;
+  activeTab: AppTab;
   onOpenMobileSidebar: () => void;
   websites: Website[];
   activeWebsite: Website | undefined;
   onSelectWebsite: (id: string) => void;
-  onNavigateToTab: (tab: NavTab) => void;
+  onNavigateToTab: (tab: AppTab) => void;
 }
 
-const TAB_METADATA: Record<NavTab, { title: string; subtitle: string; category: string }> = {
+const TAB_METADATA: Record<AppTab, { title: string; subtitle: string; category: string }> = {
   dashboard: {
     title: 'Overview Dashboard',
     subtitle: 'High-level traffic, organic clicks, SERP ranks, and urgent action items',
@@ -46,6 +47,11 @@ const TAB_METADATA: Record<NavTab, { title: string; subtitle: string; category: 
   insights: {
     title: 'Diagnostic Insights',
     subtitle: 'Automated heuristics identifying quick-win pages and keyword cannibalization',
+    category: 'SEO Intelligence'
+  },
+  ai_visibility: {
+    title: 'AI & Search Visibility',
+    subtitle: 'AI Overviews & AI Mode, visits from AI assistants, branded search and Discover, News, Image & Video',
     category: 'SEO Intelligence'
   },
   activities: {

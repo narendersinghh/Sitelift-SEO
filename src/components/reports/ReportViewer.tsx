@@ -14,6 +14,12 @@ import {
   rankText,
   rankMove,
   tint,
+  visibleSections,
+  aiVisibilityCards,
+  brandedShare,
+  countChange,
+  AI_SECTION_MISSING,
+  KpiCard,
   Tone
 } from './reportShared';
 
@@ -56,6 +62,35 @@ const PathCell: React.FC<{ main: string; sub?: React.ReactNode; extra?: React.Re
     {extra}
   </td>
 );
+
+const Cards: React.FC<{ cards: KpiCard[] }> = ({ cards }) => (
+  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+    {cards.map(k => (
+      <div key={k.key} className="p-3 bg-slate-50 border border-slate-200 rounded-xl min-w-0">
+        <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider truncate">{k.label}</div>
+        <div className="text-xl font-bold text-slate-900 font-mono mt-0.5">{k.value}</div>
+        <div className="text-[11px] leading-tight mt-0.5">
+          {k.delta && <span className={`font-bold mr-1 ${toneText(k.tone)}`}>{k.delta}</span>}
+          <span className="text-slate-500">{k.sub}</span>
+        </div>
+      </div>
+    ))}
+  </div>
+);
+
+/** Count with an optional previous value: "120" over "was 96 · +25%". */
+const CountCell: React.FC<{ cur: number; prev: number | null }> = ({ cur, prev }) => {
+  const c = countChange(cur, prev);
+  return (
+    <div className="text-right whitespace-nowrap leading-tight">
+      <div className="font-mono font-bold text-slate-900">{fmt(cur)}</div>
+      <div className="text-[10px] font-mono mt-0.5">
+        <span className="text-slate-400">{prev === null ? 'prev n/a' : `was ${fmt(prev)} `}</span>
+        {prev !== null && <span className={`font-semibold ${toneText(c.tone)}`}>{c.text}</span>}
+      </div>
+    </div>
+  );
+};
 
 /* ------------------------------------------------------------------ */
 /* Sections                                                            */
@@ -138,7 +173,7 @@ const TaskList: React.FC<{ rows: ReportActivityRow[]; empty: string; icon: React
           <div className="min-w-0">
             <div className="font-bold text-slate-900 break-words">
               {a.title}
-              {a.carryOver && <span className="ml-1.5 text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-1.5 py-px">carried over</span>}
+              {a.carryOver && <span className="ml-1.5 inline-block whitespace-nowrap shrink-0 text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-1.5 py-px">carried over</span>}
             </div>
             <div className="text-[10px] text-slate-500 break-words">
               {[a.typeLabel, a.page || a.keyword, a.date ? `${dateLabel} ${a.date}` : '', a.assignee].filter(Boolean).join(' · ')}
@@ -463,7 +498,7 @@ const SectionBody: React.FC<{ id: ReportSectionId; report: MonthlyReport; color:
       if (empty) return <Note text={empty} kind="info" />;
       const pill = (o: string, label: string) => (
         <span
-          className={`inline-block text-[10px] font-bold rounded-full px-2 py-px border ${
+          className={`inline-block whitespace-nowrap shrink-0 text-[10px] font-bold rounded-full px-2 py-px border ${
             o === 'positive_win' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : o === 'negative_regression' ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-slate-50 text-slate-600 border-slate-200'
           }`}
         >
@@ -508,6 +543,151 @@ const SectionBody: React.FC<{ id: ReportSectionId; report: MonthlyReport; color:
       );
     }
 
+    case 'aiVisibility': {
+      const a = s.aiVisibility;
+      if (!a) return <Note text={AI_SECTION_MISSING} kind="info" />;
+      const cards = aiVisibilityCards(report);
+      const share = brandedShare(report);
+      const b = a.branded;
+      return (
+        <div className="space-y-3">
+          <div>
+            <SubHead>AI Overviews and AI Mode (Google Search)</SubHead>
+            <div className="space-y-2">
+              {cards.overview.length > 0 && <Cards cards={cards.overview} />}
+              <Note text={a.aiOverview.note} kind="info" />
+            </div>
+          </div>
+
+          <div>
+            <SubHead>Visits from AI assistants (Google Analytics)</SubHead>
+            <div className="space-y-2">
+              {cards.referrals.length > 0 && <Cards cards={cards.referrals} />}
+              {a.referrals.status === 'ok' && a.referrals.sessions.cur ? (
+                <p className="text-[11px] text-slate-500">{a.referrals.note}</p>
+              ) : (
+                <Note text={a.referrals.note} kind="info" />
+              )}
+              {(a.referrals.sources.length > 0 || a.referrals.pages.length > 0) && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="min-w-0">
+                    <SubHead>Top assistants</SubHead>
+                    <Table
+                      head={
+                        <>
+                          <th className={th}>Assistant</th>
+                          <th className={`${th} text-right`}>Sessions</th>
+                          <th className={`${th} text-right hidden sm:table-cell`}>Key events</th>
+                        </>
+                      }
+                    >
+                      {a.referrals.sources.map(r => (
+                        <tr key={r.label} className="hover:bg-slate-50">
+                          <PathCell main={r.label} sub={`${fmt(r.engagedSessions)} engaged`} />
+                          <td className={td}>
+                            <ChangeCell cur={r.sessions} prev={r.prevSessions} showPct />
+                          </td>
+                          <td className={`${td} text-right font-mono hidden sm:table-cell`}>{fmt(r.keyEvents)}</td>
+                        </tr>
+                      ))}
+                    </Table>
+                  </div>
+                  <div className="min-w-0">
+                    <SubHead>Top landing pages from AI</SubHead>
+                    <Table
+                      head={
+                        <>
+                          <th className={th}>Page</th>
+                          <th className={`${th} text-right`}>Sessions</th>
+                          <th className={`${th} text-right hidden sm:table-cell`}>Key events</th>
+                        </>
+                      }
+                    >
+                      {a.referrals.pages.map(r => (
+                        <tr key={r.path} className="hover:bg-slate-50">
+                          <PathCell main={r.path} sub={r.topSource ? `mostly ${r.topSource}` : undefined} />
+                          <td className={td}>
+                            <ChangeCell cur={r.sessions} prev={r.prevSessions} showPct />
+                          </td>
+                          <td className={`${td} text-right font-mono hidden sm:table-cell`}>{fmt(r.keyEvents)}</td>
+                        </tr>
+                      ))}
+                    </Table>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <SubHead>Branded vs non-branded (Google classification)</SubHead>
+            {b.status === 'ok' && share ? (
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-2.5">
+                  {[
+                    { label: 'Non-branded clicks', v: b.nonBranded, sh: share.nonShare, psh: share.prevNonShare },
+                    { label: 'Branded clicks', v: b.branded, sh: share.share, psh: share.prevShare }
+                  ].map(x => (
+                    <div key={x.label} className="p-3 bg-slate-50 border border-slate-200 rounded-xl min-w-0">
+                      <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider truncate">{x.label}</div>
+                      <div className="text-xl font-bold font-mono text-slate-900">{fmt(x.v.clicks)}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {x.sh === null ? 'n/a' : `${fmt(x.sh, 0)}% of clicks`}
+                        {x.sh !== null && x.psh !== null && (
+                          <span className="font-bold ml-1 text-slate-600 whitespace-nowrap">({signed(x.sh - x.psh, 1, ' pp')})</span>
+                        )}
+                        {x.v.prevClicks !== null && (
+                          <>
+                            {', '}
+                            <span className={`font-bold ${toneText(toneOf(x.v.clicks - x.v.prevClicks))}`}>{signed(x.v.clicks - x.v.prevClicks)}</span> clicks
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-500">{b.note}</p>
+              </div>
+            ) : (
+              <Note text={b.note} kind="info" />
+            )}
+          </div>
+
+          <div>
+            <SubHead>Other Google surfaces</SubHead>
+            {a.searchTypes.length ? (
+              <div className="space-y-2">
+                <Note text={a.searchTypesNote} kind="info" />
+                <Table
+                  head={
+                    <>
+                      <th className={th}>Surface</th>
+                      <th className={`${th} text-right`}>Clicks</th>
+                      <th className={`${th} text-right hidden sm:table-cell`}>Impressions</th>
+                    </>
+                  }
+                >
+                  {a.searchTypes.map(t => (
+                    <tr key={t.type} className="hover:bg-slate-50">
+                      <PathCell main={t.label} sub={<span className="sm:hidden">{fmt(t.impressions)} impressions</span>} />
+                      <td className={td}>
+                        <CountCell cur={t.clicks} prev={t.prevClicks} />
+                      </td>
+                      <td className={`${td} hidden sm:table-cell`}>
+                        <CountCell cur={t.impressions} prev={t.prevImpressions} />
+                      </td>
+                    </tr>
+                  ))}
+                </Table>
+              </div>
+            ) : (
+              <Note text={a.searchTypesNote} kind="info" />
+            )}
+          </div>
+        </div>
+      );
+    }
+
     case 'recommendations':
       return (
         <ol className="space-y-2 text-xs text-slate-700 list-decimal pl-5">
@@ -543,7 +723,8 @@ export const ReportViewer: React.FC<{
   const report = React.useMemo(() => cleanReport(raw), [raw]);
   const m = resolveMeta(report, website, company);
   const s = report.snapshotData;
-  const order = report.config.sectionOrder.filter(id => report.config.sections[id]);
+  const order = visibleSections(report);
+  const aiHidden = report.config.sections.aiVisibility !== false && !s.aiVisibility;
 
   return (
     <div className="space-y-4 min-w-0">
@@ -557,7 +738,7 @@ export const ReportViewer: React.FC<{
               {company.name && <div className="text-sm font-bold text-slate-900 truncate">{company.name}</div>}
               {m.contactLines.length > 0 && <div className="text-[11px] text-slate-500 break-words">{m.contactLines.join(' · ')}</div>}
             </div>
-            <span className="text-[11px] font-bold rounded-full px-3 py-1 text-right" style={{ background: tint(m.color, 0.9), color: m.color }}>
+            <span className="text-[11px] font-bold rounded-full px-3 py-1 whitespace-nowrap shrink-0" style={{ background: tint(m.color, 0.9), color: m.color }}>
               {s.period.label}
             </span>
           </div>
@@ -590,6 +771,7 @@ export const ReportViewer: React.FC<{
       </div>
 
       {order.length === 0 && <Note text="All sections are switched off. Turn sections on in Customize." kind="info" />}
+      {aiHidden && onNoteChange && <Note text={AI_SECTION_MISSING} kind="info" />}
 
       {order.map((id, i) => (
         <div key={id} className="bg-white border border-slate-200 rounded-2xl shadow-xs p-4 sm:p-6 min-w-0">

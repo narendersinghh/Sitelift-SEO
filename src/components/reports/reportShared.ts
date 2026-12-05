@@ -125,6 +125,74 @@ export const kpiCards = (report: MonthlyReport): KpiCard[] => {
 };
 
 /* ------------------------------------------------------------------ */
+/* Visible sections                                                    */
+/* ------------------------------------------------------------------ */
+export const AI_SECTION_MISSING = 'AI & search visibility is not available for this report: it was generated before this section existed. Regenerate the report to include it.';
+/** Sections that are switched on and have data in this report (older reports have no AI snapshot, so that section is left out). */
+export const visibleSections = (report: MonthlyReport): ReportSectionId[] =>
+  report.config.sectionOrder.filter(id => report.config.sections[id] && (id !== 'aiVisibility' || !!report.snapshotData.aiVisibility));
+
+/* ------------------------------------------------------------------ */
+/* AI & search visibility cards                                        */
+/* ------------------------------------------------------------------ */
+/** A metric card for a current / previous pair; `null` values show as "n/a". */
+export const pairCard = (key: string, label: string, cur: number | null, prev: number | null, opts: { d?: number; suffix?: string; pp?: boolean; prevName?: string } = {}): KpiCard => {
+  const d = opts.d ?? 0;
+  const suffix = opts.suffix || '';
+  if (cur === null) return { key, label, value: 'n/a', delta: null, tone: 'none', sub: 'No data' };
+  const value = fmt(cur, d) + suffix;
+  if (prev === null) return { key, label, value, delta: null, tone: 'none', sub: opts.prevName ? `No data for ${opts.prevName}` : 'No previous data' };
+  const diff = cur - prev;
+  const delta = opts.pp ? signed(diff, 2, ' pp') : prev > 0 ? signed((diff / prev) * 100, 1, '%') : signed(diff, d);
+  return { key, label, value, delta, tone: toneOf(Number(diff.toFixed(4))), sub: `vs ${fmt(prev, d)}${suffix}` };
+};
+
+/** Cards for the AI Overviews import and the GA4 AI referrals (empty arrays when there is no data). */
+export const aiVisibilityCards = (report: MonthlyReport) => {
+  const a = report.snapshotData.aiVisibility;
+  const prevName = report.snapshotData.period.prevLabel;
+  if (!a) return { overview: [] as KpiCard[], referrals: [] as KpiCard[] };
+  const o = a.aiOverview;
+  const overview: KpiCard[] =
+    o.status === 'none' || !o.cur
+      ? []
+      : [
+          pairCard('aio-clicks', 'Clicks', o.cur.clicks, o.prev ? o.prev.clicks : null, { prevName }),
+          pairCard('aio-impr', 'Impressions', o.cur.impressions, o.prev ? o.prev.impressions : null, { prevName }),
+          pairCard('aio-ctr', 'CTR', o.cur.ctr, o.prev ? o.prev.ctr : null, { d: 2, suffix: '%', pp: true, prevName })
+        ].map(c => (o.status === 'totals' ? { ...c, sub: 'Imported totals' } : c));
+  const r = a.referrals;
+  const referrals: KpiCard[] =
+    r.status !== 'ok' || r.sessions.cur === null
+      ? []
+      : [
+          pairCard('air-sessions', 'AI sessions', r.sessions.cur, r.sessions.prev, { prevName }),
+          pairCard('air-engaged', 'Engaged sessions', r.engagedSessions.cur, r.engagedSessions.prev, { prevName }),
+          pairCard('air-key', 'Key events', r.keyEvents.cur, r.keyEvents.prev, { prevName })
+        ];
+  return { overview, referrals };
+};
+
+/** Branded share of clicks (Google classification), with the change in percentage points. */
+export const brandedShare = (report: MonthlyReport) => {
+  const b = report.snapshotData.aiVisibility?.branded;
+  if (!b || b.status !== 'ok') return null;
+  const total = b.branded.clicks + b.nonBranded.clicks;
+  const prevTotal = b.branded.prevClicks !== null && b.nonBranded.prevClicks !== null ? b.branded.prevClicks + b.nonBranded.prevClicks : null;
+  const share = total > 0 ? (b.branded.clicks / total) * 100 : null;
+  const prevShare = prevTotal ? ((b.branded.prevClicks as number) / prevTotal) * 100 : null;
+  return { total, share, prevShare, nonShare: share === null ? null : 100 - share, prevNonShare: prevShare === null ? null : 100 - prevShare };
+};
+
+/** "+12.5%" / "+40" / "new" / "n/a" change text for a count with an optional previous value. */
+export const countChange = (cur: number, prev: number | null): { text: string; tone: Tone } => {
+  if (prev === null) return { text: 'n/a', tone: 'none' };
+  const diff = cur - prev;
+  if (prev === 0) return { text: cur > 0 ? 'new' : '0', tone: cur > 0 ? 'good' : 'flat' };
+  return { text: signed((diff / prev) * 100, 1, '%'), tone: toneOf(diff) };
+};
+
+/* ------------------------------------------------------------------ */
 /* "No data" notes per section                                         */
 /* ------------------------------------------------------------------ */
 export const dataNotes = (report: MonthlyReport) => {
@@ -169,6 +237,8 @@ export const sectionEmptyNote = (id: ReportSectionId, report: MonthlyReport): st
       return s.declining.length ? '' : n.ga || `No page lost meaningful traffic in ${s.period.label} compared with ${s.period.prevLabel}.`;
     case 'pipeline':
       return s.pipelineWins.length ? '' : 'No optimized pages with completed work yet. Wins appear here once pages in the Optimization Pipeline have completed tasks.';
+    case 'aiVisibility':
+      return s.aiVisibility ? '' : AI_SECTION_MISSING;
     default:
       return '';
   }

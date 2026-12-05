@@ -543,6 +543,7 @@ export type ReportSectionId =
   | 'traffic'
   | 'topPages'
   | 'topQueries'
+  | 'aiVisibility'
   | 'keywords'
   | 'declining'
   | 'work'
@@ -653,6 +654,53 @@ export interface ReportPipelineRow {
   after: { sessions: number; clicks: number; position: number; ctr: number };
 }
 
+/** Clicks / impressions / CTR (%) of a search segment for one period. */
+export interface ReportSearchTotals {
+  clicks: number;
+  impressions: number;
+  ctr: number | null;
+}
+
+/** "AI & search visibility" section snapshot (from SearchExtras, frozen when the report is generated). */
+export interface ReportAiVisibility {
+  /** When the AI / extra search data was last synced (ISO), if known. */
+  syncedAt?: string;
+  /** Search Console Generative AI report (AI Overviews + AI Mode), imported by the user. */
+  aiOverview: {
+    /** none = nothing imported; date = daily rows limited to the report month; totals = import not split by date */
+    status: 'none' | 'date' | 'totals';
+    dimension?: string;
+    fileName?: string;
+    importedAt?: string;
+    /** first / last date of a date import */
+    coverFrom?: string;
+    coverTo?: string;
+    cur: ReportSearchTotals | null;
+    prev: ReportSearchTotals | null;
+    note: string;
+  };
+  /** GA4 sessions referred by AI assistants. */
+  referrals: {
+    status: 'ok' | 'none' | 'error';
+    sessions: ReportMetricPair;
+    engagedSessions: ReportMetricPair;
+    keyEvents: ReportMetricPair;
+    sources: { label: string; sessions: number; prevSessions: number; engagedSessions: number; keyEvents: number }[];
+    pages: { path: string; sessions: number; prevSessions: number; keyEvents: number; topSource: string }[];
+    note: string;
+  };
+  /** Search Console's own branded / non-branded classification. */
+  branded: {
+    status: 'ok' | 'ineligible' | 'none';
+    branded: { clicks: number; prevClicks: number | null; impressions: number; prevImpressions: number | null };
+    nonBranded: { clicks: number; prevClicks: number | null; impressions: number; prevImpressions: number | null };
+    note: string;
+  };
+  /** Discover, News, Image, Video, Lens: only types with data. */
+  searchTypes: { type: string; label: string; clicks: number; prevClicks: number | null; impressions: number; prevImpressions: number | null }[];
+  searchTypesNote: string;
+}
+
 export interface ReportSnapshotData {
   period: {
     from: string;
@@ -720,6 +768,8 @@ export interface ReportSnapshotData {
   };
   pipelineWins: ReportPipelineRow[];
   recommendations: string[];
+  /** Missing in reports generated before the section existed. */
+  aiVisibility?: ReportAiVisibility;
 }
 
 export interface MonthlyReport {

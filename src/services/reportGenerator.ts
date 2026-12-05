@@ -15,12 +15,16 @@ import {
   ReportActivityRow,
   ReportDecliningRow,
   ReportPipelineRow,
+  ReportAiVisibility,
+  ReportSearchTotals,
+  ExtraSearchType,
   KeywordRankSnapshot
 } from '../types';
 import { storage } from './storage';
 import { computeDecliningPages, resolvePageCategory } from './decliningPagesEngine';
 import { computeOptimizationPipeline } from './optimizationPipelineEngine';
 import { aiService } from './aiService';
+import { aiReferralSummary, aiOverviewTotals, sumDaily, SEARCH_TYPE_LABELS } from './searchExtras';
 import { today, addDays, monthLabel } from '../utils/dates';
 import { fmt, signed } from '../components/ui/metrics';
 
@@ -32,6 +36,7 @@ export const REPORT_SECTIONS: { id: ReportSectionId; label: string; description:
   { id: 'traffic', label: 'Traffic trend', description: 'Daily sessions and clicks vs the previous month, channels' },
   { id: 'topPages', label: 'Top pages', description: 'Pages with the most clicks / sessions' },
   { id: 'topQueries', label: 'Top search queries', description: 'Queries by clicks, branded vs non-branded' },
+  { id: 'aiVisibility', label: 'AI & search visibility', description: 'AI Overviews, AI assistant referrals, branded split, Discover / News / Image / Video' },
   { id: 'keywords', label: 'Keyword rankings', description: 'Ranking distribution, gainers and losers' },
   { id: 'declining', label: 'Declining pages', description: 'Pages that lost traffic and the recovery plan' },
   { id: 'work', label: 'Work & next month', description: 'Completed, in progress and planned work' },
@@ -73,7 +78,12 @@ export function normalizeReportConfig(c?: Partial<ReportConfig> | null): ReportC
   (Array.isArray(src.sectionOrder) ? src.sectionOrder : []).forEach((id: any) => {
     if (valid.has(id) && !order.includes(id)) order.push(id);
   });
-  DEFAULT_SECTION_ORDER.forEach(id => !order.includes(id) && order.push(id));
+  // Sections added in later versions go to their default place (after the section that precedes them by default).
+  DEFAULT_SECTION_ORDER.forEach((id, i) => {
+    if (order.includes(id)) return;
+    const before = DEFAULT_SECTION_ORDER.slice(0, i).reverse().find(x => order.includes(x));
+    order.splice(before ? order.indexOf(before) + 1 : 0, 0, id);
+  });
   const notes: Partial<Record<ReportSectionId, string>> = {};
   if (src.notes && typeof src.notes === 'object') {
     Object.entries(src.notes).forEach(([k, v]) => {
@@ -137,6 +147,176 @@ const activityRow = (a: Activity, date?: string, carryOver = false): ReportActiv
   assignee: a.assignedUser || undefined,
   carryOver: carryOver || undefined
 });
+
+/* ------------------------------------------------------------------ */
+/* AI & search visibility (from SearchExtras)                          */
+/* ------------------------------------------------------------------ */
+const longDate = (d: string) => {
+  const t = new Date(d.length > 10 ? d : d + 'T12:00:00');
+  return Number.isNaN(t.getTime()) ? d : t.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+};
+const totals = (clicks: number, impressions: number): ReportSearchTotals => ({
+  clicks,
+  impressions,
+  ctr: impressions > 0 ? Number(((clicks / impressions) * 100).toFixed(2)) : null
+});
+const shortErr = (e: string) => (e.length > 160 ? e.slice(0, 157) + '...' : e);
+const AI_DIMENSION_LABELS: Record<string, string> = { page: 'by page', country: 'by country', device: 'by device', query: 'by query', other: 'totals', date: 'by date' };
+
+/** Snapshot of the AI & search visibility data for [from, to] vs [prevFrom, prevTo]. Never invents figures: missing data gets a note. */
+export function buildAiVisibility(siteId: string, from: string, to: string, prevFrom: string, prevTo: string): ReportAiVisibility {
+  const x = storage.getSearchExtras(siteId);
+  // Was the extra sync run over (part of) a period? Without dates we trust the synced rows.
+  const covered = (f: string, t: string) => (!x?.startDate || x.startDate <= t) && (!x?.endDate || x.endDate >= f);
+
+  /* AI Overviews + AI Mode (imported from Search Console) */
+  const ai = x?.aiOverview;
+  let aiOverview: ReportAiVisibility['aiOverview'];
+  if (!ai || !ai.rows?.length) {
+    aiOverview = {
+      status: 'none',
+      cur: null,
+      prev: null,
+      note: "Clicks from Google's AI Overviews and AI Mode are only shown in Search Console's Generative AI report, not in its API. Import that report on the AI & Search Visibility page to include it here."
+    };
+  } else if (ai.dimension === 'date') {
+    const keys = ai.rows.map(r => r.key).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort();
+    const coverFrom = keys[0];
+    const coverTo = keys[keys.length - 1];
+    const c = aiOverviewTotals(ai, from, to);
+    const p = aiOverviewTotals(ai, prevFrom, prevTo);
+    const src = `Imported from Search Console's Generative AI report (${ai.fileName}, imported ${longDate(ai.importedAt)}).`;
+    const range = coverFrom && coverTo ? `${longDate(coverFrom)} to ${longDate(coverTo)}` : 'other dates';
+    const partial = c && c.rows > 0 && coverFrom && coverTo && (coverFrom > from || coverTo < to) ? ` The file covers ${range}, so this period is only partly included.` : '';
+    aiOverview = {
+      status: 'date',
+      dimension: 'date',
+      fileName: ai.fileName,
+      importedAt: ai.importedAt,
+      coverFrom,
+      coverTo,
+      cur: c && c.rows > 0 ? totals(c.clicks, c.impressions) : null,
+      prev: p && p.rows > 0 ? totals(p.clicks, p.impressions) : null,
+      note: c && c.rows > 0 ? src + partial : `The imported Generative AI report covers ${range}, which does not include this period. Import a newer export on the AI & Search Visibility page.`
+    };
+  } else {
+    const c = aiOverviewTotals(ai);
+    aiOverview = {
+      status: 'totals',
+      dimension: ai.dimension,
+      fileName: ai.fileName,
+      importedAt: ai.importedAt,
+      cur: c ? totals(c.clicks, c.impressions) : null,
+      prev: null,
+      note: `Totals of the imported Search Console export (${ai.fileName}, ${AI_DIMENSION_LABELS[ai.dimension] || ai.dimension}, ${ai.rows.length} rows, imported ${longDate(ai.importedAt)}). The file is not split by date, so it covers the date range chosen in Search Console when exporting, not necessarily this month. Import the Dates file to compare months.`
+    };
+  }
+
+  /* AI assistant referrals (GA4) */
+  const nullPair = { cur: null, prev: null };
+  let referrals: ReportAiVisibility['referrals'];
+  if (!x?.aiReferrals) {
+    referrals = {
+      status: x?.aiReferralsError ? 'error' : 'none',
+      sessions: nullPair,
+      engagedSessions: nullPair,
+      keyEvents: nullPair,
+      sources: [],
+      pages: [],
+      note: x?.aiReferralsError
+        ? `AI assistant referrals could not be loaded from Google Analytics: ${shortErr(x.aiReferralsError)}`
+        : 'AI assistant referrals have not been synced from Google Analytics yet. Run a sync on the AI & Search Visibility page, then regenerate this report.'
+    };
+  } else {
+    const hasCur = covered(from, to);
+    const hasPrev = covered(prevFrom, prevTo);
+    const c = aiReferralSummary(x.aiReferrals, from, to);
+    const p = aiReferralSummary(x.aiReferrals, prevFrom, prevTo);
+    const pr = (cur: number, prev: number) => ({ cur: hasCur ? cur : null, prev: hasPrev ? prev : null });
+    const prevBySource = new Map(p.bySource.map(r => [r.label, r.sessions]));
+    const prevByPage = new Map(p.byPage.map(r => [r.path, r.sessions]));
+    referrals = {
+      status: 'ok',
+      sessions: pr(c.sessions, p.sessions),
+      engagedSessions: pr(c.engagedSessions, p.engagedSessions),
+      keyEvents: pr(c.keyEvents, p.keyEvents),
+      sources: c.bySource
+        .filter(r => r.sessions > 0)
+        .slice(0, 5)
+        .map(r => ({ label: r.label, sessions: r.sessions, prevSessions: prevBySource.get(r.label) || 0, engagedSessions: r.engagedSessions, keyEvents: r.keyEvents })),
+      pages: c.byPage
+        .filter(r => r.sessions > 0)
+        .slice(0, 5)
+        .map(r => ({ path: r.path, sessions: r.sessions, prevSessions: prevByPage.get(r.path) || 0, keyEvents: r.keyEvents, topSource: r.topSource })),
+      note: !hasCur
+        ? 'The last Google Analytics sync of AI referrals does not cover this period. Run a sync on the AI & Search Visibility page, then regenerate this report.'
+        : c.sessions === 0
+          ? 'Google Analytics recorded no sessions from AI assistants in this period.'
+          : `Sessions that Google Analytics attributes to AI assistants (ChatGPT, Gemini, Perplexity, Copilot, Claude and others).${x.aiReferralsError ? ' The latest sync reported an error, so recent days may be missing.' : ''}`
+    };
+  }
+
+  /* Branded vs non-branded (Google's own classification) */
+  const zeroSplit = { clicks: 0, prevClicks: null, impressions: 0, prevImpressions: null };
+  let branded: ReportAiVisibility['branded'];
+  if (!x?.branded) {
+    branded = {
+      status: 'none',
+      branded: zeroSplit,
+      nonBranded: zeroSplit,
+      note: x?.brandedError
+        ? `Search Console's branded query classification could not be loaded: ${shortErr(x.brandedError)}`
+        : "Search Console's branded query classification has not been synced yet."
+    };
+  } else if (!x.branded.eligible) {
+    branded = {
+      status: 'ineligible',
+      branded: zeroSplit,
+      nonBranded: zeroSplit,
+      note: "Search Console does not offer its branded / non-branded classification for this property (Google limits it to eligible sites), so this split is left out. The Top search queries section uses your own brand terms instead."
+    };
+  } else {
+    const part = (rows: typeof x.branded.branded) => {
+      const c = sumDaily(rows, from, to);
+      const p = sumDaily(rows, prevFrom, prevTo);
+      const known = p.days > 0 || covered(prevFrom, prevTo);
+      return { clicks: c.clicks, prevClicks: known ? p.clicks : null, impressions: c.impressions, prevImpressions: known ? p.impressions : null, days: c.days };
+    };
+    const b = part(x.branded.branded);
+    const nb = part(x.branded.nonBranded);
+    const any = b.clicks + nb.clicks + b.impressions + nb.impressions > 0;
+    branded = {
+      status: any ? 'ok' : 'none',
+      branded: { clicks: b.clicks, prevClicks: b.prevClicks, impressions: b.impressions, prevImpressions: b.prevImpressions },
+      nonBranded: { clicks: nb.clicks, prevClicks: nb.prevClicks, impressions: nb.impressions, prevImpressions: nb.prevImpressions },
+      note: any ? "Google's own classification of branded queries (Search Console), web search only." : 'Search Console reported no branded or non-branded data for this period.'
+    };
+  }
+
+  /* Other Google surfaces */
+  const st = x?.searchTypes || {};
+  const searchTypes: ReportAiVisibility['searchTypes'] = (Object.keys(SEARCH_TYPE_LABELS) as ExtraSearchType[])
+    .map(type => {
+      const rows = st[type];
+      const c = sumDaily(rows, from, to);
+      const p = sumDaily(rows, prevFrom, prevTo);
+      const known = p.days > 0 || (!!rows?.length && covered(prevFrom, prevTo));
+      return { type, label: SEARCH_TYPE_LABELS[type], clicks: c.clicks, prevClicks: known ? p.clicks : null, impressions: c.impressions, prevImpressions: known ? p.impressions : null };
+    })
+    .filter(r => r.clicks + r.impressions + (r.prevClicks || 0) + (r.prevImpressions || 0) > 0)
+    .sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions);
+  const searchTypesNote = searchTypes.length
+    ? x?.searchTypesError
+      ? 'The latest Search Console sync of these surfaces reported an error, so recent days may be missing.'
+      : ''
+    : x?.searchTypesError
+      ? `Discover, News, Image and Video data could not be loaded from Search Console: ${shortErr(x.searchTypesError)}`
+      : !x?.searchTypes
+        ? 'Discover, News, Image and Video data has not been synced from Search Console yet.'
+        : 'Google reported no clicks or impressions from Discover, News, Image, Video or Lens in this period.';
+
+  return { syncedAt: x?.syncedAt, aiOverview, referrals, branded, searchTypes, searchTypesNote };
+}
 
 /* ------------------------------------------------------------------ */
 /* Generator                                                           */
@@ -518,7 +698,7 @@ export async function generateReportSnapshot(
     completedTasks: completed.length
   };
 
-  /* ---------- Narrative (3–5 bullets, all from the numbers above) ---------- */
+  /* ---------- Narrative (3–6 bullets, all from the numbers above) ---------- */
   const narrative: string[] = [];
   const pctOf = (c: number, p: number) => (p > 0 ? ((c - p) / p) * 100 : null);
   const moveWord = (c: number, p: number, up = 'rose', down = 'fell') => (c > p ? up : c < p ? down : 'held steady');
@@ -545,6 +725,29 @@ export async function generateReportSnapshot(
         : `The website recorded ${fmt(totalSessions)} sessions`) +
         (totalSessions > 0 ? `, with organic search bringing ${fmt(org)} (${fmt((org / totalSessions) * 100, 0)}% of all visits).` : '.')
     );
+  }
+  /* ---------- AI & search visibility ---------- */
+  const aiVisibility = buildAiVisibility(siteId, from, to, prevFrom, prevTo);
+  const aiOn = config.sections.aiVisibility;
+  {
+    const r = aiVisibility.referrals;
+    const o = aiVisibility.aiOverview;
+    const parts: string[] = [];
+    if (r.sessions.cur) {
+      const p = r.sessions.prev ? pctOf(r.sessions.cur, r.sessions.prev) : null;
+      const top = r.sources[0];
+      parts.push(
+        `AI assistants sent ${fmt(r.sessions.cur)} session${r.sessions.cur === 1 ? '' : 's'}${p !== null ? ` (${signed(p, 1, '%')} vs last month)` : ''}` +
+          (top && r.sources.length > 1 ? `, mostly from ${top.label} (${fmt(top.sessions)})` : top ? `, all from ${top.label}` : '') +
+          (r.keyEvents.cur ? `, leading to ${fmt(r.keyEvents.cur)} key event${r.keyEvents.cur === 1 ? '' : 's'}` : '') +
+          '.'
+      );
+    }
+    if (o.status === 'date' && o.cur && o.cur.clicks > 0) {
+      const p = o.prev && o.prev.clicks > 0 ? pctOf(o.cur.clicks, o.prev.clicks) : null;
+      parts.push(`Google's AI Overviews and AI Mode brought ${fmt(o.cur.clicks)} click${o.cur.clicks === 1 ? '' : 's'} from ${fmt(o.cur.impressions)} impressions${p !== null ? ` (${signed(p, 1, '%')})` : ''}.`);
+    }
+    if (aiOn && parts.length) narrative.push(parts.join(' '));
   }
   if (checkedRows.length) {
     const best = gainers[0];
@@ -586,6 +789,12 @@ export async function generateReportSnapshot(
   if (striking) recommendations.push(`Push “${striking.keyword}” (position ${striking.rank}) into the top 3 with internal links and a content upgrade.`);
   if (worstKw && worstKw.keyword !== striking?.keyword) recommendations.push(`Investigate the drop for “${worstKw.keyword}” (from ${worstKw.prevRank ? '#' + worstKw.prevRank : 'not ranking'} to ${worstKw.rank ? '#' + worstKw.rank : 'not ranking'}) and check the ranking URL and competitors.`);
   if (!keywords.length) recommendations.push('Add the target keywords for this site so rankings can be tracked month over month.');
+  const aiPages = aiVisibility.referrals.pages.filter(p => p.sessions >= 2).slice(0, 3);
+  const aiRec =
+    aiOn && aiPages.length
+      ? `Keep the pages AI assistants send visitors to up to date: ${aiPages.map(p => `${p.path} (${fmt(p.sessions)} sessions)`).join(', ')}. Add clear question-and-answer sections (FAQ) and structured data so assistants and AI Overviews can quote them accurately.`
+      : '';
+  if (aiRec) recommendations.push(aiRec);
   if (!recommendations.length) recommendations.push(hasGa || hasGsc ? 'Performance is stable. Keep publishing and track new keywords to find growth opportunities.' : 'Connect GA4 and Search Console to get data-driven recommendations.');
 
   let aiSummary: string | undefined;
@@ -611,6 +820,8 @@ export async function generateReportSnapshot(
       console.warn('AI report narrative skipped:', err);
     }
   }
+  // Data-driven AI visibility advice is kept even when an AI-written list replaces the others.
+  if (aiRec && !recommendations.includes(aiRec)) recommendations.push(aiRec);
 
   const report: MonthlyReport = {
     id: reportId,
@@ -633,7 +844,7 @@ export async function generateReportSnapshot(
         brandTerms
       },
       kpis,
-      narrative: narrative.slice(0, 5),
+      narrative: narrative.slice(0, 6),
       aiSummary,
       trend,
       channels,
@@ -657,7 +868,8 @@ export async function generateReportSnapshot(
       declining,
       work: { completed, inProgress, nextMonth },
       pipelineWins,
-      recommendations
+      recommendations,
+      aiVisibility
     }
   };
 

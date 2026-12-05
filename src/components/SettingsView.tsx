@@ -43,6 +43,7 @@ import { api } from '../services/api';
 import { aiService } from '../services/aiService';
 import { triggerAutomatedRun, getAutomationStatus } from '../services/automationRunner';
 import { GoogleConnectionPanel } from './GoogleConnectionPanel';
+import { CapsuleTabs } from './ui/CapsuleTabs';
 import { CompanyProfileSettings } from './reports/CompanyProfileSettings';
 
 interface SettingsViewProps {
@@ -314,86 +315,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
         </div>
       )}
 
-      {/* Tab Navigation Navigation Bar */}
-      <div className="flex border-b border-slate-200 gap-1 overflow-x-auto scrollbar-thin pb-px">
-        <button
-          type="button"
-          onClick={() => setActiveTab('google')}
-          className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-all whitespace-nowrap ${
-            activeTab === 'google'
-              ? 'border-blue-600 text-blue-600 bg-blue-50/50 rounded-t-xl'
-              : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-t-xl'
-          }`}
-        >
-          <Globe className="w-4 h-4" />
-          <span>Google & Search APIs</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('company')}
-          className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-all whitespace-nowrap ${
-            activeTab === 'company'
-              ? 'border-blue-600 text-blue-600 bg-blue-50/50 rounded-t-xl'
-              : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-t-xl'
-          }`}
-        >
-          <Building2 className="w-4 h-4" />
-          <span>Company</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('ai')}
-          className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-all whitespace-nowrap ${
-            activeTab === 'ai'
-              ? 'border-purple-600 text-purple-600 bg-purple-50/50 rounded-t-xl'
-              : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-t-xl'
-          }`}
-        >
-          <Bot className="w-4 h-4" />
-          <span>AI Intelligence</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('automation')}
-          className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-all whitespace-nowrap ${
-            activeTab === 'automation'
-              ? 'border-blue-600 text-blue-600 bg-blue-50/50 rounded-t-xl'
-              : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-t-xl'
-          }`}
-        >
-          <Clock className="w-4 h-4" />
-          <span>Cron & Automation</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('retention')}
-          className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-all whitespace-nowrap ${
-            activeTab === 'retention'
-              ? 'border-amber-600 text-amber-600 bg-amber-50/50 rounded-t-xl'
-              : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-t-xl'
-          }`}
-        >
-          <Database className="w-4 h-4" />
-          <span>Storage & Retention</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('maintenance')}
-          className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-all whitespace-nowrap ${
-            activeTab === 'maintenance'
-              ? 'border-rose-600 text-rose-600 bg-rose-50/50 rounded-t-xl'
-              : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-t-xl'
-          }`}
-        >
-          <Trash2 className="w-4 h-4" />
-          <span>Database & Reset</span>
-        </button>
-      </div>
+      {/* Tab Navigation */}
+      <CapsuleTabs
+        ariaLabel="Settings sections"
+        value={activeTab}
+        onChange={setActiveTab}
+        tabs={[
+          { id: 'google', label: 'Google & Search APIs', icon: Globe },
+          { id: 'company', label: 'Company', icon: Building2 },
+          { id: 'ai', label: 'AI Intelligence', icon: Bot },
+          { id: 'automation', label: 'Cron & Automation', icon: Clock },
+          { id: 'retention', label: 'Storage & Retention', icon: Database },
+          { id: 'maintenance', label: 'Database & Reset', icon: Trash2 }
+        ]}
+      />
 
       {/* TAB 1: GOOGLE & SEARCH APIS */}
       {activeTab === 'google' && (
@@ -715,7 +650,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <h3 className="text-sm font-bold text-slate-900">
                     Daily automation
                   </h3>
-                  <span className="px-2 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-full text-[11px] font-bold">
+                  <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-full text-[11px] font-bold">
                     Active
                   </span>
                 </div>
@@ -757,7 +692,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <span>GA4 & GSC Ingestion</span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">Daily refresh of sessions, users, clicks and impressions for connected websites.</p>
-                <span className="inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">Auto Scheduled</span>
+                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">Auto Scheduled</span>
               </div>
 
               <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl">
@@ -766,7 +701,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <span>SERP Rank Tracking</span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">Checks keywords on their weekly/monthly cadence via your SERP provider or Search Console estimates.</p>
-                <span className="inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">Auto Scheduled</span>
+                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">Auto Scheduled</span>
               </div>
 
               <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl">
@@ -775,7 +710,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <span>Insights & Anomalies</span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">Flags CTR decay, traffic drops and keyword losses as insights.</p>
-                <span className="inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">Auto Scheduled</span>
+                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">Auto Scheduled</span>
               </div>
 
               <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl">
@@ -784,7 +719,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <span>Monthly Reports</span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">Builds the previous month's report automatically when it is missing.</p>
-                <span className="inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">Auto Scheduled</span>
+                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">Auto Scheduled</span>
               </div>
             </div>
 

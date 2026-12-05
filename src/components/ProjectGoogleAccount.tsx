@@ -3,6 +3,7 @@ import { CheckCircle2, Loader2, KeyRound, LogIn, Settings as SettingsIcon, Uploa
 import { Website } from '../types';
 import { googleApi, GoogleStatus, startGoogleOAuthPopup } from '../services/google';
 import { CopyButton } from './GoogleConnectionPanel';
+import { CapsuleTabs } from './ui/CapsuleTabs';
 
 type Props = {
   website: Website;
@@ -65,11 +66,6 @@ export const ProjectGoogleAccount: React.FC<Props> = ({ website, status, statusE
     f.text().then(setKeyText);
   };
 
-  const tab = (id: 'key' | 'oauth', label: string, Icon: typeof KeyRound) => (
-    <button type="button" role="tab" aria-selected={method === id} onClick={() => setMethod(id)} className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold ${method === id ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}>
-      <Icon className="w-3.5 h-3.5" /> {label}
-    </button>
-  );
 
   return (
     <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs">
@@ -82,7 +78,7 @@ export const ProjectGoogleAccount: React.FC<Props> = ({ website, status, statusE
             <h2 className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
               Google account
               {status && conn.connected && (
-                <span className={`text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full font-bold ${conn.own ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>
+                <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full font-bold ${conn.own ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>
                   {conn.own ? 'This project only' : 'Workspace account'}
                 </span>
               )}
@@ -124,10 +120,15 @@ export const ProjectGoogleAccount: React.FC<Props> = ({ website, status, statusE
           <p className="text-xs text-slate-600">
             Use this when {website.domain}'s Analytics and Search Console are in a different Google account (for example the client's own). Only this project uses it; other projects keep the workspace account.
           </p>
-          <div role="tablist" className="flex gap-1 p-1 bg-slate-100 rounded-xl">
-            {tab('key', 'Service account key', KeyRound)}
-            {tab('oauth', 'Sign in with Google', LogIn)}
-          </div>
+          <CapsuleTabs
+            ariaLabel="How to connect this project"
+            value={method}
+            onChange={setMethod}
+            tabs={[
+              { id: 'key', label: 'Service account key', icon: KeyRound },
+              { id: 'oauth', label: 'Sign in with Google', icon: LogIn }
+            ]}
+          />
           {method === 'key' ? (
             <div className="space-y-2">
               <ol className="text-xs text-slate-600 list-decimal pl-4 space-y-0.5">

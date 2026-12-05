@@ -5,7 +5,7 @@ import { DashboardView } from './components/DashboardView';
 import { Website, DecliningPageItem, NavTab } from './types';
 import { storage } from './services/storage';
 import { initAutomationRunner } from './services/automationRunner';
-import { getCurrentRoute, navigateToRoute } from './utils/router';
+import { getCurrentRoute, navigateToRoute, AppTab } from './utils/router';
 import { SaveIndicator } from './components/ui/SaveIndicator';
 import { CheckCircle2, AlertCircle, Globe, Loader2 } from 'lucide-react';
 // Screens load on demand so the first page opens faster.
@@ -13,6 +13,7 @@ const OptimizationPipelineView = lazy(() => import('./components/OptimizationPip
 const DecliningPagesView = lazy(() => import('./components/DecliningPagesView').then(m => ({ default: m.DecliningPagesView })));
 const AllPagesView = lazy(() => import('./components/AllPagesView').then(m => ({ default: m.AllPagesView })));
 const KeywordsView = lazy(() => import('./components/KeywordsView').then(m => ({ default: m.KeywordsView })));
+const AiVisibilityView = lazy(() => import('./components/AiVisibilityView').then(m => ({ default: m.AiVisibilityView })));
 const InsightsView = lazy(() => import('./components/InsightsView').then(m => ({ default: m.InsightsView })));
 const ActivitiesView = lazy(() => import('./components/ActivitiesView').then(m => ({ default: m.ActivitiesView })));
 const ReportsView = lazy(() => import('./components/ReportsView').then(m => ({ default: m.ReportsView })));
@@ -30,7 +31,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
   
   // Initialize tab and website from URL route
   const initialRoute = getCurrentRoute();
-  const [activeTab, setActiveTabState] = useState<NavTab>(initialRoute.tab);
+  const [activeTab, setActiveTabState] = useState<AppTab>(initialRoute.tab);
   const [websites, setWebsites] = useState<Website[]>(() => storage.getWebsites());
   const [activeSiteId, setActiveSiteId] = useState<string>(() => {
     if (initialRoute.siteId) {
@@ -62,7 +63,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
   const activeWebsite = websites.find(w => w.id === activeSiteId) || websites[0];
 
   // URL Sync Handler
-  const handleNavigateToTab = useCallback((tab: NavTab, siteId?: string) => {
+  const handleNavigateToTab = useCallback((tab: AppTab, siteId?: string) => {
     setActiveTabState(tab);
     navigateToRoute(tab, siteId || activeSiteId);
   }, [activeSiteId]);
@@ -264,6 +265,13 @@ export function App({ onLogout }: { onLogout: () => void }) {
             <InsightsView
               website={activeWebsite}
               onNavigateToActivities={() => handleNavigateToTab('activities')}
+            />
+          )}
+
+          {activeTab === 'ai_visibility' && activeWebsite && (
+            <AiVisibilityView
+              website={activeWebsite}
+              onNavigateToConnections={() => handleNavigateToTab('connections')}
             />
           )}
 
