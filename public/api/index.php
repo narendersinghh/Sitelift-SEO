@@ -16,7 +16,8 @@ require __DIR__ . '/lib/serp.php';
 require __DIR__ . '/lib/updater.php';
 
 set_exception_handler(function (Throwable $e) {
-    json_error(500, 'SERVER_ERROR', $e->getMessage());
+    error_log('Sitelift: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+    json_error(500, 'SERVER_ERROR', 'Something went wrong on the server. Please try again; if it keeps happening, check the PHP error log.');
 });
 
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
@@ -85,9 +86,11 @@ switch ($r0) {
             json_out(['success' => true, 'user' => public_user($user)]);
         }
         if ($r1 === 'login' && $method === 'POST') {
-            throttle('login:' . client_ip());
             $b = body();
             $email = strtolower(trim((string) ($b['email'] ?? '')));
+            // Only failed attempts count: 20 per IP and 8 per account in 10 minutes.
+            throttle('login-ip:' . client_ip(), 20, 600, false);
+            throttle('login-email:' . sha1($email), 8, 600, false);
             $password = (string) ($b['password'] ?? '');
             $all = users();
             foreach ($all as $i => $u) {
@@ -101,6 +104,8 @@ switch ($r0) {
                     json_out(['success' => true, 'user' => public_user($all[$i])]);
                 }
             }
+            throttle_hit('login-ip:' . client_ip());
+            throttle_hit('login-email:' . sha1($email));
             json_error(401, 'INVALID_LOGIN', 'Incorrect email or password.');
         }
         if ($r1 === 'logout' && $method === 'POST') {
@@ -110,6 +115,7 @@ switch ($r0) {
         if ($r1 === 'password' && $method === 'POST') {
             $me = require_user();
             $b = body();
+            throttle('password:' . $me['id'], 8, 600);
             if (!password_verify((string) ($b['currentPassword'] ?? ''), $me['passwordHash'])) {
                 json_error(422, 'WRONG_PASSWORD', 'Your current password is incorrect.');
             }
@@ -123,6 +129,7 @@ switch ($r0) {
                 }
             }
             save_users($all);
+            revoke_user_sessions($me['id'], true);
             json_out(['success' => true]);
         }
         break;
@@ -211,6 +218,9 @@ switch ($r0) {
                     $all[$idx]['passwordHash'] = password_hash((string) $b['password'], PASSWORD_DEFAULT);
                 }
                 save_users($all);
+                if (!empty($b['password']) || $all[$idx]['status'] !== 'active') {
+                    revoke_user_sessions($all[$idx]['id'], $all[$idx]['id'] === $me['id']);
+                }
                 json_out(['success' => true, 'user' => public_user($all[$idx])]);
             }
             if ($method === 'DELETE') {
@@ -459,6 +469,7 @@ switch ($r0) {
             serp_test(body());
         }
         if ($r1 === 'rank' && $method === 'POST') {
+            throttle('serp:' . (current_user()['id'] ?? ''), 600, 3600);
             serp_rank(body());
         }
         break;
