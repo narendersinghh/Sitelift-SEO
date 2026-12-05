@@ -1,0 +1,51 @@
+# Builds Sitelift and publishes it where the in-app updater (App Updates) can install it:
+#  - every push to main  -> the "build" branch holds the latest built app (use "Latest commit", branch "build")
+#  - every published release -> sitelift-dist.zip is attached to the release (use "Latest release")
+name: Sitelift build
+
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sitelift-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+      - name: Attach sitelift-dist.zip to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist && zip -qr -X ../sitelift-dist.zip . && cd ..
+          gh release upload "${{ github.event.release.tag_name }}" sitelift-dist.zip --clobber
+
+      - name: Update the build branch
+        if: github.event_name != 'release'
+        run: |
+          SHA="${GITHUB_SHA::7}"
+          MSG="$(git log -1 --pretty=%s)"
+          cd dist
+          git init -q -b build
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Build ${SHA}: ${MSG}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" build

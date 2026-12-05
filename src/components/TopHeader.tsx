@@ -78,8 +78,8 @@ const TAB_METADATA: Record<NavTab, { title: string; subtitle: string; category: 
     category: 'System & Tools'
   },
   deployment: {
-    title: 'Deploy & Safe Updates',
-    subtitle: 'Zero-downtime GitHub updates, instant rollback snapshots, and production PHP package',
+    title: 'App Updates',
+    subtitle: 'Update Sitelift from a GitHub release or commit, with automatic backup and one-click rollback',
     category: 'System & Tools'
   },
   users: {
