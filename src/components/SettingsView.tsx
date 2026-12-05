@@ -34,23 +34,32 @@ import {
   BookOpen,
   X,
   Play,
-  Zap
+  Zap,
+  Building2
 } from 'lucide-react';
-import { AppSettings, AiSettings, SerpProvider } from '../types';
+import { AppSettings, AiSettings, SerpProvider, CompanyProfile } from '../types';
 import { storage } from '../services/storage';
 import { api } from '../services/api';
 import { aiService } from '../services/aiService';
 import { triggerAutomatedRun, getAutomationStatus } from '../services/automationRunner';
 import { GoogleConnectionPanel } from './GoogleConnectionPanel';
+import { CompanyProfileSettings } from './reports/CompanyProfileSettings';
 
 interface SettingsViewProps {
   onRefresh: () => void;
 }
 
-type TabType = 'google' | 'ai' | 'automation' | 'retention' | 'maintenance';
+type TabType = 'google' | 'company' | 'ai' | 'automation' | 'retention' | 'maintenance';
+
+/** `#/settings?section=company` opens the Company tab directly (used by the Reports page). */
+const initialSettingsTab = (): TabType => {
+  const q = new URLSearchParams((window.location.hash.split('?')[1] || '') as string);
+  return q.get('section') === 'company' ? 'company' : 'google';
+};
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
-  const [activeTab, setActiveTab] = useState<TabType>('google');
+  const [activeTab, setActiveTab] = useState<TabType>(initialSettingsTab);
+  const [company, setCompany] = useState<CompanyProfile>(() => storage.getCompanyProfile());
   const [settings, setSettings] = useState<AppSettings>(() => storage.getSettings());
   const [savedMessage, setSavedMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
@@ -197,6 +206,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
     };
 
     storage.saveSettings(updated);
+    storage.saveCompanyProfile(company);
     setSettings(updated);
     setSavedMessage('Settings successfully saved and applied.');
     setTimeout(() => setSavedMessage(''), 3500);
@@ -256,7 +266,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
             System & Application Settings
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Google connection, rank tracking, AI, daily automation, data retention and reset.
+            Google connection, company profile for reports, rank tracking, AI, daily automation, data retention and reset.
           </p>
         </div>
         <button
@@ -297,6 +307,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
         >
           <Globe className="w-4 h-4" />
           <span>Google & Search APIs</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('company')}
+          className={`flex items-center gap-2 px-4 py-3 text-xs font-bold border-b-2 transition-all whitespace-nowrap ${
+            activeTab === 'company'
+              ? 'border-blue-600 text-blue-600 bg-blue-50/50 rounded-t-xl'
+              : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50 rounded-t-xl'
+          }`}
+        >
+          <Building2 className="w-4 h-4" />
+          <span>Company</span>
         </button>
 
         <button
@@ -787,6 +810,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
           </div>
         </div>
       )}
+
+      {/* COMPANY / AGENCY PROFILE (used on reports) */}
+      {activeTab === 'company' && <CompanyProfileSettings value={company} onChange={setCompany} />}
 
       {/* TAB 4: STORAGE & RETENTION */}
       {activeTab === 'retention' && (

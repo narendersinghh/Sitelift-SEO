@@ -515,89 +515,222 @@ export interface OptimizationPipelineItem {
   notes?: string;
 }
 
+/* ------------------------------------------------------------------ */
+/* Company / agency profile (Settings → Company). Used on every report. */
+/* ------------------------------------------------------------------ */
+export interface CompanyProfile {
+  name: string;
+  /** http(s) URL or a small data: URL (uploaded image, capped ~300 KB). */
+  logoUrl: string;
+  website: string;
+  email: string;
+  phone: string;
+  address: string;
+  /** Hex colour, default #101ec5. */
+  brandColor: string;
+  /** Footer / disclaimer printed at the bottom of every report. */
+  footerText: string;
+  /** Default "Prepared by" person. */
+  preparedBy: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Monthly reports                                                     */
+/* ------------------------------------------------------------------ */
+export type ReportSectionId =
+  | 'summary'
+  | 'traffic'
+  | 'topPages'
+  | 'topQueries'
+  | 'keywords'
+  | 'declining'
+  | 'work'
+  | 'pipeline'
+  | 'recommendations'
+  | 'appendix';
+
+export interface ReportConfig {
+  /** Overrides the website name on the cover. */
+  clientName?: string;
+  /** Overrides the default introduction paragraph. */
+  customIntro?: string;
+  /** Overrides the company profile's default "Prepared by" name. */
+  preparedBy?: string;
+  sections: Record<ReportSectionId, boolean>;
+  sectionOrder: ReportSectionId[];
+  /** Team commentary written before exporting, per section. */
+  notes: Partial<Record<ReportSectionId, string>>;
+  /** Rows per table (top pages / queries / gainers…). */
+  topLimit: number;
+}
+
+/** current / previous value; null = no data for that period. */
+export interface ReportMetricPair {
+  cur: number | null;
+  prev: number | null;
+}
+
+export interface ReportTrendPoint {
+  day: number; // day of month, 1-based
+  date: string;
+  sessions: number | null;
+  clicks: number | null;
+}
+
+export interface ReportPageRow {
+  path: string;
+  category: string;
+  sessions: number;
+  prevSessions: number;
+  clicks: number;
+  prevClicks: number;
+  impressions: number;
+  position: number; // 0 = no data
+  prevPosition: number;
+}
+
+export interface ReportQueryRow {
+  query: string;
+  isBranded: boolean;
+  clicks: number;
+  prevClicks: number;
+  impressions: number;
+  prevImpressions: number;
+  ctr: number; // %
+  position: number;
+  prevPosition: number; // 0 = not seen last month
+}
+
+export interface ReportKeywordRow {
+  keyword: string;
+  rank: number | null; // null = not ranking (top 100) or not checked
+  prevRank: number | null;
+  checked: boolean; // a rank check exists for this month
+  prevChecked: boolean; // a rank check exists for the previous month
+  url?: string;
+  category?: string;
+  isBranded: boolean;
+}
+
+export interface ReportActivityRow {
+  title: string;
+  type: string;
+  typeLabel: string;
+  status: string;
+  priority: string;
+  impact: string;
+  date?: string;
+  page?: string;
+  keyword?: string;
+  assignee?: string;
+  carryOver?: boolean;
+}
+
+export interface ReportDecliningRow {
+  path: string;
+  category: string;
+  sessions: number;
+  prevSessions: number;
+  loss: number;
+  dropPct: number;
+  clicks: number;
+  prevClicks: number;
+  priority: string;
+  suggestedAction: string;
+  actions: { title: string; status: string; date?: string }[];
+}
+
+export interface ReportPipelineRow {
+  path: string;
+  category: string;
+  outcome: string;
+  outcomeLabel: string;
+  completedActivities: number;
+  lastCompleted?: string;
+  workDone: string[];
+  before: { sessions: number; clicks: number; position: number; ctr: number };
+  after: { sessions: number; clicks: number; position: number; ctr: number };
+}
+
+export interface ReportSnapshotData {
+  period: {
+    from: string;
+    to: string;
+    prevFrom: string;
+    prevTo: string;
+    label: string;
+    prevLabel: string;
+    isPartial: boolean;
+  };
+  dataStatus: {
+    ga4Connected: boolean;
+    gscConnected: boolean;
+    ga4Rows: number;
+    gscRows: number;
+    prevGa4Rows: number;
+    prevGscRows: number;
+    /** where keyword ranks come from: month-dated rank checks, the latest check, or nothing */
+    rankSource: 'snapshots' | 'latest' | 'none';
+    brandTerms: string[];
+  };
+  kpis: {
+    sessions: ReportMetricPair;
+    organicSessions: ReportMetricPair;
+    engagedSessions: ReportMetricPair;
+    conversions: ReportMetricPair;
+    clicks: ReportMetricPair;
+    impressions: ReportMetricPair;
+    ctr: ReportMetricPair; // %
+    position: ReportMetricPair;
+    top3: ReportMetricPair;
+    top10: ReportMetricPair;
+    trackedKeywords: number;
+    completedTasks: number;
+  };
+  narrative: string[];
+  aiSummary?: string;
+  trend: { cur: ReportTrendPoint[]; prev: ReportTrendPoint[] };
+  channels: { channel: string; sessions: number; prevSessions: number; sharePct: number }[];
+  topPages: ReportPageRow[];
+  topQueries: ReportQueryRow[];
+  topNonBrandedQueries: ReportQueryRow[];
+  topBrandedQueries: ReportQueryRow[];
+  brandSplit: {
+    branded: { clicks: number; prevClicks: number; impressions: number; prevImpressions: number };
+    nonBranded: { clicks: number; prevClicks: number; impressions: number; prevImpressions: number };
+  } | null;
+  keywords: {
+    tracked: number;
+    checked: number;
+    buckets: { key: string; label: string; count: number; prevCount: number | null }[];
+    improved: number;
+    declined: number;
+    newlyRanking: number;
+    lost: number;
+    gainers: ReportKeywordRow[];
+    losers: ReportKeywordRow[];
+    all: ReportKeywordRow[];
+  };
+  declining: ReportDecliningRow[];
+  work: {
+    completed: ReportActivityRow[];
+    inProgress: ReportActivityRow[];
+    nextMonth: ReportActivityRow[];
+  };
+  pipelineWins: ReportPipelineRow[];
+  recommendations: string[];
+}
+
 export interface MonthlyReport {
   id: string;
   websiteId: string;
   month: string; // e.g. "2026-07"
   title: string;
-  createdAt: string;
-  config: {
-    agencyName?: string;
-    clientName?: string;
-    logoUrl?: string;
-    brandColor?: string;
-    footerText?: string;
-    customIntro?: string;
-    manualNotes?: string;
-    sections: {
-      executiveSummary: boolean;
-      trafficOverview: boolean;
-      organicSearch: boolean;
-      topPages: boolean;
-      growingPages: boolean;
-      decliningPages: boolean;
-      categoryPerformance: boolean;
-      brandVsNonBrand: boolean;
-      sourceBreakdown: boolean;
-      keywordMovement: boolean;
-      completedActivities: boolean;
-      nextMonthPlan: boolean;
-      recommendations: boolean;
-    };
-    topLimit: number;
-  };
-  snapshotData: {
-    executiveSummary: {
-      totalSessions: number;
-      sessionsGrowthMoM: number;
-      organicClicks: number;
-      clicksGrowthMoM: number;
-      topKeywordCount: number;
-      completedTasksCount: number;
-      keyHighlight: string;
-    };
-    trafficOverview: {
-      totalSessions: number;
-      previousSessions: number;
-      organicSessions: number;
-      engagedSessions: number;
-      avgEngagementRate: number;
-      totalConversions: number;
-      dailyTrends: { date: string; sessions: number; clicks: number }[];
-    };
-    organicSearch: {
-      totalClicks: number;
-      previousClicks: number;
-      totalImpressions: number;
-      previousImpressions: number;
-      avgCtr: number;
-      avgPosition: number;
-    };
-    topPages: { path: string; category: string; sessions: number; clicks: number; changePct: number }[];
-    growingPages: { path: string; category: string; sessionGain: number; currentSessions: number }[];
-    decliningPages: { path: string; category: string; sessionLoss: number; currentSessions: number }[];
-    categoryPerformance: { category: string; sessions: number; clicks: number; sharePct: number }[];
-    brandVsNonBrand: {
-      brandedClicks: number;
-      nonBrandedClicks: number;
-      brandedImpressions: number;
-      nonBrandedImpressions: number;
-    };
-    sourceBreakdown: { source: string; channel: string; sessions: number; sharePct: number }[];
-    keywordSummary: {
-      trackedTotal: number;
-      top3Count: number;
-      top10Count: number;
-      improvedCount: number;
-      declinedCount: number;
-      newRankings: number;
-      lostRankings: number;
-      topMovements: { keyword: string; oldRank: number; newRank: number; change: number }[];
-    };
-    completedActivities: { title: string; type: string; impact: string; completedDate: string }[];
-    nextMonthPlan: { title: string; type: string; priority: string; impact: string }[];
-    recommendations: string[];
-  };
+  createdAt: string; // generated at (ISO)
+  /** 2 = current format. Older stored reports have no version and must be regenerated. */
+  version: 2;
+  config: ReportConfig;
+  snapshotData: ReportSnapshotData;
 }
 
 export interface AiSettings {

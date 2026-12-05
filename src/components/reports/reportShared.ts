@@ -1,0 +1,254 @@
+import { CompanyProfile, MonthlyReport, ReportMetricPair, ReportSectionId, ReportTrendPoint, Website } from '../../types';
+import { fmt, signed, compact } from '../ui/metrics';
+import { defaultIntro } from '../../services/reportGenerator';
+
+/** Escape text for HTML element content and attribute values. */
+export const esc = (v: unknown) =>
+  String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+/** Only http(s) URLs and inline raster/SVG data URLs are allowed as logos. */
+export const safeLogoUrl = (u?: string) => {
+  const s = (u || '').trim();
+  if (/^https?:\/\/[^\s"'<>]+$/i.test(s)) return s;
+  if (/^data:image\/(png|jpe?g|gif|webp|svg\+xml);base64,[a-z0-9+/=\s]+$/i.test(s)) return s.replace(/\s+/g, '');
+  return '';
+};
+export const safeColor = (c?: string) => (/^#[0-9a-f]{6}$/i.test((c || '').trim()) ? (c as string).trim() : '#101ec5');
+
+/** Mix a hex colour with white (amount 0..1 of white) for light tints. */
+export const tint = (hex: string, amount: number) => {
+  const h = safeColor(hex).slice(1);
+  const ch = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
+  return '#' + ch.map(v => Math.round(v + (255 - v) * amount).toString(16).padStart(2, '0')).join('');
+};
+
+/** Everything a report renderer needs, with company-profile defaults and per-report overrides resolved. */
+export interface ResolvedReportMeta {
+  clientName: string;
+  domain: string;
+  intro: string;
+  preparedBy: string;
+  company: CompanyProfile;
+  color: string;
+  logo: string;
+  generated: string;
+  contactLines: string[];
+}
+export const resolveMeta = (report: MonthlyReport, website: Website, company: CompanyProfile): ResolvedReportMeta => ({
+  clientName: report.config.clientName?.trim() || website.name,
+  domain: website.domain,
+  intro: report.config.customIntro?.trim() || defaultIntro(website, report),
+  preparedBy: report.config.preparedBy?.trim() || company.preparedBy.trim(),
+  company,
+  color: safeColor(company.brandColor),
+  logo: safeLogoUrl(company.logoUrl),
+  generated: new Date(report.createdAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }),
+  contactLines: [company.website, company.email, company.phone, company.address].map(s => (s || '').trim()).filter(Boolean)
+});
+
+/* ------------------------------------------------------------------ */
+/* KPI cards                                                           */
+/* ------------------------------------------------------------------ */
+export type Tone = 'good' | 'bad' | 'flat' | 'none';
+export interface KpiCard {
+  key: string;
+  label: string;
+  value: string;
+  delta: string | null;
+  tone: Tone;
+  sub: string;
+}
+const toneOf = (diff: number, higherIsBetter = true): Tone => (Math.abs(diff) < 1e-9 ? 'flat' : diff > 0 === higherIsBetter ? 'good' : 'bad');
+
+export const kpiCards = (report: MonthlyReport): KpiCard[] => {
+  const k = report.snapshotData.kpis;
+  const ds = report.snapshotData.dataStatus;
+  const prevName = report.snapshotData.period.prevLabel;
+  const missing = (source: 'ga' | 'gsc' | 'rank') =>
+    source === 'ga'
+      ? ds.ga4Connected ? 'No GA4 data' : 'GA4 not connected'
+      : source === 'gsc'
+        ? ds.gscConnected ? 'No Search Console data' : 'Search Console not connected'
+        : k.trackedKeywords ? 'No rank check this month' : 'No keywords tracked';
+  const count = (key: string, label: string, p: ReportMetricPair, source: 'ga' | 'gsc' | 'rank', mode: 'pct' | 'abs', compactValue = false): KpiCard => {
+    if (p.cur === null) return { key, label, value: '—', delta: null, tone: 'none', sub: missing(source) };
+    const value = compactValue ? compact(p.cur) : fmt(p.cur);
+    if (p.prev === null) return { key, label, value, delta: null, tone: 'none', sub: `No data for ${prevName}` };
+    const diff = p.cur - p.prev;
+    const delta = mode === 'pct' ? (p.prev > 0 ? signed((diff / p.prev) * 100, 1, '%') : signed(diff)) : signed(diff);
+    return { key, label, value, delta, tone: toneOf(diff), sub: `vs ${compactValue ? compact(p.prev) : fmt(p.prev)}` };
+  };
+  const ctr = (): KpiCard => {
+    const p = k.ctr;
+    if (p.cur === null) return { key: 'ctr', label: 'CTR', value: '—', delta: null, tone: 'none', sub: missing('gsc') };
+    if (p.prev === null) return { key: 'ctr', label: 'CTR', value: fmt(p.cur, 2) + '%', delta: null, tone: 'none', sub: `No data for ${prevName}` };
+    const diff = p.cur - p.prev;
+    return { key: 'ctr', label: 'CTR', value: fmt(p.cur, 2) + '%', delta: signed(diff, 2, ' pp'), tone: toneOf(Number(diff.toFixed(2))), sub: `vs ${fmt(p.prev, 2)}%` };
+  };
+  const pos = (): KpiCard => {
+    const p = k.position;
+    if (p.cur === null) return { key: 'position', label: 'Avg position', value: '—', delta: null, tone: 'none', sub: missing('gsc') };
+    if (p.prev === null) return { key: 'position', label: 'Avg position', value: fmt(p.cur, 1), delta: null, tone: 'none', sub: `No data for ${prevName}` };
+    const gain = Number((p.prev - p.cur).toFixed(1)); // positive = moved up
+    return {
+      key: 'position',
+      label: 'Avg position',
+      value: fmt(p.cur, 1),
+      delta: gain === 0 ? 'no change' : `${gain > 0 ? '▲' : '▼'} ${fmt(Math.abs(gain), 1)}`,
+      tone: toneOf(gain),
+      sub: `was ${fmt(p.prev, 1)}`
+    };
+  };
+  return [
+    count('sessions', 'Sessions', k.sessions, 'ga', 'pct'),
+    count('clicks', 'Organic clicks', k.clicks, 'gsc', 'pct'),
+    count('impressions', 'Impressions', k.impressions, 'gsc', 'pct', true),
+    ctr(),
+    pos(),
+    count('top3', 'Keywords in top 3', k.top3, 'rank', 'abs'),
+    count('top10', 'Keywords in top 10', k.top10, 'rank', 'abs'),
+    { key: 'tasks', label: 'Tasks completed', value: fmt(k.completedTasks), delta: null, tone: 'none', sub: 'SEO work done this month' }
+  ];
+};
+
+/* ------------------------------------------------------------------ */
+/* "No data" notes per section                                         */
+/* ------------------------------------------------------------------ */
+export const dataNotes = (report: MonthlyReport) => {
+  const s = report.snapshotData;
+  const ds = s.dataStatus;
+  const label = s.period.label;
+  const ga = ds.ga4Rows
+    ? ''
+    : ds.ga4Connected
+      ? `No Google Analytics data is stored for ${label}. Run a Google sync, then regenerate this report.`
+      : 'Google Analytics 4 is not connected for this website, so sessions are not available.';
+  const gsc = ds.gscRows
+    ? ''
+    : ds.gscConnected
+      ? `No Search Console data is stored for ${label}. Run a Google sync, then regenerate this report.`
+      : 'Search Console is not connected for this website, so clicks, impressions and queries are not available.';
+  const ranks = !s.keywords.tracked
+    ? 'No keywords are tracked for this website yet. Add keywords on the Keywords page to report rankings.'
+    : ds.rankSource === 'none'
+      ? `No rank checks were run in ${label}, so keyword positions for this month are not available.`
+      : '';
+  const rankInfo = ds.rankSource === 'latest' ? 'No dated rank history is stored, so the latest rank check is shown.' : '';
+  const prevRanks = s.keywords.checked && s.keywords.buckets.every(b => b.prevCount === null) ? 'No rank check exists for the previous month, so movement cannot be shown yet.' : '';
+  return { ga, gsc, ranks, rankInfo, prevRanks };
+};
+
+/** Short per-section "why it's empty" text. Returns '' when the section has content. */
+export const sectionEmptyNote = (id: ReportSectionId, report: MonthlyReport): string => {
+  const s = report.snapshotData;
+  const n = dataNotes(report);
+  switch (id) {
+    case 'traffic':
+      return n.ga && n.gsc ? [n.ga, n.gsc].join(' ') : '';
+    case 'topPages':
+      return s.topPages.length ? '' : n.ga && n.gsc ? [n.ga, n.gsc].join(' ') : 'No page received traffic in this period.';
+    case 'topQueries':
+      return s.topQueries.length ? '' : n.gsc || 'Search Console returned no queries for this period.';
+    case 'keywords':
+    case 'appendix':
+      return n.ranks;
+    case 'declining':
+      return s.declining.length ? '' : n.ga || `No page lost meaningful traffic in ${s.period.label} compared with ${s.period.prevLabel}.`;
+    case 'pipeline':
+      return s.pipelineWins.length ? '' : 'No optimized pages with completed work yet. Wins appear here once pages in the Optimization Pipeline have completed tasks.';
+    default:
+      return '';
+  }
+};
+
+/* ------------------------------------------------------------------ */
+/* Inline SVG line chart (used in-app and in the exported HTML)        */
+/* ------------------------------------------------------------------ */
+export const trendChartSvg = (opts: {
+  cur: ReportTrendPoint[];
+  prev: ReportTrendPoint[];
+  pick: 'sessions' | 'clicks';
+  color: string;
+  ariaLabel: string;
+}): string => {
+  const W = 600;
+  const H = 210;
+  const L = 44;
+  const R = 10;
+  const T = 12;
+  const B = 26;
+  const cur = opts.cur.map(p => p[opts.pick]);
+  const prev = opts.prev.map(p => p[opts.pick]);
+  const n = Math.max(cur.length, prev.length, 2);
+  const vals = [...cur, ...prev].filter((v): v is number => v !== null);
+  const rawMax = Math.max(1, ...vals);
+  const mag = 10 ** Math.floor(Math.log10(rawMax));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(s => s * 4 >= rawMax) || mag * 10;
+  const max = step * 4;
+  const x = (i: number) => L + (i / (n - 1)) * (W - L - R);
+  const y = (v: number) => T + (1 - v / max) * (H - T - B);
+  const path = (series: (number | null)[]) => {
+    let d = '';
+    let pen = false;
+    series.forEach((v, i) => {
+      if (v === null) {
+        pen = false;
+        return;
+      }
+      d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
+      pen = true;
+    });
+    return d;
+  };
+  const area = (() => {
+    // fill under the first continuous run of the current series
+    const idx = cur.map((v, i) => (v === null ? -1 : i)).filter(i => i >= 0);
+    if (idx.length < 2) return '';
+    const first = idx[0];
+    let last = first;
+    while (last + 1 < cur.length && cur[last + 1] !== null) last++;
+    let d = `M${x(first).toFixed(1)},${y(0).toFixed(1)}`;
+    for (let i = first; i <= last; i++) d += `L${x(i).toFixed(1)},${y(cur[i] as number).toFixed(1)}`;
+    return d + `L${x(last).toFixed(1)},${y(0).toFixed(1)}Z`;
+  })();
+  const grid = [0, 1, 2, 3, 4]
+    .map(g => {
+      const v = step * g;
+      return `<line x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="#e2e8f0" stroke-width="1"/><text x="${L - 6}" y="${(y(v) + 3.5).toFixed(1)}" text-anchor="end" font-size="10" fill="#64748b">${esc(compact(v))}</text>`;
+    })
+    .join('');
+  const ticks = [1, 8, 15, 22, 29]
+    .filter(d => d <= n)
+    .map(d => `<text x="${x(d - 1).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10" fill="#64748b">${d}</text>`)
+    .join('');
+  const color = safeColor(opts.color);
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(opts.ariaLabel)}" xmlns="http://www.w3.org/2000/svg" style="display:block;max-width:100%;height:auto">${grid}${ticks}${
+    area ? `<path d="${area}" fill="${color}" fill-opacity="0.08"/>` : ''
+  }<path d="${path(prev)}" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="4 3" stroke-linejoin="round"/><path d="${path(cur)}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+};
+
+/** Totals for the chart legend. */
+export const trendTotals = (pts: ReportTrendPoint[], pick: 'sessions' | 'clicks') => {
+  const v = pts.map(p => p[pick]).filter((x): x is number => x !== null);
+  return v.length ? v.reduce((a, b) => a + b, 0) : null;
+};
+
+export const positionChangeText = (cur: number, prev: number) => {
+  if (!cur || !prev) return '';
+  const g = Number((prev - cur).toFixed(1));
+  return g === 0 ? '=' : g > 0 ? `▲${fmt(g, 1)}` : `▼${fmt(Math.abs(g), 1)}`;
+};
+export const rankText = (r: number | null, checked = true) => (!checked ? 'not checked' : r === null ? 'not ranking' : `#${r}`);
+export const rankMove = (rank: number | null, prev: number | null, checked = true, prevChecked = true) => {
+  const R = (n: number | null) => (n === null ? 101 : n);
+  if (!checked || !prevChecked || (rank === null && prev === null)) return { text: '—', tone: 'flat' as Tone };
+  if (prev === null) return { text: 'new', tone: 'good' as Tone };
+  if (rank === null) return { text: 'lost', tone: 'bad' as Tone };
+  const d = R(prev) - R(rank);
+  return { text: d === 0 ? '=' : signed(d), tone: d === 0 ? ('flat' as Tone) : d > 0 ? ('good' as Tone) : ('bad' as Tone) };
+};

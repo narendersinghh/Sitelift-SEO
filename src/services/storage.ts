@@ -19,7 +19,8 @@ import {
   ReleaseSnapshot,
   GitHubReleaseInfo,
   AuthUser,
-  UserAccount
+  UserAccount,
+  CompanyProfile
 } from '../types';
 
 import { api } from './api';
@@ -65,6 +66,19 @@ export const initialGlobalSettings: GlobalSettings = {
   aiSettings: { enabled: false, provider: 'gemini', apiKey: '', model: 'gemini-2.5-flash', customEndpoint: '', temperature: 0.7 }
 };
 
+/** Company / agency profile shown on reports. Empty by default — nothing is hard-coded. */
+export const initialCompanyProfile: CompanyProfile = {
+  name: '',
+  logoUrl: '',
+  website: '',
+  email: '',
+  phone: '',
+  address: '',
+  brandColor: '#101ec5',
+  footerText: '',
+  preparedBy: ''
+};
+
 const STORAGE_KEYS = {
   WEBSITES: 'sitelift_websites',
   GA_CONNECTIONS: 'sitelift_ga_connections',
@@ -84,7 +98,8 @@ const STORAGE_KEYS = {
   AUTH_USER: 'sitelift_auth_user',
   USERS: 'sitelift_users',
   VERSION_STATE: 'sitelift_version_state',
-  SUBMITTED_PAGES: 'sitelift_submitted_pages'
+  SUBMITTED_PAGES: 'sitelift_submitted_pages',
+  COMPANY_PROFILE: 'sitelift_company_profile'
 };
 
 // Keys that are kept per-browser / in memory only and never written to the server.
@@ -742,6 +757,18 @@ class StorageService {
 
   public saveGlobalSettings(settings: GlobalSettings): void {
     this.set(STORAGE_KEYS.GLOBAL_SETTINGS, settings);
+  }
+
+  // Company / agency profile (used on reports)
+  public getCompanyProfile(): CompanyProfile {
+    const p = this.get<Partial<CompanyProfile>>(STORAGE_KEYS.COMPANY_PROFILE, initialCompanyProfile);
+    const merged: CompanyProfile = { ...initialCompanyProfile, ...(p && typeof p === 'object' ? p : {}) };
+    if (!/^#[0-9a-f]{6}$/i.test(merged.brandColor || '')) merged.brandColor = initialCompanyProfile.brandColor;
+    return merged;
+  }
+
+  public saveCompanyProfile(profile: CompanyProfile): void {
+    this.set(STORAGE_KEYS.COMPANY_PROFILE, { ...initialCompanyProfile, ...profile });
   }
 
   // Sync Jobs
