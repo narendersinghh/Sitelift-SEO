@@ -14,6 +14,12 @@ import {
   rankText,
   rankMove,
   tint,
+  visibleSections,
+  aiVisibilityCards,
+  brandedShare,
+  countChange,
+  AI_SECTION_MISSING,
+  KpiCard,
   Tone
 } from './reportShared';
 
@@ -40,6 +46,18 @@ const table = (head: string[], rows: string[][], numericFrom = 1) =>
     .join('')}</tbody></table></div>`;
 const cell = (main: string, sub?: string) => `<div class="main">${esc(main)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}`;
 const multiline = (t: string) => esc(t).replace(/\r?\n/g, '<br>');
+const kpiGrid = (cards: KpiCard[], cls = 'kpis') =>
+  `<div class="${cls}">${cards
+    .map(
+      k => `<div class="kpi"><div class="kpi-l">${esc(k.label)}</div><div class="kpi-v">${esc(k.value)}</div>${
+        k.delta ? `<div class="kpi-d ${toneCls(k.tone)}">${esc(k.delta)}</div>` : ''
+      }<div class="kpi-s">${esc(k.sub)}</div></div>`
+    )
+    .join('')}</div>`;
+const countCell = (cur: number, prev: number | null) => {
+  const c = countChange(cur, prev);
+  return `<div class="num">${fmt(cur)}</div><div class="sub">${prev === null ? 'prev n/a' : `${fmt(prev)} → <b class="${toneCls(c.tone)}">${esc(c.text)}</b>`}</div>`;
+};
 
 /* ------------------------------------------------------------------ */
 /* Section bodies                                                      */
@@ -181,6 +199,46 @@ const sectionBody = (id: ReportSectionId, r: MonthlyReport, color: string): stri
           position(p.after.position, p.before.position)
         ])
       )}`;
+    case 'aiVisibility': {
+      const a = s.aiVisibility;
+      if (!a) return note(AI_SECTION_MISSING, 'info');
+      const cards = aiVisibilityCards(r);
+      const share = brandedShare(r);
+      const b = a.branded;
+      const ref = a.referrals;
+      const overview = `<h3>AI Overviews and AI Mode (Google Search)</h3>${cards.overview.length ? kpiGrid(cards.overview, 'kpis k3') : ''}${note(a.aiOverview.note, 'info')}`;
+      const refTables =
+        ref.sources.length || ref.pages.length
+          ? `<div class="two even"><div><h3>Top assistants</h3>${table(
+              ['Assistant', 'Sessions', 'Key events'],
+              ref.sources.map(x => [cell(x.label, `${fmt(x.engagedSessions)} engaged`), change(x.sessions, x.prevSessions, 0, { pct: true }), `<div class="num">${fmt(x.keyEvents)}</div>`])
+            )}</div><div><h3>Top landing pages from AI</h3>${table(
+              ['Page', 'Sessions', 'Key events'],
+              ref.pages.map(x => [cell(x.path, x.topSource ? `mostly ${x.topSource}` : ''), change(x.sessions, x.prevSessions, 0, { pct: true }), `<div class="num">${fmt(x.keyEvents)}</div>`])
+            )}</div></div>`
+          : '';
+      const referrals = `<h3>Visits from AI assistants (Google Analytics)</h3>${cards.referrals.length ? kpiGrid(cards.referrals, 'kpis k3') : ''}${
+        ref.status === 'ok' && ref.sessions.cur ? `<p class="caption">${esc(ref.note)}</p>` : note(ref.note, 'info')
+      }${refTables}`;
+      const brandBox = (label: string, v: typeof b.branded, sh: number | null, psh: number | null) =>
+        `<div><div class="kpi-l">${esc(label)}</div><div class="kpi-v">${fmt(v.clicks)}</div><div class="kpi-s">${sh === null ? 'n/a' : `${fmt(sh, 0)}% of clicks`}${
+          sh !== null && psh !== null ? ` (${esc(signed(sh - psh, 1, ' pp'))})` : ''
+        }${v.prevClicks !== null ? `, <b class="${toneCls(toneOf(v.clicks - v.prevClicks))}">${signed(v.clicks - v.prevClicks)}</b> clicks` : ''}</div></div>`;
+      const brand = `<h3>Branded vs non-branded (Google classification)</h3>${
+        b.status === 'ok' && share
+          ? `<div class="split">${brandBox('Non-branded clicks', b.nonBranded, share.nonShare, share.prevNonShare)}${brandBox('Branded clicks', b.branded, share.share, share.prevShare)}</div><p class="caption">${esc(b.note)}</p>`
+          : note(b.note, 'info')
+      }`;
+      const surfaces = `<h3>Other Google surfaces</h3>${
+        a.searchTypes.length
+          ? `${note(a.searchTypesNote, 'info')}${table(
+              ['Surface', 'Clicks', 'Impressions'],
+              a.searchTypes.map(t => [cell(t.label), countCell(t.clicks, t.prevClicks), countCell(t.impressions, t.prevImpressions)])
+            )}`
+          : note(a.searchTypesNote, 'info')
+      }`;
+      return overview + referrals + brand + surfaces;
+    }
     case 'recommendations':
       return `<ol class="bullets">${s.recommendations.map(t => `<li>${esc(t)}</li>`).join('')}</ol>`;
     case 'appendix': {
@@ -205,7 +263,7 @@ export const buildReportHtml = (raw: MonthlyReport, website: Website, company: C
   const m = resolveMeta(report, website, company);
   const c = m.color;
   const s = report.snapshotData;
-  const order = report.config.sectionOrder.filter(id => report.config.sections[id]);
+  const order = visibleSections(report);
   const toc = order.map((id, i) => `<li><span>${i + 1}.</span> ${esc(sectionLabel(id))}</li>`).join('');
   const sections = order
     .map((id, i) => {
@@ -298,6 +356,8 @@ export const buildReportHtml = (raw: MonthlyReport, website: Website, company: C
   .pill { display: inline-block; font-size: 10px; font-weight: 700; border-radius: 999px; padding: 1px 8px; background: #f1f5f9; color: #475569; white-space: nowrap; }
   .pill.win { background: #d1fae5; color: #065f46; } .pill.loss { background: #ffe4e6; color: #9f1239; }
   .two { display: grid; grid-template-columns: 3fr 2fr; gap: 18px; }
+  .two.even { grid-template-columns: 1fr 1fr; }
+  .kpis.k3 { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: 6px; }
   .bars { display: grid; gap: 6px; }
   .bar { display: grid; grid-template-columns: 84px 1fr 70px; gap: 8px; align-items: center; font-size: 12px; }
   .bt { background: #f1f5f9; border-radius: 6px; height: 14px; overflow: hidden; display: block; }
@@ -313,8 +373,8 @@ export const buildReportHtml = (raw: MonthlyReport, website: Website, company: C
   @media (max-width: 640px) {
     .cover, .sec { padding: 22px 18px; border-radius: 12px; }
     .cover h1 { font-size: 28px; }
-    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .charts, .two, .split { grid-template-columns: 1fr; }
+    .kpis, .kpis.k3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .charts, .two, .two.even, .split { grid-template-columns: 1fr; }
     .cover-meta { grid-template-columns: 1fr; }
     .toc { columns: 1; }
     .doc { margin: 12px; }
@@ -405,6 +465,36 @@ export const buildReportCsv = (raw: MonthlyReport, website: Website): string => 
   ]);
   block('Optimization results', ['Page', 'Result', 'Sessions before', 'Sessions after', 'Clicks before', 'Clicks after', 'Position before', 'Position after'],
     s.pipelineWins.map(p => [p.path, p.outcomeLabel, p.before.sessions, p.after.sessions, p.before.clicks, p.after.clicks, p.before.position || null, p.after.position || null]));
+  const a = s.aiVisibility;
+  if (a) {
+    const o = a.aiOverview;
+    const ref = a.referrals;
+    const b = a.branded;
+    block('AI & search visibility', ['Metric', 'This period', 'Previous period', 'Note'], [
+      ['AI Overviews & AI Mode clicks', o.cur?.clicks ?? 'n/a', o.prev?.clicks ?? 'n/a', o.note],
+      ['AI Overviews & AI Mode impressions', o.cur?.impressions ?? 'n/a', o.prev?.impressions ?? 'n/a', ''],
+      ['AI Overviews & AI Mode CTR %', o.cur?.ctr ?? 'n/a', o.prev?.ctr ?? 'n/a', ''],
+      ['AI assistant sessions', ref.sessions.cur ?? 'n/a', ref.sessions.prev ?? 'n/a', ref.note],
+      ['AI assistant engaged sessions', ref.engagedSessions.cur ?? 'n/a', ref.engagedSessions.prev ?? 'n/a', ''],
+      ['AI assistant key events', ref.keyEvents.cur ?? 'n/a', ref.keyEvents.prev ?? 'n/a', ''],
+      ...(b.status === 'ok'
+        ? [
+            ['Branded clicks (Google classification)', b.branded.clicks, b.branded.prevClicks ?? 'n/a', b.note],
+            ['Non-branded clicks (Google classification)', b.nonBranded.clicks, b.nonBranded.prevClicks ?? 'n/a', '']
+          ]
+        : [['Branded vs non-branded (Google classification)', 'n/a', 'n/a', b.note]]),
+      ...(a.searchTypes.length
+        ? a.searchTypes.flatMap(t => [
+            [`${t.label} clicks`, t.clicks, t.prevClicks ?? 'n/a', ''],
+            [`${t.label} impressions`, t.impressions, t.prevImpressions ?? 'n/a', '']
+          ])
+        : [['Other Google surfaces', 'n/a', 'n/a', a.searchTypesNote]])
+    ]);
+    if (ref.sources.length)
+      block('AI assistants', ['Assistant', 'Sessions', 'Prev sessions', 'Engaged sessions', 'Key events'], ref.sources.map(x => [x.label, x.sessions, x.prevSessions, x.engagedSessions, x.keyEvents]));
+    if (ref.pages.length)
+      block('Landing pages from AI assistants', ['Page', 'Sessions', 'Prev sessions', 'Key events', 'Main assistant'], ref.pages.map(x => [x.path, x.sessions, x.prevSessions, x.keyEvents, x.topSource]));
+  }
   return '﻿' + out.map(r => r.map(csvCell).join(',')).join('\r\n');
 };
 

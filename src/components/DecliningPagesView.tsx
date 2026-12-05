@@ -22,6 +22,7 @@ import { storage } from '../services/storage';
 import { dataEndDate, rollingWindow, monthStart, monthEnd, today } from '../utils/dates';
 import { fmt, signed, ChangeCell, PositionCell, th, td } from './ui/metrics';
 import { Modal } from './ui/Modal';
+import { CapsuleTabs } from './ui/CapsuleTabs';
 
 const isYmd = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 /** Returns an error message for a date range, or '' when it is valid. */
@@ -191,7 +192,7 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
             {/* The windows the engine actually used (YoY / presets resolved), not the raw modal inputs. */}
             <div className="flex items-center gap-2 font-mono flex-wrap">
               <span className="text-slate-800">{summary.curStartStr} – {summary.curEndStr}</span>
-              <span className="text-slate-500 font-sans font-bold text-[10px] uppercase bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">vs</span>
+              <span className="inline-flex items-center whitespace-nowrap shrink-0 text-slate-500 font-sans font-bold text-[10px] uppercase bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">vs</span>
               <span className="text-blue-700 font-bold">{summary.prevStartStr} – {summary.prevEndStr}</span>
               {comparisonMode === 'yoy' && <span className="font-sans text-[10px] font-bold text-slate-500 uppercase">YoY</span>}
             </div>
@@ -408,9 +409,9 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
         <div className="p-4 bg-purple-50/70 border border-purple-200 rounded-2xl shadow-xs">
           <div className="text-xs font-bold text-purple-800 uppercase tracking-wider">Priority Distribution</div>
           <div className="text-xs font-bold text-slate-800 mt-2 flex items-center gap-1.5 flex-wrap">
-            <span className="text-rose-800 font-bold bg-rose-100 px-1.5 py-0.5 rounded">{summary.criticalCount} Crit</span>
-            <span className="text-amber-800 font-bold bg-amber-100 px-1.5 py-0.5 rounded">{summary.highCount} High</span>
-            <span className="text-blue-800 font-bold bg-blue-100 px-1.5 py-0.5 rounded">{summary.mediumCount} Med</span>
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-rose-800 font-bold bg-rose-100 px-1.5 py-0.5 rounded">{summary.criticalCount} Crit</span>
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-amber-800 font-bold bg-amber-100 px-1.5 py-0.5 rounded">{summary.highCount} High</span>
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-blue-800 font-bold bg-blue-100 px-1.5 py-0.5 rounded">{summary.mediumCount} Med</span>
           </div>
           <div className="text-xs text-purple-700/80 mt-1 font-medium">Ranked by Priority Score (0–100)</div>
         </div>
@@ -421,51 +422,17 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
         {/* Multi-Colored Priority Filter Strip */}
         <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-slate-100">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-slate-700">Urgency:</span>
-
-            <button
-              onClick={() => setPriorityFilter('all')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-                priorityFilter === 'all'
-                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border-slate-200'
-              }`}
-            >
-              All Priorities ({allDecliningPages.length})
-            </button>
-
-            <button
-              onClick={() => setPriorityFilter('critical')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-                priorityFilter === 'critical'
-                  ? 'bg-rose-600 text-white border-rose-700 shadow-xs ring-2 ring-rose-200'
-                  : 'bg-rose-50 text-rose-800 hover:bg-rose-100 border-rose-200'
-              }`}
-            >
-              Critical Drop ({summary.criticalCount})
-            </button>
-
-            <button
-              onClick={() => setPriorityFilter('high')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-                priorityFilter === 'high'
-                  ? 'bg-amber-600 text-white border-amber-700 shadow-xs ring-2 ring-amber-200'
-                  : 'bg-amber-50 text-amber-900 hover:bg-amber-100 border-amber-200'
-              }`}
-            >
-              High Drop ({summary.highCount})
-            </button>
-
-            <button
-              onClick={() => setPriorityFilter('medium')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-                priorityFilter === 'medium'
-                  ? 'bg-blue-600 text-white border-blue-700 shadow-xs ring-2 ring-blue-200'
-                  : 'bg-blue-50 text-blue-900 hover:bg-blue-100 border-blue-200'
-              }`}
-            >
-              Medium Drop ({summary.mediumCount})
-            </button>
+            <CapsuleTabs
+              label="Urgency:"
+              value={priorityFilter}
+              onChange={setPriorityFilter}
+              tabs={[
+                { id: 'all', label: 'All', count: allDecliningPages.length },
+                { id: 'critical', label: 'Critical', dotClassName: 'bg-rose-500', count: summary.criticalCount },
+                { id: 'high', label: 'High', dotClassName: 'bg-amber-500', count: summary.highCount },
+                { id: 'medium', label: 'Medium', dotClassName: 'bg-blue-500', count: summary.mediumCount }
+              ]}
+            />
           </div>
 
           <div className="text-xs font-bold text-slate-500">
@@ -678,7 +645,7 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
                 Previous
               </button>
 
-              <span className="px-3 py-1 bg-blue-50 border border-blue-200 rounded-lg text-blue-700 font-mono font-bold">
+              <span className="inline-flex items-center whitespace-nowrap shrink-0 px-3 py-1 bg-blue-50 border border-blue-200 rounded-lg text-blue-700 font-mono font-bold">
                 Page {currentPage} of {totalPages}
               </span>
 

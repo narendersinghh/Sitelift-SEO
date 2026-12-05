@@ -17,6 +17,7 @@ import { Website, Insight, InsightSeverity, InsightType } from '../types';
 import { storage } from '../services/storage';
 import { runInsightEngine } from '../services/insightEngine';
 import { addDays, currentMonth, today } from '../utils/dates';
+import { CapsuleTabs } from './ui/CapsuleTabs';
 
 interface InsightsViewProps {
   website: Website;
@@ -168,67 +169,18 @@ export const InsightsView: React.FC<InsightsViewProps> = ({ website, onNavigateT
       {/* Multi-Colored Filters Bar */}
       <div className="p-4 bg-white border border-slate-200 rounded-2xl flex flex-wrap items-center justify-between gap-3 shadow-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-bold text-slate-700">Severity:</span>
-          
-          {/* All */}
-          <button
-            onClick={() => setSeverityFilter('all')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-              severityFilter === 'all'
-                ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border-slate-200'
-            }`}
-          >
-            All Severities
-          </button>
-
-          {/* Critical - Red / Rose */}
-          <button
-            onClick={() => setSeverityFilter('critical')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-              severityFilter === 'critical'
-                ? 'bg-rose-600 text-white border-rose-700 shadow-xs ring-2 ring-rose-200'
-                : 'bg-rose-50 text-rose-800 hover:bg-rose-100 border-rose-200'
-            }`}
-          >
-            Critical
-          </button>
-
-          {/* High - Amber / Orange */}
-          <button
-            onClick={() => setSeverityFilter('high')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-              severityFilter === 'high'
-                ? 'bg-amber-600 text-white border-amber-700 shadow-xs ring-2 ring-amber-200'
-                : 'bg-amber-50 text-amber-900 hover:bg-amber-100 border-amber-200'
-            }`}
-          >
-            High
-          </button>
-
-          {/* Medium - Blue / Sky */}
-          <button
-            onClick={() => setSeverityFilter('medium')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-              severityFilter === 'medium'
-                ? 'bg-blue-600 text-white border-blue-700 shadow-xs ring-2 ring-blue-200'
-                : 'bg-blue-50 text-blue-900 hover:bg-blue-100 border-blue-200'
-            }`}
-          >
-            Medium
-          </button>
-
-          {/* Info - Purple / Indigo */}
-          <button
-            onClick={() => setSeverityFilter('info')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-              severityFilter === 'info'
-                ? 'bg-purple-600 text-white border-purple-700 shadow-xs ring-2 ring-purple-200'
-                : 'bg-purple-50 text-purple-900 hover:bg-purple-100 border-purple-200'
-            }`}
-          >
-            Info
-          </button>
+          <CapsuleTabs
+            label="Severity:"
+            value={severityFilter}
+            onChange={setSeverityFilter}
+            tabs={[
+              { id: 'all', label: 'All' },
+              { id: 'critical', label: 'Critical', dotClassName: 'bg-rose-500' },
+              { id: 'high', label: 'High', dotClassName: 'bg-amber-500' },
+              { id: 'medium', label: 'Medium', dotClassName: 'bg-blue-500' },
+              { id: 'info', label: 'Info', dotClassName: 'bg-purple-500' }
+            ]}
+          />
         </div>
 
         <div className="flex items-center gap-2">
@@ -267,7 +219,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({ website, onNavigateT
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className={`text-[10px] px-2.5 py-0.5 rounded-full uppercase font-bold tracking-wider border ${getSeverityPill(ins.severity)}`}>
+                      <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2.5 py-0.5 rounded-full uppercase font-bold tracking-wider border ${getSeverityPill(ins.severity)}`}>
                         {ins.severity}
                       </span>
                       <span className="text-xs font-semibold text-slate-600 capitalize">
@@ -351,7 +303,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({ website, onNavigateT
               Previous
             </button>
 
-            <span className="px-3 py-1 bg-white border border-slate-300 rounded-lg text-blue-700 font-mono font-bold shadow-xs">
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-3 py-1 bg-white border border-slate-300 rounded-lg text-blue-700 font-mono font-bold shadow-xs">
               Page {currentPage} of {totalPages}
             </span>
 

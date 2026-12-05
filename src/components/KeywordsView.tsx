@@ -28,6 +28,7 @@ import { checkKeywordRanks } from '../services/rankTracker';
 import { KeywordResearchModal } from './KeywordResearchModal';
 import { ALL_COUNTRIES, ALL_TIMEZONES } from '../data/geoConstants';
 import { Modal } from './ui/Modal';
+import { CapsuleTabs } from './ui/CapsuleTabs';
 
 /** Case- and whitespace-insensitive keyword text. */
 const normKeyword = (k: string) => k.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -399,7 +400,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
               <KeyRound className="w-5 h-5 text-blue-600" />
               Keyword Tracking
             </h1>
-            <span className="px-2.5 py-0.5 bg-slate-100 border border-slate-200 text-slate-700 rounded-full text-xs font-medium flex items-center gap-1.5">
+            <span className="whitespace-nowrap shrink-0 px-2.5 py-0.5 bg-slate-100 border border-slate-200 text-slate-700 rounded-full text-xs font-medium flex items-center gap-1.5">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
               Provider: {activeProviderName}
             </span>
@@ -495,7 +496,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
         >
           <div className="text-xs text-emerald-800 font-bold uppercase tracking-wider flex items-center justify-between">
             <span>Improved (↑)</span>
-            <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-200 text-emerald-900 font-bold">Gains</span>
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded bg-emerald-200 text-emerald-900 font-bold">Gains</span>
           </div>
           <div className="text-2xl font-extrabold text-emerald-900 mt-1">{rankGains ? `+${rankGains}` : '0'}</div>
           <div className="text-xs text-emerald-700 mt-0.5 font-semibold">Gained higher rank</div>
@@ -511,7 +512,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
         >
           <div className="text-xs text-rose-800 font-bold uppercase tracking-wider flex items-center justify-between">
             <span>Declined (↓)</span>
-            <span className="text-[10px] px-2 py-0.5 rounded bg-rose-200 text-rose-900 font-bold">Drops</span>
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded bg-rose-200 text-rose-900 font-bold">Drops</span>
           </div>
           <div className="text-2xl font-extrabold text-rose-900 mt-1">{rankDrops ? `−${rankDrops}` : '0'}</div>
           <div className="text-xs text-rose-700 mt-0.5 font-semibold">Dropped in SERP</div>
@@ -527,7 +528,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
         >
           <div className="text-xs text-cyan-800 font-bold uppercase tracking-wider flex items-center justify-between">
             <span>Stable (=)</span>
-            <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-200 text-cyan-900 font-bold">Neutral</span>
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded bg-cyan-200 text-cyan-900 font-bold">Neutral</span>
           </div>
           <div className="text-2xl font-extrabold text-cyan-950 mt-1">{rankStable}</div>
           <div className="text-xs text-cyan-700 mt-0.5 font-semibold">Position unchanged</div>
@@ -539,51 +540,17 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
         {/* Multi-Colored Rank Movement Pills */}
         <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-slate-100">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-slate-700">Rank Trend:</span>
-
-            <button
-              onClick={() => setRankTrendFilter('all')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-                rankTrendFilter === 'all'
-                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border-slate-200'
-              }`}
-            >
-              All Keywords ({activeKeywords.length})
-            </button>
-
-            <button
-              onClick={() => setRankTrendFilter('improved')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-                rankTrendFilter === 'improved'
-                  ? 'bg-emerald-600 text-white border-emerald-700 shadow-xs ring-2 ring-emerald-200'
-                  : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border-emerald-200'
-              }`}
-            >
-              ↑ Improved Gains ({rankGains})
-            </button>
-
-            <button
-              onClick={() => setRankTrendFilter('declined')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-                rankTrendFilter === 'declined'
-                  ? 'bg-rose-600 text-white border-rose-700 shadow-xs ring-2 ring-rose-200'
-                  : 'bg-rose-50 text-rose-800 hover:bg-rose-100 border-rose-200'
-              }`}
-            >
-              ↓ Declined Drops ({rankDrops})
-            </button>
-
-            <button
-              onClick={() => setRankTrendFilter('stable')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all border ${
-                rankTrendFilter === 'stable'
-                  ? 'bg-cyan-600 text-white border-cyan-700 shadow-xs ring-2 ring-cyan-200'
-                  : 'bg-cyan-50 text-cyan-800 hover:bg-cyan-100 border-cyan-200'
-              }`}
-            >
-              = Stable Positions ({rankStable})
-            </button>
+            <CapsuleTabs
+              label="Rank Trend:"
+              value={rankTrendFilter}
+              onChange={setRankTrendFilter}
+              tabs={[
+                { id: 'all', label: 'All Keywords', count: activeKeywords.length },
+                { id: 'improved', label: 'Improved', dotClassName: 'bg-emerald-500', count: rankGains },
+                { id: 'declined', label: 'Declined', dotClassName: 'bg-rose-500', count: rankDrops },
+                { id: 'stable', label: 'Stable', dotClassName: 'bg-cyan-500', count: rankStable }
+              ]}
+            />
           </div>
 
           <div className="text-xs font-bold text-slate-500">
@@ -689,7 +656,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       {selectedKeywordIds.size > 0 && (
         <div className="flex items-center justify-between p-3.5 bg-blue-50 border border-blue-200 rounded-2xl shadow-xs text-xs">
           <div className="flex items-center gap-2 text-blue-900 font-bold">
-            <span className="px-2 py-0.5 rounded-md bg-blue-600 text-white font-mono text-[11px]">
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-md bg-blue-600 text-white font-mono text-[11px]">
               {selectedKeywordIds.size}
             </span>
             <span>keyword{selectedKeywordIds.size > 1 ? 's' : ''} selected</span>
@@ -1102,7 +1069,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                   >
                     <span className="font-semibold text-slate-800 truncate">{query}</span>
                     {isTracked ? (
-                      <span className="text-[10px] text-blue-600 font-bold shrink-0 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">✓ Tracked</span>
+                      <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] text-blue-600 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">✓ Tracked</span>
                     ) : (
                       <button
                         onClick={() => handleImportGscQuery(query)}

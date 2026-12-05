@@ -1,7 +1,7 @@
 import { api } from './api';
 import { today } from '../utils/dates';
 import { storage } from './storage';
-import { Website, GaConnection, GscConnection, PageMetricDaily, GscQueryMetricDaily, SubmittedPageItem, SyncJob } from '../types';
+import { Website, GaConnection, GscConnection, PageMetricDaily, GscQueryMetricDaily, SubmittedPageItem, SyncJob, SearchExtras, AiReferralRow, SearchDaily, ExtraSearchType } from '../types';
 
 export interface GoogleStatus {
   mode: 'service_account' | 'oauth';
@@ -355,12 +355,130 @@ export async function syncWebsiteGoogleData(website: Website, days = 90): Promis
 
   result.errors.forEach(err => addJob(website.id, err.message.startsWith('GA4') ? 'ga4_daily_sync' : 'gsc_daily_sync', startedAt, 0, err.message));
   result.ok = result.errors.length === 0;
+
+  // AI & search visibility extras: best effort, never fails the main sync.
+  try {
+    await syncSearchExtras(website, days);
+  } catch {
+    /* ignored: shown on the AI & search visibility view on its next sync */
+  }
   const parts: string[] = [];
   if (siteUrl && !result.errors.some(e => e.message.startsWith('Search Console'))) parts.push(`${result.pages} pages and ${result.gscRows.toLocaleString()} Search Console rows`);
   if (propertyId && !result.errors.some(e => e.message.startsWith('GA4'))) parts.push(`${result.ga4Rows.toLocaleString()} GA4 rows`);
   result.summary = parts.length ? `Imported ${parts.join(' and ')} (last ${days} days).` : '';
   if (result.errors.length) result.summary = (result.summary ? result.summary + ' ' : '') + result.errors.map(e => e.message).join(' ');
   return result;
+}
+
+const EXTRA_TYPES: ExtraSearchType[] = ['discover', 'googleNews', 'news', 'image', 'video', 'webMultimodal'];
+const MAX_AI_REFERRAL_ROWS = 20000;
+
+/** Keep stored rows dated before the fetched window, replace everything inside it. */
+const mergeByDate = <T extends { date: string }>(stored: T[] | undefined, fresh: T[], from: string, to: string): T[] =>
+  [...(stored || []).filter(r => r.date < from || r.date > to), ...fresh].sort((a, b) => a.date.localeCompare(b.date));
+
+const dailyRows = (rows: any[]): SearchDaily[] =>
+  (rows || []).map(([date, clicks, impressions, position]) => {
+    const d: SearchDaily = { date: String(date), clicks: Number(clicks) || 0, impressions: Number(impressions) || 0 };
+    if (position !== null && position !== undefined && Number(position) > 0) d.position = Number(position);
+    return d;
+  });
+
+/**
+ * Fetch AI assistant referrals (GA4), extra Search Console search types and the branded split,
+ * and merge them into the stored SearchExtras (older history is kept; the fetched window is replaced).
+ * The user-imported aiOverview is never touched.
+ */
+export async function syncSearchExtras(website: Website, days = 90): Promise<{ ok: boolean; errors: string[] }> {
+  const gaConn = storage.getGaConnections()[website.id];
+  const gscConn = storage.getGscConnections()[website.id];
+  const siteUrl = gscConn?.siteUrl || website.gscSiteUrl || '';
+  const propertyId = cleanPropertyId(gaConn?.propertyId || website.gaPropertyId || '');
+  if (!siteUrl && !propertyId) return { ok: false, errors: ['Choose a Search Console property and/or GA4 property for this website first.'] };
+
+  let data: any;
+  try {
+    data = await api('google/extras', { body: { websiteId: website.id, siteUrl, propertyId, days } });
+  } catch (e: any) {
+    return { ok: false, errors: [e?.message || 'Could not reach Google.'] };
+  }
+  const from: string = data.startDate;
+  const to: string = data.endDate;
+  const prev = storage.getSearchExtras(website.id);
+  const errors: string[] = [];
+  const patch: Partial<SearchExtras> = { syncedAt: new Date().toISOString() };
+
+  // ---- GA4 AI assistant referrals ----
+  if (propertyId && data.aiReferrals) {
+    if (data.aiReferrals.error) {
+      patch.aiReferralsError = data.aiReferrals.error.message || 'GA4 request failed.';
+      errors.push('AI referrals (GA4): ' + patch.aiReferralsError);
+    } else {
+      const fresh: AiReferralRow[] = (data.aiReferrals.rows || []).map((r: any[]) => ({
+        date: String(r[0]),
+        source: String(r[1] || '(not set)'),
+        landingPage: String(r[2] || '/'),
+        sessions: Number(r[3]) || 0,
+        engagedSessions: Number(r[4]) || 0,
+        keyEvents: Number(r[5]) || 0
+      }));
+      const merged = mergeByDate(prev?.aiReferrals, fresh, from, to);
+      patch.aiReferrals = merged.length > MAX_AI_REFERRAL_ROWS ? merged.slice(merged.length - MAX_AI_REFERRAL_ROWS) : merged;
+      patch.aiReferralsError = undefined;
+    }
+  }
+
+  // ---- Search Console: extra search types + branded split ----
+  if (siteUrl && data.searchTypes) {
+    const types: Partial<Record<ExtraSearchType, SearchDaily[]>> = { ...(prev?.searchTypes || {}) };
+    EXTRA_TYPES.forEach(t => {
+      const rows = data.searchTypes[t];
+      if (Array.isArray(rows)) types[t] = mergeByDate(prev?.searchTypes?.[t], dailyRows(rows), from, to);
+    });
+    patch.searchTypes = types;
+    const typeErrors: any[] = data.searchTypesErrors || [];
+    if (typeErrors.length) {
+      const msgs = Array.from(new Set(typeErrors.map(e => e.message || 'Search Console request failed.')));
+      patch.searchTypesError = msgs.join(' ');
+      errors.push('Search types (Search Console): ' + patch.searchTypesError);
+    } else {
+      patch.searchTypesError = undefined;
+    }
+  }
+  if (siteUrl && data.branded) {
+    if (data.branded.error) {
+      patch.brandedError = data.branded.error.message || 'Search Console request failed.';
+      errors.push('Branded split (Search Console): ' + patch.brandedError);
+    } else {
+      const rows: any[] = data.branded.rows || [];
+      const pick = (cls: string) => dailyRows(rows.filter(r => r[1] === cls).map(r => [r[0], r[2], r[3], r[4]]));
+      const eligible = !!data.branded.eligible;
+      patch.branded = eligible
+        ? {
+            eligible: true,
+            branded: mergeByDate(prev?.branded?.branded, pick('BRANDED'), from, to),
+            nonBranded: mergeByDate(prev?.branded?.nonBranded, pick('NON_BRANDED'), from, to)
+          }
+        : { eligible: false, branded: prev?.branded?.branded || [], nonBranded: prev?.branded?.nonBranded || [] };
+      patch.brandedError = undefined;
+    }
+  }
+
+  // Coverage: earliest kept row, latest fetched day.
+  const firsts = [
+    patch.aiReferrals ?? prev?.aiReferrals,
+    ...Object.values(patch.searchTypes ?? prev?.searchTypes ?? {}),
+    (patch.branded ?? prev?.branded)?.branded,
+    (patch.branded ?? prev?.branded)?.nonBranded
+  ]
+    .map(list => list?.[0]?.date)
+    .filter((d): d is string => !!d);
+  const earliest = [from, prev?.startDate, ...firsts].filter((d): d is string => !!d).sort()[0];
+  patch.startDate = earliest;
+  patch.endDate = prev?.endDate && prev.endDate > to ? prev.endDate : to;
+
+  storage.saveSearchExtras(website.id, patch);
+  return { ok: errors.length === 0, errors };
 }
 
 function addJob(websiteId: string, jobType: SyncJob['jobType'], startedAt: string, records: number, error?: string) {

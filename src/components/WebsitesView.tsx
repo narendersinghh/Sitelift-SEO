@@ -268,7 +268,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                       <div className="flex items-center gap-2">
                         <h3 className="text-sm font-bold text-slate-900 truncate">{site.name}</h3>
                         {isActive && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200 font-bold tracking-wider uppercase shrink-0">
+                          <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200 font-bold tracking-wider uppercase shrink-0">
                             Active
                           </span>
                         )}
@@ -286,7 +286,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
-                    <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider ${
+                    <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider ${
                       site.status === 'active'
                         ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                         : 'bg-amber-100 text-amber-800 border border-amber-200'
@@ -338,7 +338,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   const ga = gaConns[site.id];
                   const gsc = gscConns[site.id];
                   const pill = (label: string, c?: { status?: string; lastSyncedAt?: string | null }, ok?: boolean) => (
-                    <span className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-bold border ${ok ? (c?.status === 'error' ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200') : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
+                    <span className={`whitespace-nowrap shrink-0 inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-bold border ${ok ? (c?.status === 'error' ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200') : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
                       <span className={`w-1.5 h-1.5 rounded-full ${ok ? (c?.status === 'error' ? 'bg-rose-500' : 'bg-emerald-500') : 'bg-slate-400'}`} />
                       {label}{ok ? (c?.status === 'error' ? ' · error' : '') : ' · not linked'}
                     </span>

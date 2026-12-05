@@ -100,8 +100,8 @@ export const UpdatesView: React.FC = () => {
           <div className="text-xs text-slate-500">{installed.installedAt ? `Installed ${when(installed.installedAt)}${installed.installedBy ? ` by ${installed.installedBy}` : ''}${installed.restoredFrom ? ' (restored from backup)' : ''}` : 'Not installed through the updater yet.'}</div>
         </div>
         <div className="flex flex-wrap gap-1.5 text-[11px] font-semibold">
-          <span className={`px-2 py-0.5 rounded-full border ${env.zip ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'}`}>PHP zip {env.zip ? 'OK' : 'missing'}</span>
-          <span className={`px-2 py-0.5 rounded-full border ${env.writable ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'}`}>Files {env.writable ? 'writable' : 'read-only'}</span>
+          <span className={`inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full border ${env.zip ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'}`}>PHP zip {env.zip ? 'OK' : 'missing'}</span>
+          <span className={`inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full border ${env.writable ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'}`}>Files {env.writable ? 'writable' : 'read-only'}</span>
         </div>
       </div>
 
@@ -163,8 +163,8 @@ export const UpdatesView: React.FC = () => {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${available ? 'bg-[#f5d708] text-black' : 'bg-emerald-100 text-emerald-800'}`}>{available ? 'Update available' : 'Up to date'}</span>
-                {latest.prerelease && <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Pre-release</span>}
+                <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${available ? 'bg-[#f5d708] text-black' : 'bg-emerald-100 text-emerald-800'}`}>{available ? 'Update available' : 'Up to date'}</span>
+                {latest.prerelease && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Pre-release</span>}
               </div>
               <div className="font-heading font-bold text-slate-900 mt-1.5 break-words">{latest.title}</div>
               <div className="text-xs text-slate-500 mt-0.5">

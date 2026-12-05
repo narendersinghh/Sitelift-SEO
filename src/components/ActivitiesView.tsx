@@ -29,6 +29,7 @@ import { generateMonthlyActivities, hasGeneratedActivitiesForMonth } from '../se
 import { today, addDays, monthStart, monthEnd, currentMonth } from '../utils/dates';
 import { th, td } from './ui/metrics';
 import { Modal } from './ui/Modal';
+import { CapsuleTabs } from './ui/CapsuleTabs';
 
 interface ActivitiesViewProps {
   website: Website;
@@ -492,24 +493,15 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
           </div>
 
           {/* View Toggle */}
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
-            <button
-              onClick={() => setViewMode('kanban')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${viewMode === 'kanban' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
-              title="Kanban Board View"
-            >
-              <Columns3 className="w-3.5 h-3.5" />
-              <span>Kanban Board</span>
-            </button>
-            <button
-              onClick={() => setViewMode('list')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${viewMode === 'list' ? 'bg-white text-blue-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
-              title="Compact List View"
-            >
-              <List className="w-3.5 h-3.5" />
-              <span>List View</span>
-            </button>
-          </div>
+          <CapsuleTabs
+            ariaLabel="Board layout"
+            value={viewMode}
+            onChange={setViewMode}
+            tabs={[
+              { id: 'kanban', label: 'Kanban Board', icon: Columns3, title: 'Kanban Board View' },
+              { id: 'list', label: 'List View', icon: List, title: 'Compact List View' }
+            ]}
+          />
         </div>
       </div>
 
@@ -549,12 +541,12 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 </span>
                 
                 {activePresetObj && activePreset !== 'custom' && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-200/80 text-blue-900 border border-blue-300/60">
+                  <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-200/80 text-blue-900 border border-blue-300/60">
                     {activePresetObj.label}
                   </span>
                 )}
                 {activePreset === 'custom' && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-teal-100 text-teal-900 border border-teal-300">
+                  <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-teal-100 text-teal-900 border border-teal-300">
                     Custom Range
                   </span>
                 )}
@@ -572,51 +564,17 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
         {/* Multi-Colored Priority & Type Sub-Filters */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-slate-700">Priority:</span>
-            
-            <button
-              onClick={() => setPriorityFilter('all')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all border ${
-                priorityFilter === 'all'
-                  ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border-slate-200'
-              }`}
-            >
-              All
-            </button>
-
-            <button
-              onClick={() => setPriorityFilter('critical')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all border ${
-                priorityFilter === 'critical'
-                  ? 'bg-rose-600 text-white border-rose-700 shadow-xs ring-2 ring-rose-200'
-                  : 'bg-rose-50 text-rose-800 hover:bg-rose-100 border-rose-200'
-              }`}
-            >
-              Critical
-            </button>
-
-            <button
-              onClick={() => setPriorityFilter('high')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all border ${
-                priorityFilter === 'high'
-                  ? 'bg-amber-600 text-white border-amber-700 shadow-xs ring-2 ring-amber-200'
-                  : 'bg-amber-50 text-amber-900 hover:bg-amber-100 border-amber-200'
-              }`}
-            >
-              High
-            </button>
-
-            <button
-              onClick={() => setPriorityFilter('medium')}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all border ${
-                priorityFilter === 'medium'
-                  ? 'bg-blue-600 text-white border-blue-700 shadow-xs ring-2 ring-blue-200'
-                  : 'bg-blue-50 text-blue-900 hover:bg-blue-100 border-blue-200'
-              }`}
-            >
-              Medium
-            </button>
+            <CapsuleTabs
+              label="Priority:"
+              value={priorityFilter}
+              onChange={setPriorityFilter}
+              tabs={[
+                { id: 'all', label: 'All' },
+                { id: 'critical', label: 'Critical', dotClassName: 'bg-rose-500' },
+                { id: 'high', label: 'High', dotClassName: 'bg-amber-500' },
+                { id: 'medium', label: 'Medium', dotClassName: 'bg-blue-500' }
+              ]}
+            />
 
             {/* Type Filter */}
             <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200 ml-1">
@@ -710,7 +668,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                           <div className="font-bold flex items-center gap-1.5">
                             <span>{preset.label}</span>
                             {preset.key === 'this_month' && (
-                              <span className={`text-[9px] px-1.5 py-0.2 rounded font-mono font-bold uppercase ${
+                              <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[9px] px-1.5 py-0.2 rounded font-mono font-bold uppercase ${
                                 isSelected ? 'bg-white/20 text-white' : 'bg-blue-100 text-blue-800'
                               }`}>
                                 Current
@@ -848,9 +806,9 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
 
             {/* Modal Footer: Live Preview Summary + Actions */}
             <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between flex-wrap gap-3">
-              <div className="flex items-center gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
                 <span className="font-bold text-slate-700">Preview:</span>
-                <span className="font-mono text-blue-900 font-bold bg-white px-2.5 py-1 rounded-lg border border-slate-200">
+                <span className="inline-flex items-center whitespace-nowrap shrink-0 font-mono text-blue-900 font-bold bg-white px-2.5 py-1 rounded-lg border border-slate-200">
                   {tempPreset === 'all'
                     ? 'All Time'
                     : `${formatDateDisplay(tempStartDate)} → ${formatDateDisplay(tempEndDate)}`}
@@ -973,7 +931,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                   <div className={`px-2.5 py-1 rounded-lg text-xs font-bold uppercase tracking-wider border ${col.headerColor}`}>
                     {col.title}
                   </div>
-                  <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700 font-bold shadow-xs">
+                  <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2.5 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700 font-bold shadow-xs">
                     {colActivities.length}
                   </span>
                 </div>
@@ -990,7 +948,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                         className="p-4 bg-white border border-slate-200 hover:border-slate-300 rounded-xl shadow-xs space-y-2.5 transition-all text-xs"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <span className={`text-[10px] px-2 py-0.5 rounded-full uppercase font-bold tracking-wider ${
+                          <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded-full uppercase font-bold tracking-wider ${
                             act.priority === 'critical'
                               ? 'bg-rose-100 text-rose-800 border border-rose-200'
                               : act.priority === 'high'

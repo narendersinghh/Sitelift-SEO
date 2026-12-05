@@ -1,7 +1,11 @@
 import { NavTab } from '../types';
 
-export const TAB_TO_SLUG: Record<NavTab, string> = {
+/** Every routable screen: the shared NavTab ids plus screens registered only in the router. */
+export type AppTab = NavTab | 'ai_visibility';
+
+export const TAB_TO_SLUG: Record<AppTab, string> = {
   dashboard: 'dashboard',
+  ai_visibility: 'ai-visibility',
   declining_pages: 'declining-pages',
   optimization_pipeline: 'optimization-pipeline',
   all_pages: 'all-pages',
@@ -20,8 +24,10 @@ export const TAB_TO_SLUG: Record<NavTab, string> = {
   installer: 'installer',
 };
 
-export const SLUG_TO_TAB: Record<string, NavTab> = {
+export const SLUG_TO_TAB: Record<string, AppTab> = {
   dashboard: 'dashboard',
+  'ai-visibility': 'ai_visibility',
+  'ai_visibility': 'ai_visibility',
   'declining-pages': 'declining_pages',
   'declining_pages': 'declining_pages',
   'optimization-pipeline': 'optimization_pipeline',
@@ -53,7 +59,7 @@ export const SLUG_TO_TAB: Record<string, NavTab> = {
  * Extracts the current active tab and optional site ID from browser URL
  * (supports hash routes like `#/declining-pages`, path routes like `/declining-pages`, or query params `?tab=declining-pages`).
  */
-export function getCurrentRoute(): { tab: NavTab; siteId?: string } {
+export function getCurrentRoute(): { tab: AppTab; siteId?: string } {
   if (typeof window === 'undefined') {
     return { tab: 'dashboard' };
   }
@@ -98,7 +104,7 @@ export function getCurrentRoute(): { tab: NavTab; siteId?: string } {
  * Updates the browser URL to reflect the currently viewed tab and active website.
  * Uses Hash routing to guarantee zero 404 errors on Apache, Nginx, cPanel, and shared hosting.
  */
-export function navigateToRoute(tab: NavTab, siteId?: string, replace = false): void {
+export function navigateToRoute(tab: AppTab, siteId?: string, replace = false): void {
   if (typeof window === 'undefined') return;
 
   const slug = TAB_TO_SLUG[tab] || 'dashboard';

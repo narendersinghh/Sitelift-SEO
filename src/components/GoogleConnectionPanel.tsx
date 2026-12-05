@@ -207,7 +207,7 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
           <p className="text-xs text-slate-500 mt-1">One connection for all your websites. Credentials are stored on your server only and never shown in the browser.</p>
         </div>
         {status && (
-          <span className={`self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold ${status.connected ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>
+          <span className={`whitespace-nowrap shrink-0 self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold ${status.connected ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>
             <span className={`w-2 h-2 rounded-full ${status.connected ? 'bg-emerald-500' : 'bg-amber-500'}`} />
             {status.connected ? `Connected · ${activeIdentity}` : 'Not connected'}
           </span>
@@ -231,8 +231,8 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
               <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
                 <m.icon className={`w-4 h-4 ${tab === m.id ? 'text-blue-600' : 'text-slate-500'}`} />
                 {m.title}
-                {m.badge && <span className="ml-auto text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-accent text-black font-bold">{m.badge}</span>}
-                {status?.mode === m.id && status.connected && <span className="ml-auto text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">In use</span>}
+                {m.badge && <span className="inline-flex items-center whitespace-nowrap shrink-0 ml-auto text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-accent text-black font-bold">{m.badge}</span>}
+                {status?.mode === m.id && status.connected && <span className="inline-flex items-center whitespace-nowrap shrink-0 ml-auto text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">In use</span>}
               </div>
               <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">{m.desc}</p>
             </button>

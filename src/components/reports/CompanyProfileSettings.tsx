@@ -209,7 +209,7 @@ export const CompanyProfileSettings: React.FC<{
                 <div className="text-xs font-bold text-slate-900 truncate">{value.name || 'Company name'}</div>
                 {contact.length > 0 && <div className="text-[10px] text-slate-500 break-words">{contact.join(' · ')}</div>}
               </div>
-              <span className="text-[10px] font-bold rounded-full px-2.5 py-1 whitespace-nowrap" style={{ background: tint(color, 0.9), color }}>
+              <span className="text-[10px] font-bold rounded-full px-2.5 py-1 whitespace-nowrap shrink-0" style={{ background: tint(color, 0.9), color }}>
                 Month 2026
               </span>
             </div>
