@@ -30,6 +30,63 @@ export interface AiReportSummaryParams {
  * Raw metrics, positions, and logs remain 100% computed from GA4, GSC, and Bright Data APIs.
  */
 export class AiService {
+  /** Send one prompt to the configured provider and return the text response. */
+  public async callModel(aiConfig: any, system: string, prompt: string): Promise<string> {
+    const key = (aiConfig.apiKey || '').trim();
+    const temperature = aiConfig.temperature ?? 0.7;
+    const fail = async (name: string, res: Response) => {
+      let detail = '';
+      try {
+        const d = await res.json();
+        detail = d?.error?.message || d?.message || '';
+      } catch {
+        /* ignore */
+      }
+      throw new Error(`${name} returned HTTP ${res.status}${detail ? ': ' + detail : ''}`);
+    };
+    if (aiConfig.provider === 'gemini') {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${aiConfig.model || 'gemini-2.5-flash'}:generateContent?key=${encodeURIComponent(key)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature } })
+      });
+      if (!res.ok) await fail('Gemini', res);
+      const data = await res.json();
+      return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    }
+    if (aiConfig.provider === 'anthropic') {
+      const res = await fetch(aiConfig.customEndpoint?.trim() || 'https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+        body: JSON.stringify({ model: aiConfig.model || 'claude-sonnet-5-5', max_tokens: 2000, system, messages: [{ role: 'user', content: prompt }], temperature })
+      });
+      if (!res.ok) await fail('Anthropic', res);
+      const data = await res.json();
+      return (data.content || []).map((c: any) => c.text || '').join('');
+    }
+    const isOpenRouter = aiConfig.provider === 'openrouter';
+    const endpoint = aiConfig.customEndpoint?.trim() || (isOpenRouter ? 'https://openrouter.ai/api/v1/chat/completions' : 'https://api.openai.com/v1/chat/completions');
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` };
+    if (isOpenRouter) {
+      headers['HTTP-Referer'] = window.location.origin;
+      headers['X-Title'] = 'Sitelift SEO';
+    }
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: aiConfig.model || (isOpenRouter ? 'openai/gpt-4o-mini' : 'gpt-4o-mini'), messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }], temperature })
+    });
+    if (!res.ok) await fail(isOpenRouter ? 'OpenRouter' : 'OpenAI', res);
+    const data = await res.json();
+    return data.choices?.[0]?.message?.content || '';
+  }
+
+  public async testConnection(aiConfig: any): Promise<string> {
+    if (!(aiConfig.apiKey || '').trim()) throw new Error('Enter an API key first.');
+    const text = await this.callModel(aiConfig, 'Reply with a short confirmation.', 'Reply exactly with: Sitelift AI connection OK');
+    return text.trim() || 'Connected (empty response).';
+  }
+
   /**
    * Generates AI-assisted Action Items for the Monthly Activity Board based on real GA4/GSC decline data.
    */
@@ -88,73 +145,10 @@ Respond in strict JSON format:
 ]`;
 
     try {
-      let responseText = '';
-
-      if (aiConfig.provider === 'gemini') {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${aiConfig.model || 'gemini-2.5-flash'}:generateContent?key=${aiConfig.apiKey.trim()}`;
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: aiConfig.temperature || 0.7,
-              responseMimeType: 'application/json'
-            }
-          })
-        });
-
-        if (!res.ok) throw new Error(`Gemini API returned status ${res.status}`);
-        const data = await res.json();
-        responseText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      } else if (aiConfig.provider === 'openrouter') {
-        const endpoint = aiConfig.customEndpoint?.trim() || 'https://openrouter.ai/api/v1/chat/completions';
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${aiConfig.apiKey.trim()}`,
-            'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : 'https://sitelift.local',
-            'X-Title': 'Sitelift SEO Platform'
-          },
-          body: JSON.stringify({
-            model: aiConfig.model || 'openai/gpt-4o-mini',
-            messages: [
-              { role: 'system', content: 'You are an expert SEO strategist. Output only JSON array.' },
-              { role: 'user', content: prompt }
-            ],
-            temperature: aiConfig.temperature || 0.7
-          })
-        });
-
-        if (!res.ok) throw new Error(`OpenRouter API returned status ${res.status}`);
-        const data = await res.json();
-        responseText = data.choices?.[0]?.message?.content || '';
-      } else if (aiConfig.provider === 'openai' || aiConfig.provider === 'custom') {
-        const endpoint = aiConfig.customEndpoint?.trim() || 'https://api.openai.com/v1/chat/completions';
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${aiConfig.apiKey.trim()}`
-          },
-          body: JSON.stringify({
-            model: aiConfig.model || 'gpt-4o-mini',
-            messages: [
-              { role: 'system', content: 'You are an expert SEO strategist. Output only JSON array.' },
-              { role: 'user', content: prompt }
-            ],
-            temperature: aiConfig.temperature || 0.7
-          })
-        });
-
-        if (!res.ok) throw new Error(`OpenAI API returned status ${res.status}`);
-        const data = await res.json();
-        responseText = data.choices?.[0]?.message?.content || '';
-      }
+      const responseText = await this.callModel(aiConfig, 'You are an expert SEO strategist. Output only JSON.', prompt);
 
       // Parse JSON output
-      const cleanJson = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
+      const cleanJson = responseText.replace(/^[^\[{]*/, '').replace(/```json/g, '').replace(/```/g, '').trim();
       const parsed = JSON.parse(cleanJson);
 
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -220,72 +214,9 @@ Respond in strict JSON format:
 }`;
 
     try {
-      let responseText = '';
+      const responseText = await this.callModel(aiConfig, 'You are an expert SEO strategist. Output only JSON.', prompt);
 
-      if (aiConfig.provider === 'gemini') {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${aiConfig.model || 'gemini-2.5-flash'}:generateContent?key=${aiConfig.apiKey.trim()}`;
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: aiConfig.temperature || 0.7,
-              responseMimeType: 'application/json'
-            }
-          })
-        });
-
-        if (!res.ok) throw new Error(`Gemini API returned status ${res.status}`);
-        const data = await res.json();
-        responseText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      } else if (aiConfig.provider === 'openrouter') {
-        const endpoint = aiConfig.customEndpoint?.trim() || 'https://openrouter.ai/api/v1/chat/completions';
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${aiConfig.apiKey.trim()}`,
-            'HTTP-Referer': typeof window !== 'undefined' ? window.location.origin : 'https://sitelift.local',
-            'X-Title': 'Sitelift SEO Platform'
-          },
-          body: JSON.stringify({
-            model: aiConfig.model || 'openai/gpt-4o-mini',
-            messages: [
-              { role: 'system', content: 'You are an executive SEO reporting agent. Output only JSON object.' },
-              { role: 'user', content: prompt }
-            ],
-            temperature: aiConfig.temperature || 0.7
-          })
-        });
-
-        if (!res.ok) throw new Error(`OpenRouter API returned status ${res.status}`);
-        const data = await res.json();
-        responseText = data.choices?.[0]?.message?.content || '';
-      } else if (aiConfig.provider === 'openai' || aiConfig.provider === 'custom') {
-        const endpoint = aiConfig.customEndpoint?.trim() || 'https://api.openai.com/v1/chat/completions';
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${aiConfig.apiKey.trim()}`
-          },
-          body: JSON.stringify({
-            model: aiConfig.model || 'gpt-4o-mini',
-            messages: [
-              { role: 'system', content: 'You are an executive SEO reporting agent. Output only JSON object.' },
-              { role: 'user', content: prompt }
-            ],
-            temperature: aiConfig.temperature || 0.7
-          })
-        });
-
-        if (!res.ok) throw new Error(`OpenAI API returned status ${res.status}`);
-        const data = await res.json();
-        responseText = data.choices?.[0]?.message?.content || '';
-      }
-
-      const cleanJson = responseText.replace(/```json/g, '').replace(/```/g, '').trim();
+      const cleanJson = responseText.replace(/^[^\[{]*/, '').replace(/```json/g, '').replace(/```/g, '').trim();
       const parsed = JSON.parse(cleanJson);
 
       if (parsed.executiveSummary && Array.isArray(parsed.recommendations)) {

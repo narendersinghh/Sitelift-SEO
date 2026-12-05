@@ -24,6 +24,7 @@ import {
 import { Website, Activity, ActivityStatus, ActivityType, EffortLevel, ImpactLevel } from '../types';
 import { storage } from '../services/storage';
 import { generateMonthlyActivities } from '../services/activityGenerator';
+import { today, addDays, monthStart, monthEnd, currentMonth } from '../utils/dates';
 
 interface ActivitiesViewProps {
   website: Website;
@@ -42,20 +43,20 @@ type PresetKey =
   | 'custom';
 
 export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
-  // Primary Date Range Filter State (Defaults to Current Month: August 2026)
+  // Primary Date Range Filter State (defaults to the current month)
   const [activePreset, setActivePreset] = useState<PresetKey>('this_month');
-  const [startDate, setStartDate] = useState<string>('2026-08-01');
-  const [endDate, setEndDate] = useState<string>('2026-08-31');
+  const [startDate, setStartDate] = useState<string>(() => monthStart(0));
+  const [endDate, setEndDate] = useState<string>(() => monthEnd(0));
   const [showCalendarModal, setShowCalendarModal] = useState<boolean>(false);
 
   // Temporary state for the Pop-up Calendar Modal
   const [tempPreset, setTempPreset] = useState<PresetKey>('this_month');
-  const [tempStartDate, setTempStartDate] = useState<string>('2026-08-01');
-  const [tempEndDate, setTempEndDate] = useState<string>('2026-08-31');
+  const [tempStartDate, setTempStartDate] = useState<string>(() => monthStart(0));
+  const [tempEndDate, setTempEndDate] = useState<string>(() => monthEnd(0));
   
-  // Calendar month navigator inside modal (0-indexed month, 7 = August)
-  const [calendarViewYear, setCalendarViewYear] = useState<number>(2026);
-  const [calendarViewMonth, setCalendarViewMonth] = useState<number>(7); // 7 = August
+  // Calendar month navigator inside modal (0-indexed month)
+  const [calendarViewYear, setCalendarViewYear] = useState<number>(() => new Date().getFullYear());
+  const [calendarViewMonth, setCalendarViewMonth] = useState<number>(() => new Date().getMonth());
   const [rangeSelectionStep, setRangeSelectionStep] = useState<'start' | 'end'>('start');
 
   // Secondary Filters
@@ -78,20 +79,23 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
   const [effort, setEffort] = useState<EffortLevel>('medium');
   const [impact, setImpact] = useState<ImpactLevel>('high');
   const [assignedUser, setAssignedUser] = useState('SEO Strategist');
-  const [dueDate, setDueDate] = useState('2026-08-28');
+  const [dueDate, setDueDate] = useState(() => addDays(today(), 7));
   const [relatedUrl, setRelatedUrl] = useState(`https://${website.domain}/`);
   const [relatedKeyword, setRelatedKeyword] = useState('');
 
-  // Preset Auto-fill definitions based on 2026-08-23 current date
+  // Preset ranges relative to today
+  const tdy = today();
+  const qStartMonth = Math.floor(new Date().getMonth() / 3) * 3 - new Date().getMonth();
+  const fmt = (a: string, b: string) => `${new Date(a + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${new Date(b + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
   const PRESETS: { key: PresetKey; label: string; start: string; end: string; desc: string }[] = [
-    { key: 'this_month', label: 'This Month', start: '2026-08-01', end: '2026-08-31', desc: 'August 1 – 31, 2026' },
-    { key: 'last_month', label: 'Last Month', start: '2026-07-01', end: '2026-07-31', desc: 'July 1 – 31, 2026' },
-    { key: 'next_month', label: 'Next Month', start: '2026-09-01', end: '2026-09-30', desc: 'September 1 – 30, 2026' },
-    { key: 'last_30_days', label: 'Last 30 Days', start: '2026-07-25', end: '2026-08-23', desc: 'Past 30 calendar days' },
-    { key: 'last_60_days', label: 'Last 60 Days', start: '2026-06-25', end: '2026-08-23', desc: 'Past 60 calendar days' },
-    { key: 'last_90_days', label: 'Last 90 Days', start: '2026-05-26', end: '2026-08-23', desc: 'Past 90 calendar days' },
-    { key: 'this_quarter', label: 'This Quarter (Q3)', start: '2026-07-01', end: '2026-09-30', desc: 'Q3 2026 (Jul – Sep)' },
-    { key: 'year_to_date', label: 'Year to Date', start: '2026-01-01', end: '2026-08-23', desc: 'Jan 1 – Aug 23, 2026' },
+    { key: 'this_month', label: 'This Month', start: monthStart(0), end: monthEnd(0), desc: fmt(monthStart(0), monthEnd(0)) },
+    { key: 'last_month', label: 'Last Month', start: monthStart(-1), end: monthEnd(-1), desc: fmt(monthStart(-1), monthEnd(-1)) },
+    { key: 'next_month', label: 'Next Month', start: monthStart(1), end: monthEnd(1), desc: fmt(monthStart(1), monthEnd(1)) },
+    { key: 'last_30_days', label: 'Last 30 Days', start: addDays(tdy, -29), end: tdy, desc: 'Past 30 calendar days' },
+    { key: 'last_60_days', label: 'Last 60 Days', start: addDays(tdy, -59), end: tdy, desc: 'Past 60 calendar days' },
+    { key: 'last_90_days', label: 'Last 90 Days', start: addDays(tdy, -89), end: tdy, desc: 'Past 90 calendar days' },
+    { key: 'this_quarter', label: 'This Quarter', start: monthStart(qStartMonth), end: monthEnd(qStartMonth + 2), desc: fmt(monthStart(qStartMonth), monthEnd(qStartMonth + 2)) },
+    { key: 'year_to_date', label: 'Year to Date', start: `${tdy.slice(0, 4)}-01-01`, end: tdy, desc: fmt(`${tdy.slice(0, 4)}-01-01`, tdy) },
     { key: 'all', label: 'All Time (Full History)', start: '2020-01-01', end: '2030-12-31', desc: 'All past & future tasks' },
   ];
 
@@ -154,8 +158,8 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
     setTempPreset(thisMonthPreset.key);
     setTempStartDate(thisMonthPreset.start);
     setTempEndDate(thisMonthPreset.end);
-    setCalendarViewYear(2026);
-    setCalendarViewMonth(7);
+    setCalendarViewYear(new Date().getFullYear());
+    setCalendarViewMonth(new Date().getMonth());
   };
 
   const handleEditClick = (act: Activity) => {
@@ -194,7 +198,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
 
   const handleGenerate = () => {
     setIsGenerating(true);
-    const targetMonth = startDate ? startDate.slice(0, 7) : '2026-08';
+    const targetMonth = startDate ? startDate.slice(0, 7) : currentMonth();
     setTimeout(() => {
       generateMonthlyActivities(website.id, targetMonth);
       setIsGenerating(false);
@@ -701,7 +705,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                       const isStart = dateStr === tempStartDate;
                       const isEnd = dateStr === tempEndDate;
                       const inRange = tempStartDate && tempEndDate && dateStr >= tempStartDate && dateStr <= tempEndDate;
-                      const isToday = dateStr === '2026-08-23';
+                      const isToday = dateStr === tdy;
 
                       let cellClass = 'bg-slate-50 text-slate-700 hover:bg-blue-100 hover:text-blue-900';
                       if (isStart || isEnd) {
@@ -1035,7 +1039,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 <label className="block text-slate-700 font-bold mb-1">Task Title</label>
                 <input
                   type="text"
-                  placeholder="e.g. Refresh pillar blog post with 2026 framework"
+                  placeholder="e.g. Refresh pillar blog post with updated framework"
                   value={title}
                   onChange={e => setTitle(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"

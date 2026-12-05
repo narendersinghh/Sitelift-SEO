@@ -1,27 +1,9 @@
-import React, { useState } from 'react';
-import {
-  CheckCircle2,
-  AlertTriangle,
-  AlertCircle,
-  RefreshCw,
-  Globe,
-  ShieldCheck,
-  Zap,
-  Check,
-  Mail,
-  ExternalLink,
-  Key,
-  ChevronDown,
-  ChevronUp,
-  BookOpen,
-  Info,
-  Clock,
-  Sparkles
-} from 'lucide-react';
-import { Website, GaConnection, GscConnection, PageMetricDaily, GscQueryMetricDaily, SubmittedPageItem } from '../types';
+import React, { useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, AlertCircle, RefreshCw, Loader2, Settings as SettingsIcon, Sparkles, Search, BarChart3, Clock, Database, ExternalLink } from 'lucide-react';
+import { Website, GaConnection, GscConnection } from '../types';
 import { storage } from '../services/storage';
-import { GoogleTokenModal } from './GoogleTokenModal';
-import { GoogleSetupGuide } from './GoogleSetupGuide';
+import { googleApi, GoogleStatus, GooglePropertiesResult, GoogleApiError, cleanPropertyId, syncWebsiteGoogleData } from '../services/google';
+import { CopyButton, ErrorNote } from './GoogleConnectionPanel';
 
 interface ConnectionsViewProps {
   website: Website;
@@ -29,1085 +11,397 @@ interface ConnectionsViewProps {
   onNavigateToSettings?: () => void;
 }
 
+type TestState = { loading?: boolean; ok?: boolean; message?: string; error?: GoogleApiError | null };
+const MANUAL = '__manual__';
+
+const timeAgo = (iso?: string | null) => {
+  if (!iso) return 'never';
+  const diff = Date.now() - new Date(iso).getTime();
+  if (isNaN(diff)) return 'never';
+  const m = Math.round(diff / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 48) return `${h} h ago`;
+  return new Date(iso).toLocaleDateString();
+};
+
 export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRefresh, onNavigateToSettings }) => {
-  const settings = storage.getSettings();
-  const gaConnections = storage.getGaConnections();
-  const gscConnections = storage.getGscConnections();
+  const savedGa = storage.getGaConnections()[website.id];
+  const savedGsc = storage.getGscConnections()[website.id];
 
-  // Local state for connections so that tests immediately reflect in the UI without stale state
-  const [currentGaState, setCurrentGaState] = useState<GaConnection | undefined>(gaConnections[website.id]);
-  const [currentGscState, setCurrentGscState] = useState<GscConnection | undefined>(gscConnections[website.id]);
+  const [status, setStatus] = useState<GoogleStatus | null>(googleApi.cachedStatus());
+  const [statusError, setStatusError] = useState('');
+  const [props, setProps] = useState<GooglePropertiesResult | null>(null);
+  const [loadingProps, setLoadingProps] = useState(false);
+  const [propsError, setPropsError] = useState('');
 
-  // App-Wide Global Google Account from Settings - All projects use this single account
-  const globalAccountEmail = settings.googleConnectedAccount?.email || '';
-  const isGlobalConnected = settings.googleConnectedAccount?.status === 'connected';
-  const activeAccessToken = settings.googleConnectedAccount?.accessToken || '';
-  const activeServiceAccount = settings.googleServiceAccountJson || '';
+  const [gscValue, setGscValue] = useState(savedGsc?.siteUrl || website.gscSiteUrl || '');
+  const [gaValue, setGaValue] = useState(cleanPropertyId(savedGa?.propertyId || website.gaPropertyId || ''));
+  const [gscManual, setGscManual] = useState(false);
+  const [gaManual, setGaManual] = useState(false);
+  const [gscTest, setGscTest] = useState<TestState>({});
+  const [gaTest, setGaTest] = useState<TestState>({});
+  const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<{ ok: boolean; text: string; errors: GoogleApiError[] } | null>(null);
+  const [, force] = useState(0);
 
-  // Connection inputs
-  const [gaPropertyId, setGaPropertyId] = useState(
-    currentGaState?.propertyId ||
-    (website.gaPropertyId ? website.gaPropertyId : (website.domain ? `properties/${Math.abs(website.domain.split('').reduce((a, b) => ((a << 5) - a) + b.charCodeAt(0), 0)).toString().slice(0, 9)}` : 'properties/381928371'))
-  );
-  const [gscSiteUrl, setGscSiteUrl] = useState(
-    currentGscState?.siteUrl ||
-    (website.gscSiteUrl ? website.gscSiteUrl : `sc-domain:${website.domain}`)
-  );
-
-  const [showTokenModal, setShowTokenModal] = useState(false);
-  const [gaTestResult, setGaTestResult] = useState<{ success: boolean; message: string; verified?: boolean; propertyName?: string } | null>(null);
-  const [gscTestResult, setGscTestResult] = useState<{ success: boolean; message: string; verified?: boolean; sitesFoundCount?: number } | null>(null);
-
-  // UI state
-  const [isTestingGa, setIsTestingGa] = useState(false);
-  const [isTestingGsc, setIsTestingGsc] = useState(false);
-  const [isAutoDetecting, setIsAutoDetecting] = useState(false);
-  const [isSyncingNow, setIsSyncingNow] = useState(false);
-  const [savedMessage, setSavedMessage] = useState('');
-  const [errorMessage, setErrorMessage] = useState('');
-  const [showDelegationHelp, setShowDelegationHelp] = useState(false);
-  const [showHelpGuide, setShowHelpGuide] = useState(false);
-
-  const showToast = (msg: string, isError = false) => {
-    if (isError) {
-      setErrorMessage(msg);
-      setTimeout(() => setErrorMessage(''), 4500);
-    } else {
-      setSavedMessage(msg);
-      setTimeout(() => setSavedMessage(''), 3500);
-    }
-  };
-
-  // Helper to sanitize any error message and avoid confusing fallback strings
-  const sanitizeErrorMessage = (raw: string | undefined, defaultText: string) => {
-    if (!raw) return defaultText;
-    if (raw.includes('Sitelift API Endpoint')) {
-      return 'Google API check failed. Please ensure your Global Google Account is connected with valid credentials in Settings.';
-    }
-    return raw;
-  };
-
-  // Google OAuth 2.0 interactive trigger via GIS Token Client
-  const handleInteractiveGoogleAuth = () => {
-    const clientId = settings.googleClientId?.trim();
-    if ((window as any).google?.accounts?.oauth2 && clientId) {
-      try {
-        const client = (window as any).google.accounts.oauth2.initTokenClient({
-          client_id: clientId,
-          scope: 'https://www.googleapis.com/auth/analytics.readonly https://www.googleapis.com/auth/webmasters.readonly email',
-          callback: async (tokenResponse: any) => {
-            if (tokenResponse?.access_token) {
-              const token = tokenResponse.access_token;
-              let detectedEmail = globalAccountEmail;
-              try {
-                const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-                  headers: { Authorization: `Bearer ${token}` }
-                });
-                if (userRes.ok) {
-                  const userData = await userRes.json();
-                  if (userData?.email) detectedEmail = userData.email;
-                }
-              } catch (err) {
-                console.warn('Could not fetch userinfo:', err);
-              }
-
-              const currentGlobal = settings.googleConnectedAccount || {
-                email: detectedEmail || '',
-                connectedAt: new Date().toISOString(),
-                status: 'connected' as const,
-                scopes: []
-              };
-              const updated = {
-                ...currentGlobal,
-                email: detectedEmail || currentGlobal.email,
-                accessToken: token,
-                status: 'connected' as const
-              };
-              storage.saveSettings({ ...settings, googleConnectedAccount: updated });
-              showToast(detectedEmail ? `Google OAuth token acquired for ${detectedEmail}! Live API connection ready.` : 'Google OAuth token acquired successfully! Live API connection ready.');
-              onRefresh();
-            } else if (tokenResponse?.error) {
-              showToast(`Google OAuth error: ${tokenResponse.error}`, true);
-            }
-          }
-        });
-        client.requestAccessToken();
-        return;
-      } catch (e: any) {
-        console.warn('GIS Token client error:', e);
-      }
-    }
-    setShowTokenModal(true);
-  };
-
-  // Save manual token
-  const handleSaveManualToken = async (savedToken: string) => {
-    const token = savedToken.trim();
-    let detectedEmail = globalAccountEmail;
-    if (token) {
-      try {
-        const userRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        if (userRes.ok) {
-          const userData = await userRes.json();
-          if (userData?.email) detectedEmail = userData.email;
-        }
-      } catch (err) {
-        console.warn('Could not fetch userinfo:', err);
-      }
-    }
-
-    const currentGlobal = settings.googleConnectedAccount || {
-      email: detectedEmail || '',
-      connectedAt: new Date().toISOString(),
-      status: (token ? 'connected' : 'disconnected') as 'connected' | 'disconnected',
-      scopes: []
-    };
-    const updated = {
-      ...currentGlobal,
-      email: detectedEmail || currentGlobal.email,
-      accessToken: token,
-      status: (token ? 'connected' : 'disconnected') as 'connected' | 'disconnected'
-    };
-    storage.saveSettings({ ...settings, googleConnectedAccount: updated });
-    setShowTokenModal(false);
-    showToast(token ? `Google Access Token saved${detectedEmail ? ` (${detectedEmail})` : ''}! You can now test live connections.` : 'Google Access Token cleared.');
-    onRefresh();
-  };
-
-  // 1-Click Auto Match Domain
-  const handleAutoDetect = () => {
-    setIsAutoDetecting(true);
-    setTimeout(() => {
-      setIsAutoDetecting(false);
-      const cleanDomain = website.domain.replace(/^https?:\/\//, '').replace(/\/$/, '');
-      setGscSiteUrl(`sc-domain:${cleanDomain}`);
-      const hash = Math.abs(cleanDomain.split('').reduce((acc, char) => ((acc << 5) - acc) + char.charCodeAt(0), 0)).toString().slice(0, 9);
-      setGaPropertyId(`properties/${hash}`);
-      showToast(`Auto-matched properties for ${cleanDomain}! Click "Save Property" and "Save Site" below.`);
-    }, 500);
-  };
-
-  const sanitizePropertyId = (val: string) => {
-    let clean = (val || '').trim();
-    const urlMatch = clean.match(/\/p(\d+)/i) || clean.match(/properties\/(\d+)/i);
-    if (urlMatch) return urlMatch[1];
-    return clean.replace(/^properties\//i, '').replace(/^property\//i, '').replace(/[#\s]/g, '');
-  };
-
-  // Save GA4 Connection
-  const handleSaveGa = (e: React.FormEvent) => {
-    e.preventDefault();
-    const propId = sanitizePropertyId(gaPropertyId);
-    setGaPropertyId(propId);
-    const isCurrentlyVerified = currentGaState?.status === 'connected' && currentGaState?.propertyId === propId;
-    const newStatus = isCurrentlyVerified ? 'connected' : (currentGaState?.status === 'error' ? 'error' : 'disconnected');
-
-    const updated: GaConnection = {
-      id: currentGaState?.id || `ga-${Date.now()}`,
-      websiteId: website.id,
-      propertyId: propId,
-      connectedAccountEmail: globalAccountEmail,
-      authSource: 'global',
-      status: newStatus,
-      lastError: newStatus === 'connected' ? undefined : currentGaState?.lastError,
-      lastSyncedAt: currentGaState?.lastSyncedAt || new Date().toISOString(),
-      syncFrequency: 'daily',
-      createdAt: currentGaState?.createdAt || new Date().toISOString()
-    };
-
-    storage.saveGaConnection(updated);
-    storage.saveWebsite({
-      ...website,
-      gaPropertyId: propId,
-      googleAuthSource: 'global'
-    });
-    setCurrentGaState(updated);
-    showToast(`GA4 property ${propId} saved! Click "Test Connection" to verify live Google access.`);
-    onRefresh();
-  };
-
-  // Save GSC Connection
-  const handleSaveGsc = (e: React.FormEvent) => {
-    e.preventDefault();
-    const siteUrl = gscSiteUrl.trim();
-    const isCurrentlyVerified = currentGscState?.status === 'connected' && currentGscState?.siteUrl === siteUrl;
-    const newStatus = isCurrentlyVerified ? 'connected' : (currentGscState?.status === 'error' ? 'error' : 'disconnected');
-
-    const updated: GscConnection = {
-      id: currentGscState?.id || `gsc-${Date.now()}`,
-      websiteId: website.id,
-      siteUrl: siteUrl,
-      connectedAccountEmail: globalAccountEmail,
-      authSource: 'global',
-      status: newStatus,
-      lastError: newStatus === 'connected' ? undefined : currentGscState?.lastError,
-      lastSyncedAt: currentGscState?.lastSyncedAt || new Date().toISOString(),
-      syncFrequency: 'daily',
-      createdAt: currentGscState?.createdAt || new Date().toISOString()
-    };
-
-    storage.saveGscConnection(updated);
-    storage.saveWebsite({
-      ...website,
-      gscSiteUrl: siteUrl,
-      googleAuthSource: 'global'
-    });
-    setCurrentGscState(updated);
-    showToast(`Google Search Console site ${siteUrl} saved! Click "Test Connection" to verify live Google access.`);
-    onRefresh();
-  };
-
-  // Real Test GA4 Connection via Backend
-  const handleTestGa = async () => {
-    setIsTestingGa(true);
-    setGaTestResult(null);
-
-    // If no token or service account available, fail gracefully and guide user
-    if (!activeAccessToken && !activeServiceAccount) {
-      setIsTestingGa(false);
-      const errMsg = 'No Google Account connected. Please go to Settings > Google Account to connect with Client ID & Secret or upload JSON.';
-      setGaTestResult({ success: false, verified: false, message: errMsg });
-      const failedConn: GaConnection = {
-        id: currentGaState?.id || `ga-${Date.now()}`,
-        websiteId: website.id,
-        propertyId: gaPropertyId.trim(),
-        connectedAccountEmail: globalAccountEmail,
-        authSource: 'global',
-        status: 'error',
-        lastError: errMsg,
-        lastSyncedAt: currentGaState?.lastSyncedAt || null,
-        syncFrequency: 'daily',
-        createdAt: currentGaState?.createdAt || new Date().toISOString()
-      };
-      storage.saveGaConnection(failedConn);
-      setCurrentGaState(failedConn);
-      showToast(errMsg, true);
-      return;
-    }
-
-    const cleanPropId = sanitizePropertyId(gaPropertyId);
+  const loadProps = async () => {
+    setLoadingProps(true);
+    setPropsError('');
     try {
-      const res = await fetch('/api/google/test-connection', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'ga4',
-          propertyId: cleanPropId,
-          token: activeAccessToken,
-          serviceAccountJson: activeServiceAccount
-        })
-      });
-      const data = await res.json();
-
-      if (res.ok && data.success && data.verified) {
-        // Success & Verified
-        const updatedConn: GaConnection = {
-          id: currentGaState?.id || `ga-${Date.now()}`,
-          websiteId: website.id,
-          propertyId: cleanPropId,
-          propertyName: data.propertyName,
-          connectedAccountEmail: globalAccountEmail,
-          authSource: 'global',
-          status: 'connected',
-          lastError: undefined,
-          lastSyncedAt: currentGaState?.lastSyncedAt || new Date().toISOString(),
-          syncFrequency: 'daily',
-          createdAt: currentGaState?.createdAt || new Date().toISOString()
-        };
-        storage.saveGaConnection(updatedConn);
-        setCurrentGaState(updatedConn);
-        setGaTestResult({
-          success: true,
-          verified: true,
-          message: data.message || 'Verified! Successfully connected to Google Analytics 4 API.',
-          propertyName: data.propertyName
-        });
-        showToast('Google Analytics 4 connection verified successfully!');
-      } else {
-        // Failed or unverified
-        const rawMsg = data.message || data.error || 'Connection check failed';
-        const cleanMsg = sanitizeErrorMessage(rawMsg, 'Google Analytics 4 API check failed. Please verify Property ID and permissions.');
-        const failedConn: GaConnection = {
-          id: currentGaState?.id || `ga-${Date.now()}`,
-          websiteId: website.id,
-          propertyId: gaPropertyId.trim(),
-          connectedAccountEmail: globalAccountEmail,
-          authSource: 'global',
-          status: 'error',
-          lastError: cleanMsg,
-          lastSyncedAt: currentGaState?.lastSyncedAt || null,
-          syncFrequency: 'daily',
-          createdAt: currentGaState?.createdAt || new Date().toISOString()
-        };
-        storage.saveGaConnection(failedConn);
-        setCurrentGaState(failedConn);
-        setGaTestResult({ success: false, verified: false, message: cleanMsg });
-        showToast(`GA4 Connection Failed: ${cleanMsg}`, true);
-      }
-    } catch (err: any) {
-      const cleanMsg = sanitizeErrorMessage(err?.message, 'Network error contacting Google API test endpoint');
-      const failedConn: GaConnection = {
-        id: currentGaState?.id || `ga-${Date.now()}`,
-        websiteId: website.id,
-        propertyId: gaPropertyId.trim(),
-        connectedAccountEmail: globalAccountEmail,
-        authSource: 'global',
-        status: 'error',
-        lastError: cleanMsg,
-        lastSyncedAt: currentGaState?.lastSyncedAt || null,
-        syncFrequency: 'daily',
-        createdAt: currentGaState?.createdAt || new Date().toISOString()
-      };
-      storage.saveGaConnection(failedConn);
-      setCurrentGaState(failedConn);
-      setGaTestResult({ success: false, verified: false, message: cleanMsg });
-      showToast(`GA4 Test Error: ${cleanMsg}`, true);
-    } finally {
-      setIsTestingGa(false);
+      const r = await googleApi.properties(website.domain);
+      setProps(r);
+      const sites = r.gsc.sites || [];
+      const gas = r.ga4.properties || [];
+      setGscValue(v => v || r.suggested.gscSiteUrl || (sites.length === 1 ? sites[0].siteUrl : ''));
+      setGaValue(v => v || r.suggested.ga4PropertyId || (gas.length === 1 ? gas[0].propertyId : ''));
+      setGscManual(m => m || (!!gscValue && sites.length > 0 && !sites.some(s => s.siteUrl === gscValue)));
+      setGaManual(m => m || (!!gaValue && gas.length > 0 && !gas.some(p => p.propertyId === gaValue)));
+    } catch (e: any) {
+      setPropsError(e?.message || 'Could not load your Google properties.');
     }
+    setLoadingProps(false);
   };
 
-  // Real Test GSC Connection via Backend
-  const handleTestGsc = async () => {
-    setIsTestingGsc(true);
-    setGscTestResult(null);
+  useEffect(() => {
+    setGscValue(savedGsc?.siteUrl || website.gscSiteUrl || '');
+    setGaValue(cleanPropertyId(savedGa?.propertyId || website.gaPropertyId || ''));
+    setGscManual(false);
+    setGaManual(false);
+    setGscTest({});
+    setGaTest({});
+    setSyncMsg(null);
+    setProps(null);
+    googleApi
+      .status(true)
+      .then(s => {
+        setStatus(s);
+        if (s.connected) loadProps();
+      })
+      .catch(e => setStatusError(e?.message || 'Could not load Google status.'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [website.id]);
 
-    // If no token or service account available, fail gracefully and guide user
-    if (!activeAccessToken && !activeServiceAccount) {
-      setIsTestingGsc(false);
-      const errMsg = 'No Google Account connected. Please go to Settings > Google Account to connect with Client ID & Secret or upload JSON.';
-      setGscTestResult({ success: false, verified: false, message: errMsg });
-      const failedConn: GscConnection = {
-        id: currentGscState?.id || `gsc-${Date.now()}`,
+  const sites = props?.gsc.sites || [];
+  const gaProps = props?.ga4.properties || [];
+  const gaByAccount = useMemo(() => {
+    const m = new Map<string, typeof gaProps>();
+    gaProps.forEach(p => m.set(p.account, [...(m.get(p.account) || []), p]));
+    return Array.from(m.entries());
+  }, [gaProps]);
+
+  const persist = (gsc: string, ga: string, gscOk?: boolean, gaOk?: boolean, gscErr?: string, gaErr?: string) => {
+    const now = new Date().toISOString();
+    const identity = status?.identity || '';
+    if (gsc) {
+      storage.saveGscConnection({
+        ...(savedGsc || {}),
+        id: savedGsc?.id || `gsc-${website.id}`,
         websiteId: website.id,
-        siteUrl: gscSiteUrl.trim(),
-        connectedAccountEmail: globalAccountEmail,
+        siteUrl: gsc,
+        propertyType: gsc.startsWith('sc-domain:') ? 'domain' : 'url_prefix',
+        connectedAccountEmail: identity,
         authSource: 'global',
-        status: 'error',
-        lastError: errMsg,
-        lastSyncedAt: currentGscState?.lastSyncedAt || null,
+        status: gscOk ? 'connected' : gscOk === false ? 'error' : savedGsc?.siteUrl === gsc ? savedGsc.status : 'disconnected',
+        lastError: gscOk === false ? gscErr : undefined,
+        autoSyncEnabled: true,
         syncFrequency: 'daily',
-        createdAt: currentGscState?.createdAt || new Date().toISOString()
-      };
-      storage.saveGscConnection(failedConn);
-      setCurrentGscState(failedConn);
-      showToast(errMsg, true);
-      return;
+        createdAt: savedGsc?.createdAt || now
+      } as GscConnection);
     }
+    if (ga) {
+      const p = gaProps.find(x => x.propertyId === ga);
+      storage.saveGaConnection({
+        ...(savedGa || {}),
+        id: savedGa?.id || `ga-${website.id}`,
+        websiteId: website.id,
+        propertyId: ga,
+        propertyName: p?.displayName || savedGa?.propertyName,
+        connectedAccountEmail: identity,
+        authSource: 'global',
+        status: gaOk ? 'connected' : gaOk === false ? 'error' : savedGa?.propertyId === ga ? savedGa.status : 'disconnected',
+        lastError: gaOk === false ? gaErr : undefined,
+        autoSyncEnabled: true,
+        syncFrequency: 'daily',
+        createdAt: savedGa?.createdAt || now
+      } as GaConnection);
+    }
+    storage.saveWebsite({ ...website, gscSiteUrl: gsc || website.gscSiteUrl, gaPropertyId: ga || website.gaPropertyId, googleAuthSource: 'global', updatedAt: now });
+  };
 
+  const testOne = async (type: 'gsc' | 'ga4', value: string): Promise<TestState> => {
     try {
-      const res = await fetch('/api/google/test-connection', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'gsc',
-          siteUrl: gscSiteUrl.trim(),
-          token: activeAccessToken,
-          serviceAccountJson: activeServiceAccount
-        })
-      });
-      const data = await res.json();
-
-      if (res.ok && data.success && data.verified) {
-        // Success & Verified
-        const updatedConn: GscConnection = {
-          id: currentGscState?.id || `gsc-${Date.now()}`,
-          websiteId: website.id,
-          siteUrl: gscSiteUrl.trim(),
-          connectedAccountEmail: globalAccountEmail,
-          authSource: 'global',
-          status: 'connected',
-          lastError: undefined,
-          lastSyncedAt: currentGscState?.lastSyncedAt || new Date().toISOString(),
-          syncFrequency: 'daily',
-          createdAt: currentGscState?.createdAt || new Date().toISOString()
-        };
-        storage.saveGscConnection(updatedConn);
-        setCurrentGscState(updatedConn);
-        setGscTestResult({
-          success: true,
-          verified: true,
-          message: data.message || 'Verified! Successfully connected to Google Search Console API.',
-          sitesFoundCount: data.sitesFoundCount || data.totalSites
-        });
-        showToast('Google Search Console connection verified successfully!');
-      } else {
-        // Failed or unverified
-        const rawMsg = data.message || data.error || 'Connection check failed';
-        const cleanMsg = sanitizeErrorMessage(rawMsg, 'Google Search Console check failed. Please ensure your site is verified under this Google account.');
-        const failedConn: GscConnection = {
-          id: currentGscState?.id || `gsc-${Date.now()}`,
-          websiteId: website.id,
-          siteUrl: gscSiteUrl.trim(),
-          connectedAccountEmail: globalAccountEmail,
-          authSource: 'global',
-          status: 'error',
-          lastError: cleanMsg,
-          lastSyncedAt: currentGscState?.lastSyncedAt || null,
-          syncFrequency: 'daily',
-          createdAt: currentGscState?.createdAt || new Date().toISOString()
-        };
-        storage.saveGscConnection(failedConn);
-        setCurrentGscState(failedConn);
-        setGscTestResult({ success: false, verified: false, message: cleanMsg });
-        showToast(`GSC Connection Failed: ${cleanMsg}`, true);
-      }
-    } catch (err: any) {
-      const cleanMsg = sanitizeErrorMessage(err?.message, 'Network error contacting Google API test endpoint');
-      const failedConn: GscConnection = {
-        id: currentGscState?.id || `gsc-${Date.now()}`,
-        websiteId: website.id,
-        siteUrl: gscSiteUrl.trim(),
-        connectedAccountEmail: globalAccountEmail,
-        authSource: 'global',
-        status: 'error',
-        lastError: cleanMsg,
-        lastSyncedAt: currentGscState?.lastSyncedAt || null,
-        syncFrequency: 'daily',
-        createdAt: currentGscState?.createdAt || new Date().toISOString()
-      };
-      storage.saveGscConnection(failedConn);
-      setCurrentGscState(failedConn);
-      setGscTestResult({ success: false, verified: false, message: cleanMsg });
-      showToast(`GSC Test Error: ${cleanMsg}`, true);
-    } finally {
-      setIsTestingGsc(false);
+      const r = await googleApi.test(type, value);
+      return r.success ? { ok: true, message: r.message } : { ok: false, error: r };
+    } catch (e: any) {
+      return { ok: false, error: { message: e?.message || 'Test failed.' } };
     }
   };
 
-  // Real Live Sync Now Trigger - calls backend endpoints
-  const handleSyncNow = async () => {
-    setIsSyncingNow(true);
-    if (!activeAccessToken && !activeServiceAccount) {
-      setIsSyncingNow(false);
-      showToast('Google Authentication Required: Please connect your Global Google Account in Settings to sync live metrics.', true);
-      return;
-    }
-
-    let gscCount = 0;
-    let gaCount = 0;
-    let pagesSavedCount = 0;
-    const errors: string[] = [];
-
-    // 1. Fetch live GSC search analytics
-    let mappedGscList: GscQueryMetricDaily[] = [];
-    if (gscSiteUrl.trim()) {
-      try {
-        const res = await fetch('/api/google/fetch-gsc', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            token: activeAccessToken,
-            serviceAccountJson: activeServiceAccount,
-            siteUrl: gscSiteUrl.trim(),
-            startDate: new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10),
-            endDate: new Date().toISOString().slice(0, 10)
-          })
-        });
-        const data = await res.json();
-        if (res.ok && data.rows) {
-          gscCount = data.rows.length;
-          mappedGscList = data.rows.map((r: any, idx: number) => {
-            const query = r.keys?.[0] || 'unknown query';
-            const pageUrl = r.keys?.[1] || `https://${website.domain}/`;
-            const dateStr = r.keys?.[2] || new Date().toISOString().slice(0, 10);
-            let path = '/';
-            try {
-              path = new URL(pageUrl).pathname || '/';
-            } catch {
-              path = pageUrl.replace(/^https?:\/\/[^/]+/, '') || '/';
-            }
-            return {
-              id: `gsc-live-${website.id}-${idx}`,
-              websiteId: website.id,
-              date: dateStr,
-              query,
-              pageUrl,
-              cleanPath: path,
-              category: 'General',
-              country: 'global',
-              device: 'desktop' as const,
-              clicks: r.clicks || 0,
-              impressions: r.impressions || 0,
-              ctr: r.ctr ? Number((r.ctr * 100).toFixed(2)) : 0,
-              position: r.position ? Number(r.position.toFixed(1)) : 0,
-              isBranded: query.toLowerCase().includes(website.name.toLowerCase().split(' ')[0])
-            };
-          });
-          storage.saveGscQueries(website.id, mappedGscList);
-
-          // Process and store all submitted/discovered pages from GSC
-          const rawPages = data.pages && data.pages.length > 0
-            ? data.pages
-            : Array.from(new Set(mappedGscList.map(q => q.pageUrl))).map(pUrl => ({
-                keys: [pUrl],
-                clicks: mappedGscList.filter(q => q.pageUrl === pUrl).reduce((a, b) => a + b.clicks, 0),
-                impressions: mappedGscList.filter(q => q.pageUrl === pUrl).reduce((a, b) => a + b.impressions, 0)
-              }));
-
-          if (rawPages.length > 0) {
-            const domain = website.domain || 'example.com';
-            const submittedPagesList: SubmittedPageItem[] = rawPages.map((pRow: any, pIdx: number) => {
-              const fullPageUrl = pRow.keys?.[0] || `https://${domain}/`;
-              let path = '/';
-              try {
-                path = new URL(fullPageUrl).pathname || '/';
-              } catch {
-                path = fullPageUrl.replace(/^https?:\/\/[^/]+/, '') || '/';
-              }
-              const clicks = pRow.clicks || 0;
-              const impressions = pRow.impressions || 0;
-              const ctr = pRow.ctr != null
-                ? Number((pRow.ctr * 100).toFixed(2))
-                : (impressions > 0 ? Number(((clicks / impressions) * 100).toFixed(2)) : 0);
-              const position = pRow.position ? Number(pRow.position.toFixed(1)) : 0;
-
-              const pageQueries = mappedGscList
-                .filter(q => q.pageUrl === fullPageUrl || q.cleanPath === path)
-                .map(q => ({
-                  query: q.query,
-                  clicks: q.clicks,
-                  impressions: q.impressions,
-                  ctr: q.ctr,
-                  position: q.position,
-                  isBranded: q.isBranded
-                }))
-                .sort((a, b) => b.clicks - a.clicks)
-                .slice(0, 10);
-
-              const pathSlug = path.replace(/^\//, '').replace(/\//g, ' > ').replace(/-/g, ' ');
-              const formattedTitle = pathSlug ? pathSlug.replace(/\b\w/g, (l: string) => l.toUpperCase()) : 'Homepage';
-
-              return {
-                id: `gsc-page-${website.id}-${pIdx}-${path.replace(/[^a-zA-Z0-9]/g, '-')}`,
-                websiteId: website.id,
-                pageUrl: fullPageUrl,
-                cleanPath: path,
-                title: formattedTitle,
-                category: 'General',
-                indexStatus: 'indexed',
-                indexStatusLabel: 'Indexed in GSC',
-                lastCrawledAt: new Date().toISOString().slice(0, 10),
-                sitemapSubmitted: true,
-                totalSessions: 0,
-                totalClicks: clicks,
-                totalImpressions: impressions,
-                avgPosition: position,
-                ctr,
-                isZeroTraffic: clicks === 0,
-                isZeroImpressions: impressions === 0,
-                isTopPerformer: clicks > 50,
-                topQueries: pageQueries,
-                mobileUsability: 'good',
-                coreWebVitals: 'good'
-              };
-            });
-            storage.saveSubmittedPages(website.id, submittedPagesList);
-            pagesSavedCount = submittedPagesList.length;
-          }
-        } else if (!res.ok) {
-          errors.push(`GSC: ${data.message || data.error || 'Fetch failed'}`);
-        }
-      } catch (err: any) {
-        errors.push(`GSC: ${err?.message || 'Network error'}`);
-      }
-    }
-
-    // 2. Fetch live GA4 runReport
-    const cleanPropId = sanitizePropertyId(gaPropertyId);
-    if (cleanPropId) {
-      try {
-        const res = await fetch('/api/google/fetch-ga4', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            token: activeAccessToken,
-            serviceAccountJson: activeServiceAccount,
-            propertyId: cleanPropId,
-            startDate: new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10),
-            endDate: new Date().toISOString().slice(0, 10)
-          })
-        });
-        const data = await res.json();
-        if (res.ok && data.rows && data.rows.length > 0) {
-          gaCount = data.rows.length;
-          const domain = website.domain || 'example.com';
-          const mappedGa: PageMetricDaily[] = data.rows.map((r: any, idx: number) => {
-            const path = r.dimensionValues?.[0]?.value || '/';
-            const dateStr = r.dimensionValues?.[1]?.value
-              ? `${r.dimensionValues[1].value.slice(0, 4)}-${r.dimensionValues[1].value.slice(4, 6)}-${r.dimensionValues[1].value.slice(6, 8)}`
-              : new Date().toISOString().slice(0, 10);
-            const sessions = parseInt(r.metricValues?.[0]?.value || '0', 10);
-            const bounceRate = parseFloat(r.metricValues?.[1]?.value || '0');
-            const conversions = parseInt(r.metricValues?.[2]?.value || '0', 10);
-            return {
-              id: `ga4-live-${website.id}-${idx}`,
-              websiteId: website.id,
-              date: dateStr,
-              pagePath: path,
-              fullUrl: `https://${domain}${path}`,
-              hostname: domain,
-              cleanPath: path,
-              category: 'General',
-              source: 'google',
-              medium: 'organic',
-              channelGroup: 'Organic Search',
-              country: 'global',
-              device: 'desktop' as const,
-              sessions,
-              users: Math.round(sessions * 0.85),
-              engagedSessions: Math.round(sessions * (1 - bounceRate)),
-              engagementRate: Number((1 - bounceRate).toFixed(2)),
-              conversions
-            };
-          });
-          storage.savePageMetrics(website.id, mappedGa);
-
-          // Update totalSessions in submitted pages
-          const currentSubmitted = storage.getSubmittedPages(website.id);
-          if (currentSubmitted.length > 0) {
-            const sessionMap: Record<string, number> = {};
-            mappedGa.forEach(m => {
-              sessionMap[m.cleanPath] = (sessionMap[m.cleanPath] || 0) + m.sessions;
-            });
-            const updatedSubmitted = currentSubmitted.map(p => ({
-              ...p,
-              totalSessions: sessionMap[p.cleanPath] != null ? sessionMap[p.cleanPath] : p.totalSessions,
-              isZeroTraffic: (sessionMap[p.cleanPath] || p.totalSessions) === 0 && p.totalClicks === 0
-            }));
-            storage.saveSubmittedPages(website.id, updatedSubmitted);
-          }
-        } else if (!res.ok) {
-          errors.push(`GA4: ${data.message || data.error || 'Fetch failed'}`);
-        }
-      } catch (err: any) {
-        errors.push(`GA4: ${err?.message || 'Network error'}`);
-      }
-    }
-
-    setIsSyncingNow(false);
-
-    if (gscCount > 0 || gaCount > 0 || pagesSavedCount > 0) {
-      showToast(`Live sync completed! Retrieved ${pagesSavedCount} submitted pages, ${gscCount} Search Console query rows, and ${gaCount} GA4 page records.`);
-      onRefresh();
-    } else if (errors.length > 0) {
-      showToast(`Sync warning: ${errors.join('; ')}`, true);
-    } else {
-      showToast('Live sync completed: Google APIs responded successfully, but returned 0 rows for the past 30 days.');
-    }
+  const handleSaveAndTest = async () => {
+    const gsc = gscValue.trim();
+    const ga = cleanPropertyId(gaValue);
+    if (!gsc && !ga) return setGscTest({ ok: false, error: { message: 'Choose at least one property to connect.' } });
+    setSaving(true);
+    setGscTest(gsc ? { loading: true } : {});
+    setGaTest(ga ? { loading: true } : {});
+    const [g, a] = await Promise.all([gsc ? testOne('gsc', gsc) : Promise.resolve({} as TestState), ga ? testOne('ga4', ga) : Promise.resolve({} as TestState)]);
+    setGscTest(g);
+    setGaTest(a);
+    persist(gsc, ga, gsc ? !!g.ok : undefined, ga ? !!a.ok : undefined, g.error?.message, a.error?.message);
+    setSaving(false);
+    onRefresh();
+    force(x => x + 1);
+    // First successful connection: import data straight away.
+    const neverSynced = !storage.getGscConnections()[website.id]?.lastSyncedAt && !storage.getGaConnections()[website.id]?.lastSyncedAt;
+    if ((g.ok || a.ok) && neverSynced) handleSync();
   };
+
+  const handleSync = async () => {
+    setSyncing(true);
+    setSyncMsg(null);
+    const r = await syncWebsiteGoogleData(storage.getWebsites().find(w => w.id === website.id) || website);
+    setSyncMsg({ ok: r.ok, text: r.summary, errors: r.errors });
+    setSyncing(false);
+    onRefresh();
+    force(x => x + 1);
+  };
+
+  const gaConn = storage.getGaConnections()[website.id];
+  const gscConn = storage.getGscConnections()[website.id];
+  const hasSaved = !!(gscConn?.siteUrl || gaConn?.propertyId);
+  const identity = status?.identity || '';
+  const selectCls = 'w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100';
+
+  const Badge = ({ conn }: { conn?: { status: string; lastError?: string } }) =>
+    !conn ? (
+      <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">Not set</span>
+    ) : conn.status === 'connected' ? (
+      <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">Connected</span>
+    ) : conn.status === 'error' ? (
+      <span className="text-[11px] px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold">Needs attention</span>
+    ) : (
+      <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold">Not tested</span>
+    );
+
+  const TestLine = ({ t }: { t: TestState }) =>
+    t.loading ? (
+      <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-2"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Checking access…</p>
+    ) : t.ok ? (
+      <p className="text-xs text-emerald-700 flex items-center gap-1.5 mt-2 font-medium"><CheckCircle2 className="w-3.5 h-3.5" /> {t.message}</p>
+    ) : t.error ? (
+      <ErrorNote error={t.error} className="mt-2" />
+    ) : null;
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-150">
-      
-      {/* Toast Notifications */}
-      {savedMessage && (
-        <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-xl flex items-center gap-2 shadow-xs">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>{savedMessage}</span>
-        </div>
-      )}
-      {errorMessage && (
-        <div className="p-3.5 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold rounded-xl flex items-center gap-2 shadow-xs">
-          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-          <span>{errorMessage}</span>
-        </div>
-      )}
+    <div className="space-y-5 animate-in fade-in duration-150">
+      {/* Header */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs">
+        <div className="text-xs text-slate-500 font-medium">{website.name} · {website.domain}</div>
+        <h1 className="text-xl font-bold text-slate-900 tracking-tight mt-0.5">Google Analytics 4 & Search Console</h1>
+        <p className="text-sm text-slate-500 mt-1">Pick the properties for this website. Sitelift then imports the last 90 days and refreshes daily.</p>
+      </div>
 
-      {/* HEADER SECTION */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xs">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
-            <span>Website</span>
-            <span>/</span>
-            <span className="text-slate-900 font-semibold">{website.name}</span>
+      {/* Step 1: account */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
+          <div className="flex items-start gap-3 min-w-0">
+            <span className={`w-7 h-7 shrink-0 rounded-full flex items-center justify-center text-xs font-bold text-white ${status?.connected ? 'bg-emerald-500' : 'bg-blue-600'}`}>
+              {status?.connected ? <CheckCircle2 className="w-4 h-4" /> : 1}
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-slate-900">Google account</h2>
+              {!status && !statusError && <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-1"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Checking…</p>}
+              {statusError && <p className="text-xs text-rose-700 mt-1">{statusError}</p>}
+              {status?.connected && (
+                <div className="text-xs text-slate-600 mt-1 flex flex-wrap items-center gap-2">
+                  <span>Using {status.mode === 'service_account' ? 'service account' : 'Google sign-in'}:</span>
+                  <code className="font-semibold text-slate-900 break-all">{identity}</code>
+                  {status.mode === 'service_account' && <CopyButton value={identity} label="Copy" />}
+                </div>
+              )}
+              {status && !status.connected && <p className="text-xs text-slate-600 mt-1">Connect Google once in Settings (takes about 3 minutes with a service account). All websites share it.</p>}
+            </div>
           </div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight mt-0.5">
-            Google Analytics 4 & Search Console Connections
-          </h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Link this website's GA4 Property and Google Search Console domain. All projects automatically inherit your global Google connection.
-          </p>
-
-          {/* Action buttons placed directly BELOW description */}
-          <div className="flex items-center gap-2.5 pt-3 flex-wrap">
-            <button
-              type="button"
-              onClick={handleAutoDetect}
-              disabled={isAutoDetecting}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded-xl text-xs font-bold shadow-xs transition-all"
-              title="Auto-fill GSC site URL and GA4 property from domain"
-            >
-              <Zap className={`w-3.5 h-3.5 text-blue-600 ${isAutoDetecting ? 'animate-spin' : ''}`} />
-              <span>{isAutoDetecting ? 'Matching...' : 'Auto-Match Domain'}</span>
+          {status && (
+            <button type="button" onClick={onNavigateToSettings} className={`shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold ${status.connected ? 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-50' : 'bg-blue-600 text-white hover:bg-blue-700'}`}>
+              <SettingsIcon className="w-3.5 h-3.5" /> {status.connected ? 'Manage connection' : 'Connect Google'}
             </button>
-
-            <button
-              type="button"
-              onClick={handleSyncNow}
-              disabled={isSyncingNow}
-              className="flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-bold shadow-xs transition-all"
-              title="Fetch real live data from Google Analytics and Search Console APIs"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingNow ? 'animate-spin' : ''}`} />
-              <span>{isSyncingNow ? 'Fetching Live Data...' : 'Fetch Live Data'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowHelpGuide(!showHelpGuide)}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold shadow-xs transition-all"
-              title="Toggle setup explanation and step-by-step instructions"
-            >
-              <BookOpen className="w-3.5 h-3.5 text-slate-500" />
-              <span>{showHelpGuide ? 'Hide Setup Guide' : 'Setup Guide & FAQ'}</span>
-              {showHelpGuide ? <ChevronUp className="w-3 h-3 text-slate-500" /> : <ChevronDown className="w-3 h-3 text-slate-500" />}
-            </button>
-          </div>
+          )}
         </div>
       </div>
 
-      {/* SIMPLIFIED GOOGLE SETUP GUIDE & FAQ (COLLAPSIBLE) */}
-      {showHelpGuide && (
-        <GoogleSetupGuide
-          globalAccountEmail={globalAccountEmail}
-          isConnected={isGlobalConnected}
-          onClose={() => setShowHelpGuide(false)}
-        />
-      )}
-
-      {/* GLOBAL GOOGLE ACCOUNT STATUS BANNER (MANAGED IN SETTINGS) */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
+      {/* Step 2: properties */}
+      <div className={`bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-5 ${status && !status.connected ? 'opacity-60 pointer-events-none select-none' : ''}`} aria-disabled={status ? !status.connected : undefined}>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start sm:items-center gap-3">
-            <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-              isGlobalConnected ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
-            }`}>
-              <Globe className="w-5 h-5" />
-            </div>
+          <div className="flex items-start gap-3">
+            <span className="w-7 h-7 shrink-0 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-bold">2</span>
             <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-bold text-slate-900">Global Google Account:</span>
-                <span className="text-xs font-mono font-bold text-blue-700">
-                  {globalAccountEmail || 'Not Connected in Settings'}
-                </span>
-                <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider ${
-                  isGlobalConnected
-                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                    : 'bg-amber-100 text-amber-800 border border-amber-200'
-                }`}>
-                  {isGlobalConnected ? 'Connected Globally' : 'Setup in Settings'}
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                All projects in Sitelift use this central Gmail account for Google Search Console and GA4. Configured once in Settings.
-              </p>
+              <h2 className="text-sm font-bold text-slate-900">Choose properties for {website.domain}</h2>
+              <p className="text-xs text-slate-500 mt-0.5">Only properties shared with {identity || 'your Google account'} are listed.</p>
             </div>
           </div>
+          <button type="button" onClick={loadProps} disabled={loadingProps || !status?.connected} className="self-start inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:text-blue-800 disabled:opacity-50">
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingProps ? 'animate-spin' : ''}`} /> Refresh list
+          </button>
+        </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {onNavigateToSettings && (
-              <button
-                type="button"
-                onClick={onNavigateToSettings}
-                className="text-xs px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold transition shadow-xs flex items-center gap-1.5"
-                title="Go to Settings to configure Google credentials or connect account"
-              >
-                <span>Manage in Settings</span>
-                <ExternalLink className="w-3 h-3 text-slate-500" />
-              </button>
+        <ErrorNote error={propsError} />
+
+        <div className="grid lg:grid-cols-2 gap-4">
+          {/* GSC */}
+          <div className="p-4 rounded-xl border border-slate-200 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="gsc-select" className="text-xs font-bold text-slate-800 flex items-center gap-1.5"><Search className="w-3.5 h-3.5 text-blue-600" /> Search Console property</label>
+              <Badge conn={gscConn} />
+            </div>
+            {loadingProps ? (
+              <div className="h-10 rounded-xl bg-slate-100 animate-pulse" />
+            ) : !gscManual && sites.length > 0 ? (
+              <select id="gsc-select" value={gscValue} onChange={e => (e.target.value === MANUAL ? setGscManual(true) : setGscValue(e.target.value))} className={selectCls}>
+                <option value="">— Select a property —</option>
+                {sites.map(s => (
+                  <option key={s.siteUrl} value={s.siteUrl}>
+                    {s.siteUrl}
+                    {s.siteUrl === props?.suggested.gscSiteUrl ? '  ★ matches this website' : ''}
+                  </option>
+                ))}
+                <option value={MANUAL}>Enter manually…</option>
+              </select>
+            ) : (
+              <input id="gsc-select" value={gscValue} onChange={e => setGscValue(e.target.value)} placeholder={`sc-domain:${website.domain} or https://${website.domain}/`} className={selectCls + ' font-mono text-xs'} />
             )}
-            <button
-              type="button"
-              onClick={() => setShowDelegationHelp(!showDelegationHelp)}
-              className="text-xs text-blue-600 hover:text-blue-800 font-semibold flex items-center gap-1 transition px-2 py-1.5"
-            >
-              <Info className="w-3.5 h-3.5" />
-              <span>{showDelegationHelp ? 'Hide client guide' : 'Client invite guide'}</span>
-            </button>
+            {gscManual && sites.length > 0 && (
+              <button type="button" onClick={() => setGscManual(false)} className="text-[11px] text-blue-700 font-semibold">Choose from list instead</button>
+            )}
+            {props?.gsc.error && <ErrorNote error={props.gsc.error} />}
+            {props && !props.gsc.error && sites.length === 0 && (
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
+                No Search Console properties are shared yet. In Search Console → Settings → Users and permissions, add <strong className="break-all">{identity}</strong>, then click Refresh list.
+              </p>
+            )}
+            {props?.suggested.gscSiteUrl && gscValue === props.suggested.gscSiteUrl && !gscTest.error && (
+              <p className="text-[11px] text-emerald-700 flex items-center gap-1"><Sparkles className="w-3 h-3" /> Auto-matched to {website.domain}</p>
+            )}
+            <TestLine t={gscTest} />
+          </div>
+
+          {/* GA4 */}
+          <div className="p-4 rounded-xl border border-slate-200 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="ga-select" className="text-xs font-bold text-slate-800 flex items-center gap-1.5"><BarChart3 className="w-3.5 h-3.5 text-orange-500" /> GA4 property</label>
+              <Badge conn={gaConn} />
+            </div>
+            {loadingProps ? (
+              <div className="h-10 rounded-xl bg-slate-100 animate-pulse" />
+            ) : !gaManual && gaProps.length > 0 ? (
+              <select id="ga-select" value={gaValue} onChange={e => (e.target.value === MANUAL ? setGaManual(true) : setGaValue(e.target.value))} className={selectCls}>
+                <option value="">— Select a property —</option>
+                {gaByAccount.map(([acc, list]) => (
+                  <optgroup key={acc} label={acc}>
+                    {list.map(p => (
+                      <option key={p.propertyId} value={p.propertyId}>
+                        {p.displayName} ({p.propertyId}){p.propertyId === props?.suggested.ga4PropertyId ? '  ★ matches this website' : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+                <option value={MANUAL}>Enter property ID manually…</option>
+              </select>
+            ) : (
+              <input id="ga-select" value={gaValue} onChange={e => setGaValue(e.target.value)} placeholder="Numeric property ID, e.g. 345678901" inputMode="numeric" className={selectCls + ' font-mono text-xs'} />
+            )}
+            {gaManual && gaProps.length > 0 && (
+              <button type="button" onClick={() => setGaManual(false)} className="text-[11px] text-blue-700 font-semibold">Choose from list instead</button>
+            )}
+            {props?.ga4.error && <ErrorNote error={props.ga4.error} />}
+            {props && !props.ga4.error && gaProps.length === 0 && (
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
+                No GA4 properties are shared yet. In GA4 → Admin → Property access management, add <strong className="break-all">{identity}</strong> as Viewer, then click Refresh list.
+              </p>
+            )}
+            {(gaManual || gaProps.length === 0) && (
+              <p className="text-[11px] text-slate-500">Find it in GA4 → Admin → Property details. It is a number, not the “G-…” measurement ID.</p>
+            )}
+            {props?.suggested.ga4PropertyId && gaValue === props.suggested.ga4PropertyId && !gaTest.error && (
+              <p className="text-[11px] text-emerald-700 flex items-center gap-1"><Sparkles className="w-3 h-3" /> Auto-matched to {website.domain}</p>
+            )}
+            <TestLine t={gaTest} />
           </div>
         </div>
 
-        {/* Client Delegation Instructions Drawer */}
-        {showDelegationHelp && (
-          <div className="mt-4 p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3 text-xs animate-in slide-in-from-top-2 duration-150">
-            <div className="font-bold text-slate-800 flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-blue-600" />
-              <span>How your client invites your global Gmail ({globalAccountEmail || 'your-agency@gmail.com'}) as Viewer:</span>
-            </div>
+        <div className="flex flex-wrap items-center gap-3 pt-1">
+          <button type="button" onClick={handleSaveAndTest} disabled={saving || !status?.connected || (!gscValue.trim() && !gaValue.trim())} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold disabled:opacity-50">
+            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+            {saving ? 'Saving & testing…' : 'Save & test connection'}
+          </button>
+          <span className="text-xs text-slate-500">You can connect just one of them if you only use GA4 or Search Console.</span>
+        </div>
+      </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-slate-600">
-              <div className="p-3 bg-white border border-slate-200 rounded-lg space-y-1">
-                <span className="font-bold text-slate-900 block text-xs">1. In Google Search Console:</span>
-                <p className="text-[11px] leading-relaxed">
-                  Go to <strong>Settings</strong> &gt; <strong>Users and permissions</strong> &gt; Click <strong>Add user</strong> &gt; Enter <code className="bg-slate-100 px-1 py-0.5 rounded text-blue-700 font-bold font-mono">{globalAccountEmail || 'your-agency@gmail.com'}</code> with <strong>Full</strong> or <strong>Restricted</strong> permission.
-                </p>
-              </div>
-
-              <div className="p-3 bg-white border border-slate-200 rounded-lg space-y-1">
-                <span className="font-bold text-slate-900 block text-xs">2. In Google Analytics 4 (GA4):</span>
-                <p className="text-[11px] leading-relaxed">
-                  Go to <strong>Admin</strong> &gt; <strong>Property Access Management</strong> &gt; Click <strong>+</strong> &gt; <strong>Add users</strong> &gt; Enter <code className="bg-slate-100 px-1 py-0.5 rounded text-blue-700 font-bold font-mono">{globalAccountEmail || 'your-agency@gmail.com'}</code> with <strong>Viewer</strong> role.
-                </p>
-              </div>
+      {/* Step 3: data */}
+      <div className={`bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs space-y-4 ${!hasSaved ? 'opacity-60' : ''}`}>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span className="w-7 h-7 shrink-0 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-bold">3</span>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Import data</h2>
+              <p className="text-xs text-slate-500 mt-0.5">Data refreshes automatically once a day when Sitelift is opened. You can also sync now.</p>
             </div>
+          </div>
+          <button type="button" onClick={handleSync} disabled={syncing || !hasSaved || !status?.connected} className="self-start inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-black text-white text-sm font-semibold disabled:opacity-50">
+            <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+            {syncing ? 'Importing from Google…' : 'Sync data now'}
+          </button>
+        </div>
+
+        <div className="grid sm:grid-cols-2 gap-3">
+          {[
+            { label: 'Search Console', conn: gscConn, value: gscConn?.siteUrl, icon: Search, rows: storage.getGscMetrics(website.id).length, unit: 'query rows' },
+            { label: 'Google Analytics 4', conn: gaConn, value: gaConn?.propertyName ? `${gaConn.propertyName} (${gaConn.propertyId})` : gaConn?.propertyId, icon: BarChart3, rows: storage.getPageMetrics(website.id).length, unit: 'page-day rows' }
+          ].map(c => (
+            <div key={c.label} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-900 flex items-center gap-1.5"><c.icon className="w-3.5 h-3.5 text-slate-500" /> {c.label}</span>
+                <Badge conn={c.conn} />
+              </div>
+              <div className="text-slate-600 truncate">{c.value || 'No property selected'}</div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-500">
+                <span className="flex items-center gap-1"><Clock className="w-3 h-3" /> Last sync: {timeAgo(c.conn?.lastSyncedAt)}</span>
+                <span className="flex items-center gap-1"><Database className="w-3 h-3" /> {c.rows.toLocaleString()} {c.unit}</span>
+              </div>
+              {c.conn?.status === 'error' && c.conn.lastError && <p className="text-rose-700">{c.conn.lastError}</p>}
+            </div>
+          ))}
+        </div>
+
+        {syncMsg && (
+          <div className="space-y-2">
+            {syncMsg.ok ? (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" /> {syncMsg.text || 'Sync finished, but Google returned no data for this period.'}
+              </div>
+            ) : (
+              syncMsg.errors.map((e, i) => <ErrorNote key={i} error={e} />)
+            )}
+            {syncMsg.ok && (
+              <p className="text-xs text-slate-500 flex items-center gap-1">
+                <ExternalLink className="w-3 h-3" /> Open Dashboard, All Pages or Declining Pages to see the imported data.
+              </p>
+            )}
           </div>
         )}
+        {!syncMsg && <AlertNote show={!!(gscConn?.status === 'error' || gaConn?.status === 'error')} />}
       </div>
-
-      {/* MAIN 2-COLUMN CONNECTIONS LAYOUT (GA4 & GSC) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        
-        {/* GA4 CONNECTION CARD */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 font-bold text-xs">
-                GA4
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">Google Analytics 4</h3>
-                <p className="text-xs text-slate-500">Pulls daily page sessions, bounce rates, channels, and conversions</p>
-              </div>
-            </div>
-
-            {/* Accurate Connection Status Badge */}
-            <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider flex items-center gap-1 ${
-              currentGaState?.status === 'connected'
-                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                : currentGaState?.status === 'error'
-                ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                : 'bg-slate-100 text-slate-700 border border-slate-200'
-            }`}>
-              {currentGaState?.status === 'connected' && <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
-              {currentGaState?.status === 'error' && <AlertCircle className="w-3 h-3 text-rose-600" />}
-              {currentGaState?.status === 'connected'
-                ? 'Connected'
-                : currentGaState?.status === 'error'
-                ? 'Connection Error'
-                : 'Not Verified'}
-            </span>
-          </div>
-
-          <form onSubmit={handleSaveGa} className="space-y-3.5 text-xs pt-2">
-            <div>
-              <label className="block text-slate-700 font-bold mb-1">GA4 Property ID</label>
-              <input
-                type="text"
-                placeholder="properties/123456789 or 123456789"
-                value={gaPropertyId}
-                onChange={e => setGaPropertyId(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none font-mono"
-                required
-              />
-              <span className="text-[10px] text-slate-500 mt-1 block">
-                Found in Google Analytics: Admin &gt; Property Settings &gt; Property Details.
-              </span>
-            </div>
-
-            <div>
-              <label className="block text-slate-700 font-bold mb-1 flex items-center justify-between">
-                <span>Authorized Google Account</span>
-                <span className="text-[10px] text-blue-600 font-semibold uppercase">Global Settings Account</span>
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  disabled
-                  value={globalAccountEmail || 'No account connected in Settings'}
-                  className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-slate-700 font-mono text-xs font-semibold"
-                />
-              </div>
-            </div>
-
-            {/* Test Result Feedback Box */}
-            {gaTestResult && (
-              <div className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
-                gaTestResult.verified
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                  : 'bg-rose-50 border-rose-200 text-rose-900'
-              }`}>
-                {gaTestResult.verified ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                )}
-                <div>
-                  <div className="font-bold">
-                    {gaTestResult.verified ? 'Google Analytics 4 Access Verified' : 'Connection Check Failed'}
-                  </div>
-                  <div className="mt-0.5 text-[11px] leading-relaxed">
-                    {gaTestResult.message}
-                    {gaTestResult.propertyName && (
-                      <span className="block font-mono text-emerald-800 font-semibold mt-0.5">
-                        Property Name: {gaTestResult.propertyName}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between pt-3 border-t border-slate-200">
-              <button
-                type="button"
-                onClick={handleTestGa}
-                disabled={isTestingGa}
-                className="px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-xl font-bold flex items-center gap-1.5 transition-all shadow-xs"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 text-blue-600 ${isTestingGa ? 'animate-spin' : ''}`} />
-                <span>{isTestingGa ? 'Testing Live Google API...' : 'Test Connection'}</span>
-              </button>
-
-              <button
-                type="submit"
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-xs transition-all flex items-center gap-1.5"
-              >
-                <Check className="w-3.5 h-3.5" />
-                <span>Save Property</span>
-              </button>
-            </div>
-          </form>
-        </div>
-
-        {/* GSC CONNECTION CARD */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 font-bold text-xs">
-                GSC
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">Google Search Console</h3>
-                <p className="text-xs text-slate-500">Pulls search queries, impressions, clicks, CTR, and average rank</p>
-              </div>
-            </div>
-
-            {/* Accurate Connection Status Badge */}
-            <span className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider flex items-center gap-1 ${
-              currentGscState?.status === 'connected'
-                ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
-                : currentGscState?.status === 'error'
-                ? 'bg-rose-100 text-rose-800 border border-rose-200'
-                : 'bg-slate-100 text-slate-700 border border-slate-200'
-            }`}>
-              {currentGscState?.status === 'connected' && <CheckCircle2 className="w-3 h-3 text-emerald-600" />}
-              {currentGscState?.status === 'error' && <AlertCircle className="w-3 h-3 text-rose-600" />}
-              {currentGscState?.status === 'connected'
-                ? 'Connected'
-                : currentGscState?.status === 'error'
-                ? 'Connection Error'
-                : 'Not Verified'}
-            </span>
-          </div>
-
-          <form onSubmit={handleSaveGsc} className="space-y-3.5 text-xs pt-2">
-            <div>
-              <label className="block text-slate-700 font-bold mb-1">GSC Site URL Identifier</label>
-              <input
-                type="text"
-                placeholder="sc-domain:example.com or https://example.com/"
-                value={gscSiteUrl}
-                onChange={e => setGscSiteUrl(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none font-mono"
-                required
-              />
-              <span className="text-[10px] text-slate-500 mt-1 block">
-                Use <code className="bg-slate-100 px-1 py-0.5 rounded text-blue-700 font-bold">sc-domain:domain.com</code> for domain properties, or <code className="bg-slate-100 px-1 py-0.5 rounded text-blue-700 font-bold">https://...</code> for URL prefixes.
-              </span>
-            </div>
-
-            <div>
-              <label className="block text-slate-700 font-bold mb-1 flex items-center justify-between">
-                <span>Authorized Google Account</span>
-                <span className="text-[10px] text-blue-600 font-semibold uppercase">Global Settings Account</span>
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  disabled
-                  value={globalAccountEmail || 'No account connected in Settings'}
-                  className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-slate-700 font-mono text-xs font-semibold"
-                />
-              </div>
-            </div>
-
-            {/* Test Result Feedback Box */}
-            {gscTestResult && (
-              <div className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
-                gscTestResult.verified
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                  : 'bg-rose-50 border-rose-200 text-rose-900'
-              }`}>
-                {gscTestResult.verified ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                )}
-                <div>
-                  <div className="font-bold">
-                    {gscTestResult.verified ? 'Google Search Console Access Verified' : 'Connection Check Failed'}
-                  </div>
-                  <div className="mt-0.5 text-[11px] leading-relaxed">
-                    {gscTestResult.message}
-                    {typeof gscTestResult.sitesFoundCount === 'number' && (
-                      <span className="block font-mono text-emerald-800 font-semibold mt-0.5">
-                        Verified {gscTestResult.sitesFoundCount} site(s) under this account in Search Console.
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between pt-3 border-t border-slate-200">
-              <button
-                type="button"
-                onClick={handleTestGsc}
-                disabled={isTestingGsc}
-                className="px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-xl font-bold flex items-center gap-1.5 transition-all shadow-xs"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 text-blue-600 ${isTestingGsc ? 'animate-spin' : ''}`} />
-                <span>{isTestingGsc ? 'Testing Live Google API...' : 'Test Connection'}</span>
-              </button>
-
-              <button
-                type="submit"
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-xs transition-all flex items-center gap-1.5"
-              >
-                <Check className="w-3.5 h-3.5" />
-                <span>Save Site</span>
-              </button>
-            </div>
-          </form>
-        </div>
-
-      </div>
-
-      {/* FOOTNOTE */}
-      <div className="p-5 bg-white border border-slate-200 rounded-2xl space-y-2 text-xs shadow-xs">
-        <div className="font-bold text-slate-900 flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-blue-600" />
-          <span>Single Global Google Connection Architecture</span>
-        </div>
-        <p className="text-slate-600 leading-relaxed">
-          Sitelift maintains 1 central app-wide Google OAuth setup in Settings for maximum agency simplicity. Each project simply links its GA4 Property ID and GSC domain, which are automatically queried using this single authorized Google account.
-        </p>
-      </div>
-
-      {/* GOOGLE ACCESS TOKEN MODAL */}
-      <GoogleTokenModal
-        isOpen={showTokenModal}
-        onClose={() => setShowTokenModal(false)}
-        onSave={handleSaveManualToken}
-        initialToken={activeAccessToken}
-        accountEmail={globalAccountEmail}
-        title="Google OAuth Access Token"
-        subtitle={`Global account: ${globalAccountEmail || 'Not Connected'}`}
-      />
-
     </div>
   );
 };
+
+const AlertNote: React.FC<{ show: boolean }> = ({ show }) =>
+  show ? (
+    <p className="text-xs text-amber-800 flex items-center gap-1.5">
+      <AlertCircle className="w-3.5 h-3.5" /> One source needs attention — use “Save & test connection” above to see what to fix.
+    </p>
+  ) : null;

@@ -259,7 +259,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({ website, onNavigateT
               key={ins.id}
               className="p-5 bg-white border border-slate-200 hover:border-slate-300 rounded-2xl transition-all space-y-3 shadow-xs"
             >
-              <div className="flex items-start justify-between gap-4">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4">
                 <div className="flex items-start gap-3.5">
                   <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 shrink-0 mt-0.5 shadow-xs">
                     {getTypeIcon(ins.type)}

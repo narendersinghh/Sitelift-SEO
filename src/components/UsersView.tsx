@@ -45,8 +45,10 @@ export const UsersView: React.FC<UsersViewProps> = ({ onRefresh }) => {
     title: '',
     status: 'active' as UserStatus,
     scopeType: 'all' as 'all' | 'custom', // 'all' projects by default
-    selectedProjectIds: [] as string[]
+    selectedProjectIds: [] as string[],
+    password: ''
   });
+  const [isSaving, setIsSaving] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
@@ -99,7 +101,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ onRefresh }) => {
       title: '',
       status: 'active',
       scopeType: 'all', // all projects by default
-      selectedProjectIds: websites.map(w => w.id)
+      selectedProjectIds: websites.map(w => w.id),
+      password: ''
     });
     setFormErrors({});
     setIsModalOpen(true);
@@ -115,19 +118,22 @@ export const UsersView: React.FC<UsersViewProps> = ({ onRefresh }) => {
       title: user.title || '',
       status: user.status,
       scopeType: hasAll ? 'all' : 'custom',
-      selectedProjectIds: hasAll ? websites.map(w => w.id) : [...user.assignedWebsiteIds]
+      selectedProjectIds: hasAll ? websites.map(w => w.id) : [...user.assignedWebsiteIds],
+      password: ''
     });
     setFormErrors({});
     setIsModalOpen(true);
   };
 
   // Quick Toggle Active/Inactive
-  const handleToggleStatus = (user: UserAccount) => {
+  const handleToggleStatus = async (user: UserAccount) => {
     const nextStatus: UserStatus = user.status === 'active' ? 'inactive' : 'active';
-    const updated = storage.updateUser(user.id, { status: nextStatus });
-    if (updated) {
-      showToast(`Admin ${user.name} is now ${nextStatus}`);
+    try {
+      await storage.updateUser(user.id, { status: nextStatus });
+      showToast(`${user.name} is now ${nextStatus}`);
       refreshList();
+    } catch (e: any) {
+      showToast(e?.message || 'Could not update user.', 'error');
     }
   };
 
@@ -143,7 +149,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ onRefresh }) => {
   };
 
   // Submit Create or Edit Form
-  const handleSaveUser = (e: React.FormEvent) => {
+  const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
     const errors: Record<string, string> = {};
 
@@ -162,6 +168,12 @@ export const UsersView: React.FC<UsersViewProps> = ({ onRefresh }) => {
       errors.email = 'An admin account with this email already exists';
     }
 
+    if (!editingUserId && formData.password.length < 8) {
+      errors.password = 'Set a password of at least 8 characters';
+    } else if (editingUserId && formData.password && formData.password.length < 8) {
+      errors.password = 'New password must be at least 8 characters';
+    }
+
     if (formData.scopeType === 'custom' && formData.selectedProjectIds.length === 0) {
       errors.projects = 'Please select at least 1 project, or choose "All Projects".';
     }
@@ -173,35 +185,35 @@ export const UsersView: React.FC<UsersViewProps> = ({ onRefresh }) => {
 
     const assignedWebsiteIds = formData.scopeType === 'all' ? ['all'] : formData.selectedProjectIds;
 
-    if (editingUserId) {
-      storage.updateUser(editingUserId, {
+    setIsSaving(true);
+    try {
+      const payload = {
         name: formData.name.trim(),
         email: formData.email.trim(),
-        title: formData.title.trim() || undefined,
-        role: 'admin',
-        status: formData.status,
-        assignedWebsiteIds
-      });
-      showToast(`Admin ${formData.name} updated successfully.`);
-    } else {
-      storage.addUser({
-        name: formData.name.trim(),
-        email: formData.email.trim(),
-        title: formData.title.trim() || undefined,
-        role: 'admin',
+        title: formData.title.trim(),
         status: formData.status,
         assignedWebsiteIds,
-        lastLoginAt: null
-      });
-      showToast(`Admin ${formData.name} created successfully.`);
+        ...(formData.password ? { password: formData.password } : {})
+      };
+      if (editingUserId) {
+        await storage.updateUser(editingUserId, payload);
+        showToast(`${formData.name} updated successfully.`);
+      } else {
+        await storage.addUser({ ...payload, password: formData.password });
+        showToast(`${formData.name} can now sign in with ${formData.email.trim()}.`);
+      }
+    } catch (err: any) {
+      setFormErrors({ form: err?.message || 'Could not save user.' });
+      setIsSaving(false);
+      return;
     }
-
+    setIsSaving(false);
     setIsModalOpen(false);
     refreshList();
   };
 
   // Confirm Delete
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!deleteConfirmUser) return;
 
     if (users.length <= 1) {
@@ -210,8 +222,12 @@ export const UsersView: React.FC<UsersViewProps> = ({ onRefresh }) => {
       return;
     }
 
-    storage.deleteUser(deleteConfirmUser.id);
-    showToast(`Admin account for ${deleteConfirmUser.name} deleted.`);
+    try {
+      await storage.deleteUser(deleteConfirmUser.id);
+      showToast(`Account for ${deleteConfirmUser.name} deleted.`);
+    } catch (e: any) {
+      showToast(e?.message || 'Could not delete user.', 'error');
+    }
     setDeleteConfirmUser(null);
     refreshList();
   };
@@ -590,6 +606,22 @@ export const UsersView: React.FC<UsersViewProps> = ({ onRefresh }) => {
                 )}
               </div>
 
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  {editingUserId ? 'New password (leave blank to keep current)' : 'Password'}
+                </label>
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={editingUserId ? '••••••••' : 'At least 8 characters'}
+                  value={formData.password}
+                  onChange={e => setFormData({ ...formData, password: e.target.value })}
+                  className={`w-full px-3.5 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:bg-white focus:border-teal-500 focus:outline-none ${formErrors.password ? 'border-rose-400' : 'border-slate-300'}`}
+                />
+                {formErrors.password && <p className="text-[11px] text-rose-600 mt-1 font-semibold">{formErrors.password}</p>}
+                {formErrors.form && <p className="text-[11px] text-rose-600 mt-1 font-semibold">{formErrors.form}</p>}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 {/* Title */}
                 <div>
@@ -742,7 +774,8 @@ export const UsersView: React.FC<UsersViewProps> = ({ onRefresh }) => {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-all"
+                  disabled={isSaving}
+                  className="disabled:opacity-60 px-5 py-2 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-all"
                 >
                   <Check className="w-3.5 h-3.5" />
                   <span>{editingUserId ? 'Save Changes' : 'Create Admin'}</span>

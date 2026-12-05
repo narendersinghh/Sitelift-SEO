@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { Website, Keyword, ActivityType } from '../types';
 import { storage } from '../services/storage';
+import { today, addDays } from '../utils/dates';
 
 interface KeywordResearchModalProps {
   keyword: Keyword | null;
@@ -46,7 +47,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
   );
   const [customTaskType, setCustomTaskType] = useState<ActivityType>('content_refresh');
   const [customTaskPriority, setCustomTaskPriority] = useState<'critical' | 'high' | 'medium' | 'low'>('high');
-  const [customTaskDueDate, setCustomTaskDueDate] = useState('2026-09-01');
+  const [customTaskDueDate, setCustomTaskDueDate] = useState(() => addDays(today(), 14));
   const [customTaskNotes, setCustomTaskNotes] = useState(
     keyword ? `Target ranking for "${keyword.keyword}" on ${keyword.targetUrl}. Priority: ${keyword.priority}.` : ''
   );

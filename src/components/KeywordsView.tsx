@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { Website, Keyword, KeywordPriority, KeywordIntent, KeywordStatus } from '../types';
 import { storage } from '../services/storage';
+import { checkKeywordRanks } from '../services/rankTracker';
 import { KeywordResearchModal } from './KeywordResearchModal';
 import { ALL_COUNTRIES, ALL_TIMEZONES } from '../data/geoConstants';
 
@@ -197,10 +198,10 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
         device: csvDefaultDevice || 'mobile',
         status: 'active',
         isBranded,
-        currentRank: Math.floor(Math.random() * 25) + 3,
+        currentRank: null,
         previousRank: null,
         bestRank: null,
-        lastTrackedAt: new Date().toISOString(),
+        lastTrackedAt: null,
         createdAt: new Date().toISOString()
       };
 
@@ -229,10 +230,10 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       device: 'mobile', // Default Mobile
       status: 'active',
       isBranded,
-      currentRank: Math.floor(Math.random() * 15) + 2,
+      currentRank: null,
       previousRank: null,
       bestRank: null,
-      lastTrackedAt: new Date().toISOString(),
+      lastTrackedAt: null,
       createdAt: new Date().toISOString()
     };
 
@@ -244,7 +245,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
   const settings = storage.getGlobalSettings();
   const serpProvider = settings.serpProvider || (settings.brightDataApiToken ? 'brightdata' : 'built_in');
   const providerNames: Record<string, string> = {
-    built_in: 'Built-in Rank Engine',
+    built_in: 'Search Console estimate',
     serper: 'Serper.dev API',
     serpapi: 'SerpApi',
     brightdata: 'Bright Data SERP',
@@ -253,68 +254,19 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
   };
   const activeProviderName = providerNames[serpProvider] || 'Rank Engine';
 
-  const handleRunRankCheck = () => {
+  const [rankCheckMessage, setRankCheckMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const handleRunRankCheck = async () => {
     setIsTracking(true);
-    setTrackingProgress(10);
-
-    setTimeout(() => setTrackingProgress(50), 600);
-    setTimeout(() => {
-      setTrackingProgress(100);
-      const todayStr = new Date().toISOString().slice(0, 10);
-      
-      // Fluctuate ranks for active keywords and save date-wise snapshots
-      const currentList = storage.getKeywords(website.id);
-      let updatedCount = 0;
-
-      currentList.forEach(k => {
-        if (k.status === 'active') {
-          updatedCount++;
-          const oldRank = k.currentRank || 14;
-          const delta = Math.floor(Math.random() * 5) - 2; // -2 to +2
-          const newRank = Math.max(1, Math.min(80, oldRank + delta));
-          const rankChange = oldRank - newRank;
-
-          storage.saveKeyword({
-            ...k,
-            previousRank: oldRank,
-            currentRank: newRank,
-            bestRank: k.bestRank ? Math.min(k.bestRank, newRank) : newRank,
-            lastTrackedAt: new Date().toISOString()
-          });
-
-          storage.saveRankSnapshot({
-            id: `snap-${k.id}-${Date.now()}`,
-            keywordId: k.id,
-            websiteId: website.id,
-            snapshotDate: todayStr,
-            keyword: k.keyword,
-            rank: newRank,
-            previousRank: oldRank,
-            rankChange,
-            rankedUrl: k.targetUrl,
-            country: k.country || 'IN',
-            language: k.language || 'en',
-            device: k.device || 'mobile',
-            serpFeatures: k.serpFeatures
-          });
-        }
-      });
-
-      storage.addSyncJob({
-        id: `job-serp-${Date.now()}`,
-        websiteId: website.id,
-        jobType: 'serp_rank_check',
-        status: 'completed',
-        startedAt: new Date().toISOString(),
-        endedAt: new Date(Date.now() + 1400).toISOString(),
-        lastSyncedDate: todayStr,
-        attempts: 1,
-        recordsProcessed: updatedCount
-      });
-
-      setIsTracking(false);
-      refreshList();
-    }, 1400);
+    setTrackingProgress(0);
+    setRankCheckMessage(null);
+    const res = await checkKeywordRanks(website, storage.getKeywords(website.id), (d, t) => setTrackingProgress(Math.round((d / Math.max(1, t)) * 100)));
+    setIsTracking(false);
+    setRankCheckMessage(
+      res.errors.length
+        ? { ok: res.checked > 0, text: (res.checked ? `Checked ${res.checked} keywords. ` : '') + res.errors[0] }
+        : { ok: true, text: `Checked ${res.checked} keywords with ${activeProviderName}: ${res.ranked} ranking in the results.` }
+    );
+    refreshList();
   };
 
   const handleDeleteKeyword = (id: string) => {
@@ -391,6 +343,12 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
           </button>
         </div>
       </div>
+
+      {rankCheckMessage && (
+        <div className={`p-3 rounded-xl border text-xs font-medium ${rankCheckMessage.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'}`}>
+          {rankCheckMessage.text}
+        </div>
+      )}
 
       {/* Multi-Color Metric Cards (Clickable to Filter) */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">

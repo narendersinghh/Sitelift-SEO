@@ -22,22 +22,48 @@ import {
   UserAccount
 } from '../types';
 
-import {
-  initialWebsites,
-  initialGaConnections,
-  initialGscConnections,
-  initialCategoryRules,
-  initialKeywords,
-  initialRankSnapshots,
-  generateMockPageMetrics,
-  generateMockGscMetrics,
-  initialInsights,
-  initialActivities,
-  initialMonthlyReports,
-  initialGlobalSettings,
-  initialSyncJobs,
-  initialInstallerState
-} from '../data/mockData';
+import { api } from './api';
+
+const randomToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+
+// Clean defaults for a fresh installation (no demo data).
+const initialWebsites: Website[] = [];
+const initialGaConnections: Record<string, GaConnection> = {};
+const initialGscConnections: Record<string, GscConnection> = {};
+const initialCategoryRules: CategoryRule[] = [];
+const initialKeywords: Keyword[] = [];
+const initialRankSnapshots: KeywordRankSnapshot[] = [];
+const initialInsights: Insight[] = [];
+const initialActivities: Activity[] = [];
+const initialMonthlyReports: MonthlyReport[] = [];
+const initialInstallerState = { isInstalled: true } as unknown as InstallerState;
+export const initialGlobalSettings: GlobalSettings = {
+  appName: 'Sitelift',
+  timezone: 'Asia/Kolkata',
+  dateFormat: 'YYYY-MM-DD',
+  defaultReportDay: 1,
+  googleAuthMethod: 'service_account',
+  googleClientId: '',
+  googleClientSecret: '',
+  googleConnectedAccount: { email: '', connectedAt: '', status: 'disconnected', scopes: [] },
+  serpProvider: 'built_in',
+  serpApiKey: '',
+  serpApiEndpoint: '',
+  serpCustomHeaders: '',
+  brightDataApiToken: '',
+  brightDataZone: '',
+  brightDataDepthLimit: 100,
+  defaultRetentionDaysDailyMetrics: 365,
+  defaultRetentionDaysGscQueries: 180,
+  defaultRetentionDaysRankSnapshots: 730,
+  defaultRetentionDaysSyncLogs: 60,
+  storeRawApiResponses: false,
+  cronSecretToken: '',
+  autoCronEnabled: true,
+  emailNotifications: false,
+  notificationEmail: '',
+  aiSettings: { enabled: false, provider: 'gemini', apiKey: '', model: 'gemini-2.5-flash', customEndpoint: '', temperature: 0.7 }
+};
 
 const STORAGE_KEYS = {
   WEBSITES: 'sitelift_websites',
@@ -61,218 +87,162 @@ const STORAGE_KEYS = {
   SUBMITTED_PAGES: 'sitelift_submitted_pages'
 };
 
-const initialUsers: UserAccount[] = [
-  {
-    id: 'usr-admin-1',
-    name: 'Primary Administrator',
-    email: 'admin@sitelift.local',
-    role: 'admin',
-    status: 'active',
-    title: 'System Admin',
-    assignedWebsiteIds: ['all'],
-    lastLoginAt: '2026-09-05T09:15:00Z',
-    createdAt: '2026-01-01T00:00:00Z'
-  },
-  {
-    id: 'usr-seo-2',
-    name: 'Sarah Jenkins',
-    email: 'sarah.j@sitelift.agency',
-    role: 'admin',
-    status: 'active',
-    title: 'SEO Lead',
-    assignedWebsiteIds: ['all'],
-    lastLoginAt: '2026-09-04T16:42:00Z',
-    createdAt: '2026-02-15T10:30:00Z'
-  },
-  {
-    id: 'usr-analyst-3',
-    name: 'Marcus Vance',
-    email: 'marcus.vance@sitelift.agency',
-    role: 'admin',
-    status: 'active',
-    title: 'Project Admin',
-    assignedWebsiteIds: ['site-acme', 'site-brew'],
-    lastLoginAt: '2026-09-03T11:20:00Z',
-    createdAt: '2026-03-01T14:00:00Z'
-  },
-  {
-    id: 'usr-viewer-4',
-    name: 'David Chen',
-    email: 'david.chen@acmecorp.io',
-    role: 'admin',
-    status: 'inactive',
-    title: 'Client Admin',
-    assignedWebsiteIds: ['site-acme'],
-    lastLoginAt: '2026-08-28T08:12:00Z',
-    createdAt: '2026-04-10T09:00:00Z'
-  }
-];
+// Keys that are kept per-browser / in memory only and never written to the server.
+const LOCAL_KEYS = new Set([STORAGE_KEYS.ACTIVE_WEBSITE_ID]);
+const MEMORY_KEYS = new Set([STORAGE_KEYS.AUTH_USER, STORAGE_KEYS.USERS]);
+
+export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+type SaveListener = (status: SaveStatus, message?: string) => void;
 
 class StorageService {
+  private cache: Record<string, any> = {};
+  private pending = new Map<string, ReturnType<typeof setTimeout>>();
+  private inflight = 0;
+  private listeners = new Set<SaveListener>();
+  public lastSaveError = '';
+
   private get<T>(key: string, fallback: T): T {
-    try {
-      const data = localStorage.getItem(key);
-      return data ? JSON.parse(data) : fallback;
-    } catch {
-      return fallback;
+    if (LOCAL_KEYS.has(key)) {
+      try {
+        const v = localStorage.getItem(key);
+        return v ? JSON.parse(v) : fallback;
+      } catch {
+        return fallback;
+      }
     }
+    const v = this.cache[key];
+    if (v !== null && v !== undefined) return v;
+    // never hand out (and later mutate) the shared default objects
+    return fallback && typeof fallback === 'object' ? structuredClone(fallback) : fallback;
   }
 
   private set<T>(key: string, value: T): void {
+    if (LOCAL_KEYS.has(key)) {
+      try {
+        localStorage.setItem(key, JSON.stringify(value));
+      } catch {
+        /* ignore quota / private mode */
+      }
+      return;
+    }
+    this.cache[key] = value;
+    if (MEMORY_KEYS.has(key)) return;
+    this.schedule(key);
+  }
+
+  private schedule(key: string) {
+    const t = this.pending.get(key);
+    if (t) clearTimeout(t);
+    this.emit('saving');
+    this.pending.set(key, setTimeout(() => this.flushKey(key), 350));
+  }
+
+  private async flushKey(key: string) {
+    this.pending.delete(key);
+    this.inflight++;
     try {
-      localStorage.setItem(key, JSON.stringify(value));
-    } catch (e) {
-      console.error('Failed to save to localStorage:', e);
+      await api('state/' + key, { method: 'PUT', raw: JSON.stringify(this.cache[key] ?? null) });
+      this.lastSaveError = '';
+    } catch (e: any) {
+      this.lastSaveError = e?.message || 'Could not save changes to the server.';
+    } finally {
+      this.inflight--;
+      if (this.inflight === 0 && this.pending.size === 0) this.emit(this.lastSaveError ? 'error' : 'saved', this.lastSaveError);
     }
   }
 
-  // Initialize defaults if empty
+  /** Immediately send all pending changes (used before logout / page unload). */
+  public async flush(): Promise<void> {
+    const keys = Array.from(this.pending.keys());
+    keys.forEach(k => clearTimeout(this.pending.get(k)!));
+    await Promise.all(keys.map(k => this.flushKey(k)));
+  }
+
+  public flushOnUnload(): void {
+    this.pending.forEach((t, key) => {
+      clearTimeout(t);
+      try {
+        navigator.sendBeacon('api/state/' + key, new Blob([JSON.stringify(this.cache[key] ?? null)], { type: 'application/json' }));
+      } catch {
+        /* ignore */
+      }
+    });
+    this.pending.clear();
+  }
+
+  public hasPendingChanges(): boolean {
+    return this.pending.size > 0 || this.inflight > 0;
+  }
+
+  public onSaveStatus(fn: SaveListener): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private emit(status: SaveStatus, message?: string) {
+    this.listeners.forEach(l => l(status, message));
+  }
+
+  /** Load the full workspace state from the server. */
+  public async load(): Promise<void> {
+    const res = await api<{ state: Record<string, any> }>('state');
+    this.cache = { ...(res.state || {}), [STORAGE_KEYS.AUTH_USER]: this.cache[STORAGE_KEYS.AUTH_USER], [STORAGE_KEYS.USERS]: this.cache[STORAGE_KEYS.USERS] };
+    if (!this.cache[STORAGE_KEYS.GLOBAL_SETTINGS]) {
+      this.set(STORAGE_KEYS.GLOBAL_SETTINGS, { ...initialGlobalSettings, cronSecretToken: 'sl_' + randomToken() });
+    }
+    this.init();
+  }
+
   public init(): void {
-    if (!localStorage.getItem(STORAGE_KEYS.WEBSITES)) {
-      this.resetToDefaults();
-    } else {
-      this.autoSyncGa4GscDailyAtMidnight();
-    }
+    const sites = this.getWebsites();
+    const active = this.getActiveWebsiteId();
+    if (sites.length && !sites.some(s => s.id === active)) this.setActiveWebsiteId(sites[0].id);
   }
 
-  public resetToDefaults(): void {
-    this.set(STORAGE_KEYS.WEBSITES, initialWebsites);
-    this.set(STORAGE_KEYS.GA_CONNECTIONS, initialGaConnections);
-    this.set(STORAGE_KEYS.GSC_CONNECTIONS, initialGscConnections);
-    this.set(STORAGE_KEYS.CATEGORY_RULES, initialCategoryRules);
-    this.set(STORAGE_KEYS.KEYWORDS, initialKeywords);
-    this.set(STORAGE_KEYS.RANK_SNAPSHOTS, initialRankSnapshots);
-    this.set(STORAGE_KEYS.PAGE_METRICS, generateMockPageMetrics());
-    this.set(STORAGE_KEYS.GSC_METRICS, generateMockGscMetrics());
-    this.set(STORAGE_KEYS.INSIGHTS, initialInsights);
-    this.set(STORAGE_KEYS.ACTIVITIES, initialActivities);
-    this.set(STORAGE_KEYS.MONTHLY_REPORTS, initialMonthlyReports);
-    this.set(STORAGE_KEYS.GLOBAL_SETTINGS, initialGlobalSettings);
-    this.set(STORAGE_KEYS.SYNC_JOBS, initialSyncJobs);
-    this.set(STORAGE_KEYS.INSTALLER_STATE, initialInstallerState);
-    this.set(STORAGE_KEYS.ACTIVE_WEBSITE_ID, 'site-acme');
-    this.set(STORAGE_KEYS.USERS, initialUsers);
-    this.set(STORAGE_KEYS.AUTH_USER, {
-      id: 'usr-1',
-      email: 'admin@sitelift.local',
-      name: 'Primary Administrator',
-      role: 'admin',
-      loggedInAt: new Date().toISOString(),
-      csrfToken: 'csrf_' + Math.random().toString(36).substring(2, 15)
-    });
+  /** Wipe all workspace data (websites, metrics, keywords, settings) on the server. */
+  public async resetToDefaults(): Promise<void> {
+    await this.flush();
+    await api('state/reset', { body: {} });
+    const auth = this.cache[STORAGE_KEYS.AUTH_USER];
+    const users = this.cache[STORAGE_KEYS.USERS];
+    this.cache = { [STORAGE_KEYS.AUTH_USER]: auth, [STORAGE_KEYS.USERS]: users };
+    this.set(STORAGE_KEYS.GLOBAL_SETTINGS, { ...initialGlobalSettings, cronSecretToken: 'sl_' + randomToken() });
+    this.setActiveWebsiteId('');
   }
 
-  /**
-   * Cleans only demo/mock data to start as a fresh application.
-   * - Retains all existing app configuration, API keys, OAuth credentials, global settings, and auth users.
-   * - Retains user-created custom websites/projects (removes default mock demo properties 'site-acme', 'site-brew', 'site-northstar').
-   * - If no custom website remains, keeps the active website list empty or ready for the user to add new projects.
-   * - Clears demo keywords, mock page metrics, mock GSC search metrics, mock rank snapshots, mock insights, mock activities, and mock reports associated with demo sites.
-   */
-  public clearDemoData(): { customWebsitesKept: number } {
-    const demoSiteIds = new Set(['site-acme', 'site-brew', 'site-northstar']);
-    
-    // 1. Filter out only demo websites, preserving any added custom websites/projects
-    const allWebsites = this.getWebsites();
-    const customWebsites = allWebsites.filter(w => !demoSiteIds.has(w.id));
-    this.set(STORAGE_KEYS.WEBSITES, customWebsites);
-
-    // Update active website ID if the current active was a demo site
-    const currentActiveId = this.getActiveWebsiteId();
-    if (demoSiteIds.has(currentActiveId)) {
-      if (customWebsites.length > 0) {
-        this.setActiveWebsiteId(customWebsites[0].id);
-      } else {
-        this.setActiveWebsiteId('');
+  /** Delete granular data older than the retention windows in settings. Returns rows removed. */
+  public pruneRetention(): number {
+    const st = this.getGlobalSettings();
+    const cut = (days?: number) => new Date(Date.now() - Math.max(30, days || 365) * 86400000).toISOString().slice(0, 10);
+    let removed = 0;
+    const prune = <T,>(key: string, field: keyof T, days?: number) => {
+      const list = this.get<T[]>(key, []);
+      const c = cut(days);
+      const kept = list.filter(r => String(r[field] || '').slice(0, 10) >= c);
+      if (kept.length !== list.length) {
+        removed += list.length - kept.length;
+        this.set(key, kept);
       }
-    }
-
-    // 2. Clean GA & GSC connections for demo sites
-    const gaConns = this.getGaConnections();
-    const gscConns = this.getGscConnections();
-    const filteredGa: Record<string, GaConnection> = {};
-    const filteredGsc: Record<string, GscConnection> = {};
-
-    Object.keys(gaConns).forEach(siteId => {
-      if (!demoSiteIds.has(siteId)) {
-        filteredGa[siteId] = gaConns[siteId];
-      }
-    });
-
-    Object.keys(gscConns).forEach(siteId => {
-      if (!demoSiteIds.has(siteId)) {
-        filteredGsc[siteId] = gscConns[siteId];
-      }
-    });
-
-    this.set(STORAGE_KEYS.GA_CONNECTIONS, filteredGa);
-    this.set(STORAGE_KEYS.GSC_CONNECTIONS, filteredGsc);
-
-    // 3. Clean Category Rules for demo sites
-    const allRules = this.get<CategoryRule[]>(STORAGE_KEYS.CATEGORY_RULES, []);
-    const customRules = allRules.filter(r => !demoSiteIds.has(r.websiteId));
-    this.set(STORAGE_KEYS.CATEGORY_RULES, customRules);
-
-    // 4. Clean Keywords & Rank Snapshots for demo sites
-    const allKeywords = this.get<Keyword[]>(STORAGE_KEYS.KEYWORDS, []);
-    const customKeywords = allKeywords.filter(k => !demoSiteIds.has(k.websiteId));
-    this.set(STORAGE_KEYS.KEYWORDS, customKeywords);
-
-    const customKeywordIds = new Set(customKeywords.map(k => k.id));
-    const allSnapshots = this.get<KeywordRankSnapshot[]>(STORAGE_KEYS.RANK_SNAPSHOTS, []);
-    const customSnapshots = allSnapshots.filter(s => customKeywordIds.has(s.keywordId));
-    this.set(STORAGE_KEYS.RANK_SNAPSHOTS, customSnapshots);
-
-    // 5. Clean Page Metrics & GSC Metrics for demo sites
-    const allPageMetrics = this.get<PageMetricDaily[]>(STORAGE_KEYS.PAGE_METRICS, []);
-    const customPageMetrics = allPageMetrics.filter(m => !demoSiteIds.has(m.websiteId));
-    this.set(STORAGE_KEYS.PAGE_METRICS, customPageMetrics);
-
-    const allGscMetrics = this.get<GscQueryMetricDaily[]>(STORAGE_KEYS.GSC_METRICS, []);
-    const customGscMetrics = allGscMetrics.filter(m => !demoSiteIds.has(m.websiteId));
-    this.set(STORAGE_KEYS.GSC_METRICS, customGscMetrics);
-
-    // 6. Clean Insights, Activities, Reports, and Sync Jobs for demo sites
-    const allInsights = this.get<Insight[]>(STORAGE_KEYS.INSIGHTS, []);
-    this.set(STORAGE_KEYS.INSIGHTS, allInsights.filter(i => !demoSiteIds.has(i.websiteId)));
-
-    const allActivities = this.get<Activity[]>(STORAGE_KEYS.ACTIVITIES, []);
-    this.set(STORAGE_KEYS.ACTIVITIES, allActivities.filter(a => !demoSiteIds.has(a.websiteId)));
-
-    const allReports = this.get<MonthlyReport[]>(STORAGE_KEYS.MONTHLY_REPORTS, []);
-    this.set(STORAGE_KEYS.MONTHLY_REPORTS, allReports.filter(r => !demoSiteIds.has(r.websiteId)));
-
-    const allSyncJobs = this.get<SyncJob[]>(STORAGE_KEYS.SYNC_JOBS, []);
-    this.set(STORAGE_KEYS.SYNC_JOBS, allSyncJobs.filter(j => !demoSiteIds.has(j.websiteId)));
-
-    return { customWebsitesKept: customWebsites.length };
+    };
+    prune<PageMetricDaily>(STORAGE_KEYS.PAGE_METRICS, 'date', st.defaultRetentionDaysDailyMetrics);
+    prune<GscQueryMetricDaily>(STORAGE_KEYS.GSC_METRICS, 'date', st.defaultRetentionDaysGscQueries);
+    prune<KeywordRankSnapshot>(STORAGE_KEYS.RANK_SNAPSHOTS, 'snapshotDate', st.defaultRetentionDaysRankSnapshots);
+    prune<SyncJob>(STORAGE_KEYS.SYNC_JOBS, 'startedAt', st.defaultRetentionDaysSyncLogs);
+    return removed;
   }
 
   // Auth User
   public getAuthUser(): AuthUser | null {
-    const user = this.get<AuthUser | null>(STORAGE_KEYS.AUTH_USER, null);
-    if (!user) return null;
-
-    // Check session expiration (if not "keep logged in")
-    if (user.expiresAt) {
-      const expiryTimestamp = new Date(user.expiresAt).getTime();
-      if (!isNaN(expiryTimestamp) && Date.now() > expiryTimestamp) {
-        // Session expired (e.g. 24 hours without "keep logged in")
-        this.logout();
-        return null;
-      }
-    }
-
-    return user;
+    return this.cache[STORAGE_KEYS.AUTH_USER] || null;
   }
 
   public setAuthUser(user: AuthUser | null): void {
-    this.set(STORAGE_KEYS.AUTH_USER, user);
+    this.cache[STORAGE_KEYS.AUTH_USER] = user;
   }
 
   // Active Website
   public getActiveWebsiteId(): string {
-    return this.get<string>(STORAGE_KEYS.ACTIVE_WEBSITE_ID, 'site-acme');
+    return this.get<string>(STORAGE_KEYS.ACTIVE_WEBSITE_ID, '');
   }
 
   public setActiveWebsiteId(id: string): void {
@@ -559,7 +529,7 @@ class StorageService {
     const pageMetrics = this.getPageMetrics(websiteId);
     const gscMetrics = this.getGscMetrics(websiteId);
     const website = this.getWebsites().find(w => w.id === websiteId) || this.getWebsites()[0];
-    const domain = website?.domain || 'acmesoftware.io';
+    const domain = website?.domain || '';
 
     // Group known URLs
     const urlMap: Record<
@@ -627,116 +597,7 @@ class StorageService {
 
     // Check if website has an active GSC connection
     const gscConns = this.getGscConnections();
-    const isGscConnected = gscConns[websiteId] && gscConns[websiteId].status === 'connected';
 
-    // Only include sample sitemap catalog URLs if the site is 'site-acme' AND GSC is NOT connected
-    const additionalSitemapUrls = (websiteId === 'site-acme' && !isGscConnected) ? [
-      {
-        path: '/docs/api-v2-authentication-reference',
-        category: 'Docs',
-        indexStatus: 'indexed' as PageIndexStatus,
-        statusLabel: 'Indexed',
-        sessions: 0,
-        clicks: 0,
-        impressions: 120,
-        pos: 34.2,
-        mobile: 'good' as const,
-        cwv: 'good' as const
-      },
-      {
-        path: '/changelog/release-2026-06-patch-4',
-        category: 'Changelog',
-        indexStatus: 'indexed' as PageIndexStatus,
-        statusLabel: 'Indexed',
-        sessions: 0,
-        clicks: 0,
-        impressions: 0,
-        pos: 0,
-        mobile: 'good' as const,
-        cwv: 'good' as const
-      },
-      {
-        path: '/drafts/q3-customer-interview-draft',
-        category: 'Blog',
-        indexStatus: 'excluded_noindex' as PageIndexStatus,
-        statusLabel: 'Excluded by "noindex" tag',
-        sessions: 0,
-        clicks: 0,
-        impressions: 0,
-        pos: 0,
-        mobile: 'good' as const,
-        cwv: 'good' as const,
-        note: 'Contains <meta name="robots" content="noindex">. Remove tag if this draft is meant to be indexed.'
-      },
-      {
-        path: '/landing/temp-partner-deal-2025',
-        indexStatus: 'discovered_not_indexed' as PageIndexStatus,
-        category: 'Landing Pages',
-        statusLabel: 'Discovered – currently not indexed',
-        sessions: 0,
-        clicks: 0,
-        impressions: 0,
-        pos: 0,
-        mobile: 'needs_improvement' as const,
-        cwv: 'needs_improvement' as const,
-        note: 'Googlebot discovered URL in sitemap but has not allocated crawl budget yet. Boost internal linking.'
-      },
-      {
-        path: '/features/legacy-export-tool-deprecated',
-        indexStatus: 'crawled_not_indexed' as PageIndexStatus,
-        category: 'Features',
-        statusLabel: 'Crawled – currently not indexed',
-        sessions: 0,
-        clicks: 0,
-        impressions: 0,
-        pos: 0,
-        mobile: 'good' as const,
-        cwv: 'good' as const,
-        note: 'Crawled by Googlebot but quality algorithm chose not to index. Needs content refresh or 301 redirect.'
-      },
-      {
-        path: '/old-press/announcing-seed-funding-2023',
-        indexStatus: 'not_found_404' as PageIndexStatus,
-        category: 'General',
-        statusLabel: 'Not found (404 Error)',
-        sessions: 0,
-        clicks: 0,
-        impressions: 0,
-        pos: 0,
-        mobile: 'poor' as const,
-        cwv: 'poor' as const,
-        note: 'Returns HTTP 404. Setup 301 redirect to /about or update sitemap XML.'
-      },
-      {
-        path: '/blog/productivity-tips-duplicate-print-version',
-        indexStatus: 'duplicate_no_canonical' as PageIndexStatus,
-        category: 'Blog',
-        statusLabel: 'Duplicate without user-selected canonical',
-        sessions: 0,
-        clicks: 0,
-        impressions: 0,
-        pos: 0,
-        mobile: 'good' as const,
-        cwv: 'good' as const,
-        note: 'Duplicate content detected. Add rel="canonical" href targeting main article.'
-      }
-    ] : [];
-
-    additionalSitemapUrls.forEach(extra => {
-      const fullUrl = `https://${domain}${extra.path}`;
-      if (!urlMap[fullUrl]) {
-        urlMap[fullUrl] = {
-          pageUrl: fullUrl,
-          cleanPath: extra.path,
-          category: extra.category,
-          sessions: extra.sessions,
-          clicks: extra.clicks,
-          impressions: extra.impressions,
-          positions: extra.pos > 0 ? [extra.pos] : [],
-          queries: {}
-        };
-      }
-    });
 
     const result: SubmittedPageItem[] = Object.values(urlMap).map((entry, idx) => {
       const avgPos = entry.positions.length > 0
@@ -744,19 +605,9 @@ class StorageService {
         : 0;
       const ctr = entry.impressions > 0 ? Number(((entry.clicks / entry.impressions) * 100).toFixed(2)) : 0;
       
-      const extraInfo = additionalSitemapUrls.find(a => entry.cleanPath.includes(a.path));
-      let indexStatus: PageIndexStatus = extraInfo ? extraInfo.indexStatus : 'indexed';
-      let indexStatusLabel = extraInfo ? extraInfo.statusLabel : 'Indexed';
-
-      if (!extraInfo) {
-        if (entry.impressions > 0 || entry.sessions > 0) {
-          indexStatus = 'indexed';
-          indexStatusLabel = 'Indexed & Live';
-        } else {
-          indexStatus = 'indexed';
-          indexStatusLabel = 'Indexed';
-        }
-      }
+      // Search Console only reports pages that appeared in results, so impressions prove indexing.
+      const indexStatus: PageIndexStatus = 'indexed';
+      const indexStatusLabel = entry.impressions > 0 ? 'Indexed (has impressions)' : entry.sessions > 0 ? 'Getting traffic' : 'No search data yet';
 
       const isZeroTraffic = entry.sessions === 0 && entry.clicks === 0;
       const isZeroImpressions = entry.impressions === 0;
@@ -785,7 +636,7 @@ class StorageService {
         category: entry.category,
         indexStatus,
         indexStatusLabel,
-        lastCrawledAt: new Date(Date.now() - ((idx % 7) + 1) * 86400000).toISOString().slice(0, 10),
+        lastCrawledAt: '',
         sitemapSubmitted: true,
         totalSessions: entry.sessions,
         totalClicks: entry.clicks,
@@ -796,65 +647,12 @@ class StorageService {
         isZeroImpressions,
         isTopPerformer,
         topQueries: topQueriesList,
-        mobileUsability: extraInfo?.mobile || 'good',
-        coreWebVitals: extraInfo?.cwv || 'good',
-        diagnosisNote: extraInfo?.note
+        mobileUsability: 'good',
+        coreWebVitals: 'good'
       };
     });
 
     return result.sort((a, b) => b.totalClicks - a.totalClicks);
-  }
-
-  // Automatic Midnight Daily Sync for GA4 & GSC (excludes keyword ranking per instructions)
-  public autoSyncGa4GscDailyAtMidnight(websiteId?: string): void {
-    try {
-      const websites = this.getWebsites();
-      const targetSites = websiteId ? websites.filter(w => w.id === websiteId) : websites;
-      const todayStr = new Date().toISOString().slice(0, 10);
-      const gaConnections = this.getGaConnections();
-      const gscConnections = this.getGscConnections();
-
-      let hasUpdated = false;
-      targetSites.forEach(site => {
-        const ga = gaConnections[site.id];
-        const gsc = gscConnections[site.id];
-
-        // Check if synced today
-        const gaLastDate = ga?.lastSyncedAt ? ga.lastSyncedAt.slice(0, 10) : '';
-        const gscLastDate = gsc?.lastSyncedAt ? gsc.lastSyncedAt.slice(0, 10) : '';
-
-        if (gaLastDate !== todayStr) {
-          if (ga) {
-            gaConnections[site.id] = {
-              ...ga,
-              lastSyncedAt: new Date().toISOString(),
-              lastSyncStatus: 'success',
-              status: 'connected'
-            };
-            hasUpdated = true;
-          }
-        }
-
-        if (gscLastDate !== todayStr) {
-          if (gsc) {
-            gscConnections[site.id] = {
-              ...gsc,
-              lastSyncedAt: new Date().toISOString(),
-              lastSyncStatus: 'success',
-              status: 'connected'
-            };
-            hasUpdated = true;
-          }
-        }
-      });
-
-      if (hasUpdated) {
-        this.set(STORAGE_KEYS.GA_CONNECTIONS, gaConnections);
-        this.set(STORAGE_KEYS.GSC_CONNECTIONS, gscConnections);
-      }
-    } catch (err) {
-      console.warn('Auto midnight sync failed:', err);
-    }
   }
 
   // Insights
@@ -948,7 +746,7 @@ class StorageService {
 
   // Sync Jobs
   public getSyncJobs(websiteId?: string): SyncJob[] {
-    const list = this.get<SyncJob[]>(STORAGE_KEYS.SYNC_JOBS, initialSyncJobs);
+    const list = this.get<SyncJob[]>(STORAGE_KEYS.SYNC_JOBS, []);
     if (websiteId) {
       return list.filter(j => j.websiteId === websiteId);
     }
@@ -986,228 +784,47 @@ class StorageService {
     this.setAuthUser(user);
   }
 
-  public logout(): void {
-    localStorage.removeItem(STORAGE_KEYS.AUTH_USER);
+  public async logout(): Promise<void> {
+    try {
+      await this.flush();
+      await api('auth/logout', { body: {}, silent401: true });
+    } catch {
+      /* ignore */
+    }
+    this.cache = {};
   }
 
-  // User Management
+  // User Management (stored securely on the server)
   public getUsers(): UserAccount[] {
-    const list = this.get<any[]>(STORAGE_KEYS.USERS, []);
-    if (!list || list.length === 0) {
-      this.set(STORAGE_KEYS.USERS, initialUsers);
-      return initialUsers;
-    }
-    // Normalize role to 'admin' and status to 'active' | 'inactive'
-    const normalized: UserAccount[] = list.map(u => ({
-      ...u,
-      role: 'admin' as const,
-      status: (u.status === 'inactive' || u.status === 'suspended') ? 'inactive' : 'active',
-      assignedWebsiteIds: Array.isArray(u.assignedWebsiteIds) && u.assignedWebsiteIds.length > 0 ? u.assignedWebsiteIds : ['all']
-    }));
-    return normalized;
+    return this.get<UserAccount[]>(STORAGE_KEYS.USERS, []);
+  }
+
+  public async loadUsers(): Promise<UserAccount[]> {
+    const res = await api<{ users: UserAccount[] }>('users');
+    this.cache[STORAGE_KEYS.USERS] = res.users || [];
+    return this.cache[STORAGE_KEYS.USERS];
   }
 
   public getUserById(id: string): UserAccount | undefined {
     return this.getUsers().find(u => u.id === id);
   }
 
-  public saveUsers(users: UserAccount[]): void {
-    this.set(STORAGE_KEYS.USERS, users);
+  public async addUser(userData: Partial<UserAccount> & { password: string }): Promise<UserAccount> {
+    const res = await api<{ user: UserAccount }>('users', { body: userData });
+    await this.loadUsers();
+    return res.user;
   }
 
-  public addUser(userData: Omit<UserAccount, 'id' | 'createdAt'>): UserAccount {
-    const users = this.getUsers();
-    const newUser: UserAccount = {
-      ...userData,
-      id: `usr-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`,
-      createdAt: new Date().toISOString()
-    };
-    users.push(newUser);
-    this.saveUsers(users);
-    return newUser;
+  public async updateUser(id: string, updates: Partial<UserAccount> & { password?: string }): Promise<UserAccount> {
+    const res = await api<{ user: UserAccount }>('users/' + encodeURIComponent(id), { method: 'PATCH', body: updates });
+    await this.loadUsers();
+    return res.user;
   }
 
-  public updateUser(id: string, updates: Partial<UserAccount>): UserAccount | null {
-    const users = this.getUsers();
-    const idx = users.findIndex(u => u.id === id);
-    if (idx === -1) return null;
-    users[idx] = { ...users[idx], ...updates };
-    this.saveUsers(users);
-    return users[idx];
-  }
-
-  public deleteUser(id: string): boolean {
-    const users = this.getUsers();
-    const filtered = users.filter(u => u.id !== id);
-    if (filtered.length === users.length) return false;
-    this.saveUsers(filtered);
-    return true;
-  }
-
-  // App Version & Safe Release Update Management
-  public getVersionState(): AppVersionState {
-    const defaultState: AppVersionState = {
-      currentVersion: 'v1.2.0',
-      currentCommit: '9df84a1',
-      lastCheckedAt: new Date().toISOString(),
-      githubRepo: 'narendersinghh/Sitelift',
-      releaseChannel: 'stable',
-      latestAvailableRelease: null,
-      snapshots: [
-        {
-          id: 'snap-v1.2.0-current',
-          version: 'v1.2.0',
-          releaseTag: 'v1.2.0',
-          commitHash: '9df84a1',
-          createdAt: '2026-08-15T09:30:00Z',
-          notes: 'Active Production Build: Multi-period activity planner with pop-up calendar & keyword tracking engine',
-          type: 'release_archive',
-          fileCount: 42,
-          archiveSize: '3.8 MB',
-          schemaVersion: '2026_01_01_000001',
-          isCurrent: true,
-          canRollback: false
-        },
-        {
-          id: 'snap-v1.1.4-backup',
-          version: 'v1.1.4',
-          releaseTag: 'v1.1.4',
-          commitHash: '5b2c7e0',
-          createdAt: '2026-08-10T14:15:00Z',
-          notes: 'Auto Pre-Update Backup: Prior to midnight automated GSC sync engine deployment',
-          type: 'auto_backup',
-          fileCount: 38,
-          archiveSize: '3.6 MB',
-          schemaVersion: '2026_01_01_000001',
-          isCurrent: false,
-          canRollback: true
-        }
-      ]
-    };
-
-    const state = this.get<AppVersionState>(STORAGE_KEYS.VERSION_STATE, defaultState);
-
-    // Sanitize repository and ensure it points to the official repo
-    if (state.githubRepo === 'nrsheoran/sitelift-seo-suite' || !state.githubRepo) {
-      state.githubRepo = 'narendersinghh/Sitelift';
-      this.saveVersionState(state);
-    }
-
-    return state;
-  }
-
-  public saveVersionState(state: AppVersionState): void {
-    this.set(STORAGE_KEYS.VERSION_STATE, state);
-  }
-
-  public createBackupSnapshot(notes: string, type: 'auto_backup' | 'manual_snapshot' = 'manual_snapshot'): ReleaseSnapshot {
-    const state = this.getVersionState();
-    const newSnapshot: ReleaseSnapshot = {
-      id: `snap-${state.currentVersion}-${Date.now().toString(36)}`,
-      version: state.currentVersion,
-      releaseTag: state.currentVersion,
-      commitHash: state.currentCommit,
-      createdAt: new Date().toISOString(),
-      notes: notes || `Manual snapshot backup of ${state.currentVersion}`,
-      type,
-      fileCount: 42,
-      archiveSize: '3.9 MB',
-      schemaVersion: '2026_01_01_000001',
-      isCurrent: false,
-      canRollback: true
-    };
-
-    state.snapshots.unshift(newSnapshot);
-    this.saveVersionState(state);
-    return newSnapshot;
-  }
-
-  public rollbackToSnapshot(snapshotId: string): boolean {
-    const state = this.getVersionState();
-    const target = state.snapshots.find(s => s.id === snapshotId);
-    if (!target) return false;
-
-    // Create an automatic safety snapshot of the current state before rolling back
-    const safetyBackup: ReleaseSnapshot = {
-      id: `snap-pre-rollback-${Date.now().toString(36)}`,
-      version: state.currentVersion,
-      releaseTag: state.currentVersion,
-      commitHash: state.currentCommit,
-      createdAt: new Date().toISOString(),
-      notes: `Auto safety snapshot before rollback to ${target.version}`,
-      type: 'auto_backup',
-      fileCount: 42,
-      archiveSize: '3.9 MB',
-      schemaVersion: target.schemaVersion,
-      isCurrent: false,
-      canRollback: true
-    };
-
-    // Update active version
-    state.currentVersion = target.version;
-    state.currentCommit = target.commitHash;
-    state.snapshots = state.snapshots.map(s => ({
-      ...s,
-      isCurrent: s.id === target.id,
-      canRollback: s.id !== target.id
-    }));
-
-    state.snapshots.unshift(safetyBackup);
-    this.saveVersionState(state);
-    return true;
-  }
-
-  public applyUpdateToRelease(release: GitHubReleaseInfo): void {
-    const state = this.getVersionState();
-    
-    // Create automatic pre-update backup snapshot of current version
-    const preUpdateBackup: ReleaseSnapshot = {
-      id: `snap-${state.currentVersion}-pre-update-${Date.now().toString(36)}`,
-      version: state.currentVersion,
-      releaseTag: state.currentVersion,
-      commitHash: state.currentCommit,
-      createdAt: new Date().toISOString(),
-      notes: `Pre-update backup before upgrading to ${release.tag_name}`,
-      type: 'auto_backup',
-      fileCount: 42,
-      archiveSize: '3.9 MB',
-      schemaVersion: '2026_01_01_000001',
-      isCurrent: false,
-      canRollback: true
-    };
-
-    const newCurrentSnapshot: ReleaseSnapshot = {
-      id: `snap-${release.tag_name}-${Date.now().toString(36)}`,
-      version: release.tag_name,
-      releaseTag: release.tag_name,
-      commitHash: 'e71b30c',
-      createdAt: new Date().toISOString(),
-      notes: release.name || `Upgraded to ${release.tag_name}`,
-      type: 'release_archive',
-      fileCount: 46,
-      archiveSize: '4.2 MB',
-      schemaVersion: '2026_01_01_000002',
-      isCurrent: true,
-      canRollback: false
-    };
-
-    state.currentVersion = release.tag_name;
-    state.currentCommit = 'e71b30c';
-    state.latestAvailableRelease = null; // update applied
-    state.lastCheckedAt = new Date().toISOString();
-
-    state.snapshots = state.snapshots.map(s => ({
-      ...s,
-      isCurrent: false,
-      canRollback: true
-    }));
-
-    state.snapshots.unshift(newCurrentSnapshot);
-    state.snapshots.splice(1, 0, preUpdateBackup);
-
-    this.saveVersionState(state);
+  public async deleteUser(id: string): Promise<void> {
+    await api('users/' + encodeURIComponent(id), { method: 'DELETE', body: {} });
+    await this.loadUsers();
   }
 }
 
 export const storage = new StorageService();
-storage.init();

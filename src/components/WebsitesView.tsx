@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Website, WebsiteStatus } from '../types';
 import { storage } from '../services/storage';
+import { googleApi } from '../services/google';
 import { ALL_TIMEZONES } from '../data/geoConstants';
 
 interface WebsitesViewProps {
@@ -20,13 +21,17 @@ interface WebsitesViewProps {
   activeWebsite: Website | undefined;
   onSelectWebsite: (id: string) => void;
   onRefresh: () => void;
+  onCreated?: (id: string) => void;
+  onOpenConnections?: (id: string) => void;
 }
 
 export const WebsitesView: React.FC<WebsitesViewProps> = ({
   websites,
   activeWebsite,
   onSelectWebsite,
-  onRefresh
+  onRefresh,
+  onCreated,
+  onOpenConnections
 }) => {
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingSite, setEditingSite] = useState<Website | null>(null);
@@ -36,43 +41,40 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
   const [domain, setDomain] = useState('');
   const [timezone, setTimezone] = useState('Asia/Kolkata');
   const [brandTerms, setBrandTerms] = useState('');
-  const [googleAuthSource, setGoogleAuthSource] = useState<'global' | 'custom'>('global');
-  const [customGoogleEmail, setCustomGoogleEmail] = useState('');
-  const [customGoogleLabel, setCustomGoogleLabel] = useState('');
-
+  const [domainError, setDomainError] = useState('');
   const globalSettings = storage.getSettings();
-  const globalAccountEmail = globalSettings.googleConnectedAccount?.email || 'No global account';
+  const googleIdentity = googleApi.cachedStatus()?.identity || '';
+  const gaConns = storage.getGaConnections();
+  const gscConns = storage.getGscConnections();
 
   const handleSaveWebsite = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !domain.trim()) return;
+    const cleanDomain = domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^sc-domain:/, '').split(/[/?#]/)[0];
+    if (!name.trim() || !cleanDomain) return;
+    if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(cleanDomain)) {
+      setDomainError('Enter a domain like example.com or blog.example.com (no paths).');
+      return;
+    }
+    if (websites.some(w => w.domain === cleanDomain && w.id !== editingSite?.id)) {
+      setDomainError('This domain is already added.');
+      return;
+    }
+    setDomainError('');
 
     const brandArray = brandTerms
       .split(',')
       .map(b => b.trim())
       .filter(b => b.length > 0);
 
-    const customAccount = googleAuthSource === 'custom' && customGoogleEmail.trim() ? {
-      email: customGoogleEmail.trim().toLowerCase(),
-      label: customGoogleLabel.trim() || `${name.trim()} Google Account`,
-      connectedAt: new Date().toISOString(),
-      status: 'connected' as const,
-      scopes: [
-        'https://www.googleapis.com/auth/analytics.readonly',
-        'https://www.googleapis.com/auth/webmasters.readonly'
-      ]
-    } : undefined;
-
+    let createdId = '';
     if (editingSite) {
       const updated: Website = {
         ...editingSite,
         name: name.trim(),
-        domain: domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/$/, ''),
+        domain: cleanDomain,
         timezone,
         trafficDeclineThreshold: 20, // default standard decline threshold
         brandTerms: brandArray.length > 0 ? brandArray : [name.toLowerCase().trim()],
-        googleAuthSource,
-        customGoogleAccount: customAccount || (googleAuthSource === 'custom' ? editingSite.customGoogleAccount : undefined),
         updatedAt: new Date().toISOString()
       };
       storage.saveWebsite(updated);
@@ -81,29 +83,27 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
       const newSite: Website = {
         id: `site-${Date.now()}`,
         name: name.trim(),
-        domain: domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/$/, ''),
+        domain: cleanDomain,
         status: 'active',
         timezone,
         trafficDeclineThreshold: 20,
         brandTerms: brandArray.length > 0 ? brandArray : [name.toLowerCase().trim()],
-        googleAuthSource,
-        customGoogleAccount: customAccount,
+        googleAuthSource: 'global',
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       };
       storage.saveWebsite(newSite);
       setShowAddModal(false);
       onSelectWebsite(newSite.id);
+      createdId = newSite.id;
     }
 
     // Reset Form
     setName('');
     setDomain('');
     setBrandTerms('');
-    setGoogleAuthSource('global');
-    setCustomGoogleEmail('');
-    setCustomGoogleLabel('');
     onRefresh();
+    if (createdId) onCreated?.(createdId);
   };
 
   const handleOpenEdit = (site: Website) => {
@@ -112,9 +112,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
     setDomain(site.domain);
     setTimezone(site.timezone || globalSettings.timezone || 'Asia/Kolkata');
     setBrandTerms(site.brandTerms.join(', '));
-    setGoogleAuthSource(site.googleAuthSource || (site.customGoogleAccount?.email ? 'custom' : 'global'));
-    setCustomGoogleEmail(site.customGoogleAccount?.email || '');
-    setCustomGoogleLabel(site.customGoogleAccount?.label || '');
+    setDomainError('');
   };
 
   const [siteToDelete, setSiteToDelete] = useState<Website | null>(null);
@@ -288,24 +286,24 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   </div>
                 </div>
 
-                {/* Google Account Tag */}
                 {(() => {
-                  const projectEmail = site.googleAuthSource === 'custom' && site.customGoogleAccount?.email
-                    ? site.customGoogleAccount.email
-                    : globalAccountEmail;
-                  const isCustom = site.googleAuthSource === 'custom' && !!site.customGoogleAccount?.email;
+                  const ga = gaConns[site.id];
+                  const gsc = gscConns[site.id];
+                  const pill = (label: string, c?: { status?: string; lastSyncedAt?: string | null }, ok?: boolean) => (
+                    <span className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-bold border ${ok ? (c?.status === 'error' ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200') : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${ok ? (c?.status === 'error' ? 'bg-rose-500' : 'bg-emerald-500') : 'bg-slate-400'}`} />
+                      {label}{ok ? (c?.status === 'error' ? ' · error' : '') : ' · not linked'}
+                    </span>
+                  );
                   return (
-                    <div className="flex items-center justify-between text-[11px] p-2 bg-slate-50 border border-slate-200 rounded-xl">
-                      <div className="flex items-center gap-1.5 text-slate-600 truncate">
-                        <Mail className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                        <span className="font-semibold text-slate-700">Google Auth:</span>
-                        <span className="font-mono text-slate-900 truncate">{projectEmail}</span>
-                      </div>
-                      <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase shrink-0 ${
-                        isCustom ? 'bg-purple-100 text-purple-800 border border-purple-200' : 'bg-slate-200 text-slate-700'
-                      }`}>
-                        {isCustom ? 'Project Gmail' : 'Global Account'}
-                      </span>
+                    <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                      {pill('Search Console', gsc, !!gsc?.siteUrl)}
+                      {pill('GA4', ga, !!ga?.propertyId)}
+                      {onOpenConnections && (!gsc?.siteUrl || !ga?.propertyId) && (
+                        <button onClick={() => { onSelectWebsite(site.id); onOpenConnections(site.id); }} className="text-[11px] font-bold text-blue-700 hover:underline ml-1">
+                          Connect →
+                        </button>
+                      )}
                     </div>
                   );
                 })()}
@@ -381,10 +379,10 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
       {/* Add / Edit Modal */}
       {(showAddModal || editingSite) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
             <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
               <Globe className="w-4 h-4 text-blue-600" />
-              {editingSite ? 'Edit Project Configuration' : 'Add New Project to Sitelift'}
+              {editingSite ? 'Edit website' : 'Add a website'}
             </h3>
 
             <form onSubmit={handleSaveWebsite} className="space-y-4 text-xs">
@@ -406,10 +404,11 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   type="text"
                   placeholder="e.g. mysaas.com"
                   value={domain}
-                  onChange={e => setDomain(e.target.value)}
-                  className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none font-mono"
+                  onChange={e => { setDomain(e.target.value); setDomainError(''); }}
+                  className={`w-full px-3 py-2.5 bg-slate-50 border rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none font-mono ${domainError ? 'border-rose-400' : 'border-slate-300'}`}
                   required
                 />
+                {domainError && <p className="text-[11px] text-rose-600 mt-1 font-medium">{domainError}</p>}
               </div>
 
               <div>
@@ -433,7 +432,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   ))}
                 </select>
                 <p className="text-[10px] text-slate-500 mt-1">
-                  Daily midnight metric syncs and historical date boundaries for this project will be calculated in this timezone.
+                  Used for report dates and month boundaries for this project.
                 </p>
               </div>
 
@@ -453,93 +452,13 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                 </span>
               </div>
 
-              {/* Google Account Option */}
-              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-900 text-xs flex items-center gap-1.5">
-                    <Mail className="w-3.5 h-3.5 text-blue-600" />
-                    Google Account for this Project
-                  </span>
-                  <span className="text-[10px] text-slate-500 font-semibold">GA4 & GSC</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <label
-                    onClick={() => setGoogleAuthSource('global')}
-                    className={`p-2.5 rounded-lg border cursor-pointer transition flex items-start gap-2 ${
-                      googleAuthSource === 'global'
-                        ? 'bg-blue-50/70 border-blue-500 ring-1 ring-blue-500'
-                        : 'bg-white border-slate-200 hover:bg-slate-100/50'
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="siteAuthSource"
-                      checked={googleAuthSource === 'global'}
-                      onChange={() => setGoogleAuthSource('global')}
-                      className="mt-0.5 text-blue-600 focus:ring-blue-500"
-                    />
-                    <div className="text-[11px] leading-tight">
-                      <span className="font-bold text-slate-900 block">App-Wide Global Gmail</span>
-                      <span className="font-mono text-slate-600 text-[10px] block mt-0.5 truncate max-w-[150px]">
-                        {globalAccountEmail}
-                      </span>
-                    </div>
-                  </label>
-
-                  <label
-                    onClick={() => setGoogleAuthSource('custom')}
-                    className={`p-2.5 rounded-lg border cursor-pointer transition flex items-start gap-2 ${
-                      googleAuthSource === 'custom'
-                        ? 'bg-purple-50/70 border-purple-500 ring-1 ring-purple-500'
-                        : 'bg-white border-slate-200 hover:bg-slate-100/50'
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="siteAuthSource"
-                      checked={googleAuthSource === 'custom'}
-                      onChange={() => setGoogleAuthSource('custom')}
-                      className="mt-0.5 text-purple-600 focus:ring-purple-500"
-                    />
-                    <div className="text-[11px] leading-tight">
-                      <span className="font-bold text-slate-900 block">Connect Another Gmail</span>
-                      <span className="text-slate-500 text-[10px] block mt-0.5">
-                        Client or dedicated account
-                      </span>
-                    </div>
-                  </label>
-                </div>
-
-                {googleAuthSource === 'custom' && (
-                  <div className="space-y-2 pt-2 border-t border-slate-200 animate-in fade-in duration-150">
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        Client / Project Gmail Address <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="email"
-                        required={googleAuthSource === 'custom'}
-                        placeholder="e.g. client.marketing@domain.com"
-                        value={customGoogleEmail}
-                        onChange={e => setCustomGoogleEmail(e.target.value)}
-                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-xs font-mono focus:border-purple-500 focus:outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        Account Label (Optional)
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="e.g. Client Production Workspace"
-                        value={customGoogleLabel}
-                        onChange={e => setCustomGoogleLabel(e.target.value)}
-                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-xs focus:border-purple-500 focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                )}
+              <div className="p-3.5 bg-blue-50/60 border border-blue-100 rounded-xl text-[11px] text-slate-600 leading-relaxed flex gap-2">
+                <Mail className="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5" />
+                <span>
+                  GA4 &amp; Search Console use the workspace Google connection
+                  {googleIdentity ? <> (<strong className="font-mono text-slate-800">{googleIdentity}</strong>)</> : ' (set it up in Settings → Google)'}.
+                  After creating the project you&rsquo;ll pick its properties on the <strong>API Connection</strong> page.
+                </span>
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
@@ -557,7 +476,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   type="submit"
                   className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-xs transition-all"
                 >
-                  {editingSite ? 'Save Changes' : 'Create Project'}
+                  {editingSite ? 'Save changes' : 'Add website'}
                 </button>
               </div>
             </form>
