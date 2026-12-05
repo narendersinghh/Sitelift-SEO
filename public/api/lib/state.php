@@ -43,6 +43,23 @@ function state_read(string $key)
     return is_file($f) ? json_decode((string) file_get_contents($f), true) : null;
 }
 
+/**
+ * Read-modify-write one state key on the server (used by the server-side scheduler).
+ * Holds the same lock as browser saves, so the two never interleave. $fn receives the current
+ * value (null when the key doesn't exist) and returns the new value.
+ */
+function state_update(string $key, callable $fn)
+{
+    if (!preg_match('/^sitelift_[a-z0-9_]{1,60}$/', $key)) {
+        throw new InvalidArgumentException('Invalid state key.');
+    }
+    return with_lock('state-' . $key, function () use ($key, $fn) {
+        $next = $fn(state_read($key));
+        write_raw('state/' . $key . '.json', json_encode($next, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+        return $next;
+    });
+}
+
 function state_site_ids(): array
 {
     $ids = [];
