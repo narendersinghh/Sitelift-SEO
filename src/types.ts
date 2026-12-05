@@ -131,6 +131,7 @@ export type NavTab =
   | 'installer';
 
 export type PageIndexStatus =
+  | 'unknown'
   | 'indexed'
   | 'crawled_not_indexed'
   | 'discovered_not_indexed'
@@ -148,7 +149,7 @@ export interface SubmittedPageItem {
   indexStatus: PageIndexStatus;
   indexStatusLabel: string;
   lastCrawledAt: string;
-  sitemapSubmitted: boolean;
+  sitemapSubmitted?: boolean;
   totalSessions: number;
   totalClicks: number;
   totalImpressions: number;
@@ -165,8 +166,8 @@ export interface SubmittedPageItem {
     position: number;
     isBranded?: boolean;
   }[];
-  mobileUsability: 'good' | 'needs_improvement' | 'poor';
-  coreWebVitals: 'good' | 'needs_improvement' | 'poor';
+  mobileUsability?: 'good' | 'needs_improvement' | 'poor';
+  coreWebVitals?: 'good' | 'needs_improvement' | 'poor';
   diagnosisNote?: string;
 }
 

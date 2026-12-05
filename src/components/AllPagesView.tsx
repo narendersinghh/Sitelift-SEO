@@ -24,7 +24,11 @@ import {
 } from 'lucide-react';
 import { Website, SubmittedPageItem, Activity, ActivityType } from '../types';
 import { storage } from '../services/storage';
+import { addDays, currentMonth, today } from '../utils/dates';
 import { fmt, compact, StackCell, PositionCell, th, td } from './ui/metrics';
+
+/** Statuses that explicitly say a page is NOT in Google's index (only set when URL Inspection data exists). */
+const NOT_INDEXED_STATUSES: string[] = ['crawled_not_indexed', 'discovered_not_indexed', 'excluded_noindex', 'duplicate_no_canonical', 'not_found_404'];
 
 interface AllPagesViewProps {
   website: Website;
@@ -102,8 +106,9 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
   // Filter based on active tab and search filters
   const filteredPages = submittedPages.filter(page => {
     // Tab filter
-    if (activeTab === 'indexed' && page.indexStatus !== 'indexed') return false;
-    if (activeTab === 'not_indexed' && page.indexStatus === 'indexed') return false;
+    // "Seen in search" = had impressions in Search Console (proof it was indexed in that period).
+    if (activeTab === 'indexed' && !(page.totalImpressions > 0)) return false;
+    if (activeTab === 'not_indexed' && !NOT_INDEXED_STATUSES.includes(page.indexStatus)) return false;
     if (activeTab === 'zero_traffic' && !page.isZeroTraffic) return false;
     if (activeTab === 'zero_impressions' && !page.isZeroImpressions) return false;
     if (activeTab === 'top_performers' && !page.isTopPerformer) return false;
@@ -155,11 +160,13 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
 
   // KPI Metrics
   const totalCount = submittedPages.length;
-  const indexedCount = submittedPages.filter(p => p.indexStatus === 'indexed').length;
-  const notIndexedCount = submittedPages.filter(p => p.indexStatus !== 'indexed').length;
+  // Index status is not checked (no URL Inspection). Only pages with impressions are known to be in Google's index,
+  // and "not indexed" is only counted for pages with an explicit not-indexed status.
+  const indexedCount = submittedPages.filter(p => p.totalImpressions > 0).length;
+  const notIndexedCount = submittedPages.filter(p => NOT_INDEXED_STATUSES.includes(p.indexStatus)).length;
+  const indexStatusKnown = notIndexedCount > 0;
   const zeroTrafficCount = submittedPages.filter(p => p.isZeroTraffic).length;
   const zeroImpCount = submittedPages.filter(p => p.isZeroImpressions).length;
-  const indexCoveragePct = totalCount > 0 ? Number(((indexedCount / totalCount) * 100).toFixed(1)) : 0;
 
   const categories = Array.from(new Set(submittedPages.map(p => p.category))).filter(Boolean);
 
@@ -227,8 +234,8 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
       effort: 'medium',
       impact: selectedPageForModal.isZeroTraffic ? 'high' : 'medium',
       assignedUser: 'SEO Specialist',
-      dueDate: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
-      month: new Date().toISOString().slice(0, 7),
+      dueDate: addDays(today(), 7),
+      month: currentMonth(),
       relatedPageUrl: selectedPageForModal.pageUrl,
       relatedKeyword: selectedPageForModal.topQueries[0]?.query || '',
       createdAt: new Date().toISOString()
@@ -250,17 +257,20 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
         <div className="w-full">
           <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
             <Layers className="w-5 h-5 text-blue-600" />
-            Submitted Pages & Index Coverage
+            All Pages
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Complete inventory of all URLs submitted via XML sitemaps and discovered by Google Search Console.
+            Every URL that appears in this site's Search Console or GA4 data. Index status is not checked; use URL Inspection in Search Console for that.
           </p>
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap pt-2 border-t border-slate-100">
-          <div className="px-3.5 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800 flex items-center gap-1.5 shadow-xs">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            <span>{indexCoveragePct}% Index Coverage ({indexedCount}/{totalCount} URLs Indexed)</span>
+          <div
+            className="px-3.5 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 flex items-center gap-1.5 shadow-xs"
+            title="Pages with impressions are in Google's index. For other pages the index status is unknown."
+          >
+            <Clock className="w-4 h-4 text-slate-500" />
+            <span>Index status not checked · {indexedCount}/{totalCount} URLs had search impressions</span>
           </div>
           {onOpenActivityPlanner && (
             <button
@@ -286,7 +296,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
         >
           <div className="text-xs font-bold text-blue-800 uppercase tracking-wider">Total URLs</div>
           <div className="text-2xl font-extrabold text-blue-950 mt-1">{totalCount}</div>
-          <div className="text-xs text-blue-700/80 mt-0.5 font-medium">In GSC & Sitemaps</div>
+          <div className="text-xs text-blue-700/80 mt-0.5 font-medium">In GSC / GA4 data</div>
         </div>
 
         <div
@@ -297,23 +307,31 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
               : 'bg-emerald-50/60 border-emerald-200 hover:bg-emerald-100/50'
           }`}
         >
-          <div className="text-xs font-bold text-emerald-800 uppercase tracking-wider">Indexed & Live</div>
+          <div className="text-xs font-bold text-emerald-800 uppercase tracking-wider">Seen in Search</div>
           <div className="text-2xl font-extrabold text-emerald-900 mt-1">{indexedCount}</div>
-          <div className="text-xs text-emerald-700 font-semibold mt-0.5">{indexCoveragePct}% coverage</div>
+          <div className="text-xs text-emerald-700 font-semibold mt-0.5">Had impressions (GSC)</div>
         </div>
 
-        <div
-          onClick={() => setActiveTab('not_indexed')}
-          className={`p-4 rounded-2xl border transition-all cursor-pointer shadow-xs ${
-            activeTab === 'not_indexed'
-              ? 'bg-amber-100/80 border-amber-500 ring-2 ring-amber-400'
-              : 'bg-amber-50/60 border-amber-200 hover:bg-amber-100/50'
-          }`}
-        >
-          <div className="text-xs font-bold text-amber-800 uppercase tracking-wider">Not Indexed</div>
-          <div className="text-2xl font-extrabold text-amber-900 mt-1">{notIndexedCount}</div>
-          <div className="text-xs text-amber-700 font-semibold mt-0.5">Excluded / Crawled</div>
-        </div>
+        {indexStatusKnown ? (
+          <div
+            onClick={() => setActiveTab('not_indexed')}
+            className={`p-4 rounded-2xl border transition-all cursor-pointer shadow-xs ${
+              activeTab === 'not_indexed'
+                ? 'bg-amber-100/80 border-amber-500 ring-2 ring-amber-400'
+                : 'bg-amber-50/60 border-amber-200 hover:bg-amber-100/50'
+            }`}
+          >
+            <div className="text-xs font-bold text-amber-800 uppercase tracking-wider">Not Indexed</div>
+            <div className="text-2xl font-extrabold text-amber-900 mt-1">{notIndexedCount}</div>
+            <div className="text-xs text-amber-700 font-semibold mt-0.5">Excluded / Crawled</div>
+          </div>
+        ) : (
+          <div className="p-4 rounded-2xl border shadow-xs bg-slate-50 border-slate-200" title="The app does not query Google's URL Inspection API, so it cannot tell which pages are not indexed.">
+            <div className="text-xs font-bold text-slate-600 uppercase tracking-wider">Not Indexed</div>
+            <div className="text-2xl font-extrabold text-slate-400 mt-1">—</div>
+            <div className="text-xs text-slate-500 font-semibold mt-0.5">Index status not checked</div>
+          </div>
+        )}
 
         <div
           onClick={() => setActiveTab('zero_traffic')}
@@ -347,9 +365,11 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
         {/* Navigation Multi-Colored Filter Tabs */}
         <div className="flex items-center gap-1.5 p-1 bg-white border border-slate-200 rounded-2xl shadow-xs overflow-x-auto">
           {[
-            { id: 'all', label: 'All Submitted URLs', count: totalCount, activeClass: 'bg-slate-900 text-white shadow-xs', inactiveClass: 'bg-slate-50 text-slate-700 hover:bg-slate-100' },
-            { id: 'indexed', label: 'Indexed Pages', count: indexedCount, activeClass: 'bg-emerald-600 text-white shadow-xs ring-2 ring-emerald-200', inactiveClass: 'bg-emerald-50 text-emerald-900 hover:bg-emerald-100 border border-emerald-200' },
-            { id: 'not_indexed', label: 'Not Indexed', count: notIndexedCount, activeClass: 'bg-amber-600 text-white shadow-xs ring-2 ring-amber-200', inactiveClass: 'bg-amber-50 text-amber-900 hover:bg-amber-100 border border-amber-200' },
+            { id: 'all', label: 'All URLs', count: totalCount, activeClass: 'bg-slate-900 text-white shadow-xs', inactiveClass: 'bg-slate-50 text-slate-700 hover:bg-slate-100' },
+            { id: 'indexed', label: 'Seen in Search', count: indexedCount, activeClass: 'bg-emerald-600 text-white shadow-xs ring-2 ring-emerald-200', inactiveClass: 'bg-emerald-50 text-emerald-900 hover:bg-emerald-100 border border-emerald-200' },
+            ...(indexStatusKnown
+              ? [{ id: 'not_indexed', label: 'Not Indexed', count: notIndexedCount, activeClass: 'bg-amber-600 text-white shadow-xs ring-2 ring-amber-200', inactiveClass: 'bg-amber-50 text-amber-900 hover:bg-amber-100 border border-amber-200' }]
+              : []),
             { id: 'zero_traffic', label: 'Zero Traffic', count: zeroTrafficCount, activeClass: 'bg-rose-600 text-white shadow-xs ring-2 ring-rose-200', inactiveClass: 'bg-rose-50 text-rose-900 hover:bg-rose-100 border border-rose-200' },
             { id: 'zero_impressions', label: 'Zero Impressions', count: zeroImpCount, activeClass: 'bg-purple-600 text-white shadow-xs ring-2 ring-purple-200', inactiveClass: 'bg-purple-50 text-purple-900 hover:bg-purple-100 border border-purple-200' },
             { id: 'top_performers', label: 'Top Performers', count: submittedPages.filter(p => p.isTopPerformer).length, activeClass: 'bg-blue-600 text-white shadow-xs ring-2 ring-blue-200', inactiveClass: 'bg-blue-50 text-blue-900 hover:bg-blue-100 border border-blue-200' }
@@ -408,7 +428,8 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
             ))}
           </select>
 
-          {/* Status Filter */}
+          {/* Status Filter (only when index statuses are actually known) */}
+          {indexStatusKnown && (
           <select
             value={selectedStatus}
             onChange={e => {
@@ -418,13 +439,14 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
             className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none"
           >
             <option value="all">All Index Statuses</option>
-            <option value="indexed">Indexed & Live</option>
+            <option value="indexed">Indexed</option>
             <option value="crawled_not_indexed">Crawled – currently not indexed</option>
             <option value="discovered_not_indexed">Discovered – currently not indexed</option>
             <option value="excluded_noindex">Excluded by 'noindex' tag</option>
             <option value="duplicate_no_canonical">Duplicate without canonical</option>
             <option value="not_found_404">Not found (404 Error)</option>
           </select>
+          )}
 
           {/* Sort */}
           <div className="flex items-center gap-1.5">
@@ -585,10 +607,10 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                       </div>
                       <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[10px]">
                         <span className="font-semibold text-indigo-700 bg-indigo-50 px-1.5 rounded border border-indigo-100 shrink-0">{page.category}</span>
-                        {page.indexStatus !== 'indexed' ? (
+                        {NOT_INDEXED_STATUSES.includes(page.indexStatus) ? (
                           <span className="shrink-0">{getStatusBadge(page.indexStatus, page.indexStatusLabel)}</span>
                         ) : page.totalImpressions === 0 ? (
-                          <span className="text-slate-400 shrink-0">{page.indexStatusLabel}</span>
+                          <span className="text-slate-400 shrink-0">No impressions · index status not checked</span>
                         ) : null}
                         {page.topQueries[0] && <span className="text-slate-500 truncate font-mono" title={page.topQueries[0].query}>↳ {page.topQueries[0].query}</span>}
                       </div>
@@ -683,7 +705,11 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                     <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-800 font-semibold border border-slate-300">
                       {selectedPageForModal.category}
                     </span>
-                    {getStatusBadge(selectedPageForModal.indexStatus, selectedPageForModal.indexStatusLabel)}
+                    {NOT_INDEXED_STATUSES.includes(selectedPageForModal.indexStatus)
+                      ? getStatusBadge(selectedPageForModal.indexStatus, selectedPageForModal.indexStatusLabel)
+                      : selectedPageForModal.totalImpressions > 0
+                        ? getStatusBadge('indexed', 'Seen in search (has impressions)')
+                        : getStatusBadge('unknown' as SubmittedPageItem['indexStatus'], 'Index status not checked')}
                   </div>
                   <a
                     href={selectedPageForModal.pageUrl}
@@ -743,7 +769,9 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                   Indexing
                 </h4>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  {selectedPageForModal.indexStatusLabel}. For crawl dates, mobile usability and Core Web Vitals, open the{' '}
+                  {selectedPageForModal.totalImpressions > 0
+                    ? 'This page had impressions in Search Console, so it was in Google\'s index during that period'
+                    : 'Index status not checked: this page had no Search Console impressions in the synced data'}. For index status, crawl dates, mobile usability and Core Web Vitals, open the{' '}
                   <a className="text-blue-700 font-semibold hover:underline" target="_blank" rel="noreferrer" href={`https://search.google.com/search-console/inspect?resource_id=${encodeURIComponent(storage.getGscConnections()[selectedPageForModal.websiteId]?.siteUrl || '')}&id=${encodeURIComponent(selectedPageForModal.pageUrl)}`}>
                     URL Inspection tool in Search Console
                   </a>.
@@ -912,7 +940,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
             {/* Modal Footer */}
             <div className="px-6 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
               <span className="text-[11px] text-slate-600">
-                URL Status: <strong className="text-slate-900">{selectedPageForModal.indexStatusLabel}</strong>
+                URL Status: <strong className="text-slate-900">{selectedPageForModal.totalImpressions > 0 ? 'Seen in search (has impressions)' : 'Index status not checked'}</strong>
               </span>
               <button
                 onClick={() => setSelectedPageForModal(null)}

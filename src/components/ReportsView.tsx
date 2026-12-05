@@ -72,7 +72,8 @@ const printHtml = (html: string) => {
     }, 100);
     setTimeout(cleanup, 120000);
   };
-  iframe.srcdoc = html;
+  // The standalone file has its own Print button; drop it here (the app prints directly, and the app's CSP blocks inline handlers).
+  iframe.srcdoc = html.replace(/<div class="toolbar">[\s\S]*?<\/div>/, '');
   document.body.appendChild(iframe);
 };
 

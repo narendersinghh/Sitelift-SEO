@@ -16,6 +16,7 @@ import {
 import { Website, Insight, InsightSeverity, InsightType } from '../types';
 import { storage } from '../services/storage';
 import { runInsightEngine } from '../services/insightEngine';
+import { addDays, currentMonth, today } from '../utils/dates';
 
 interface InsightsViewProps {
   website: Website;
@@ -60,10 +61,10 @@ export const InsightsView: React.FC<InsightsViewProps> = ({ website, onNavigateT
       impact: insight.severity === 'critical' ? ('critical' as const) : ('high' as const),
       relatedPageUrl: insight.relatedPageUrl,
       relatedKeyword: insight.relatedKeyword,
-      month: new Date().toISOString().slice(0, 7),
+      month: currentMonth(),
       status: 'approved' as const,
       assignedUser: 'SEO Strategist',
-      dueDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+      dueDate: addDays(today(), 7),
       sourceInsightId: insight.id,
       createdAt: new Date().toISOString()
     };

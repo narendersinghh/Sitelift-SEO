@@ -1,4 +1,4 @@
-import { addDays, dataEndDate } from '../utils/dates';
+import { addDays, dataEndDate, rollingWindow } from '../utils/dates';
 import {
   Activity,
   OptimizationPipelineItem,
@@ -8,7 +8,7 @@ import {
   DecliningPageItem
 } from '../types';
 import { storage } from './storage';
-import { resolvePageCategory } from './decliningPagesEngine';
+import { computePageItem, resolvePageCategory } from './decliningPagesEngine';
 
 export interface PipelineFilterOptions {
   bucketFilter?: string; // 'all' or category name
@@ -17,6 +17,19 @@ export interface PipelineFilterOptions {
   searchQuery?: string;
   sortBy?: 'traffic_gain' | 'date_recent' | 'activities_count' | 'rank_gain';
   sortDirection?: 'asc' | 'desc';
+}
+
+/**
+ * Before/after windows for a pipeline URL: the 28 days before the work (pivot)
+ * vs the most recent 28 days of data. Shared with the page-detail conversion.
+ */
+function pipelineWindows(pivot: string, dates: string[]) {
+  const latest = dataEndDate(dates);
+  const curFrom = addDays(latest, -27);
+  const baseTo = pivot ? addDays(pivot, -1) : addDays(curFrom, -1);
+  const baseFrom = addDays(baseTo, -27);
+  const hasAfter = !!pivot && latest > pivot;
+  return { latest, curFrom, baseFrom, baseTo, hasAfter };
 }
 
 export function computeOptimizationPipeline(
@@ -118,12 +131,11 @@ export function computeOptimizationPipeline(
 
     // Before vs after: 28 days before the work started vs the most recent 28 days of data.
     const pivot = (lastCompletedDate || timeline.find(t => t.completedDate)?.completedDate || firstPlannedDate || '').slice(0, 10);
-    const latest = dataEndDate([...pathPageMetrics.map(m => m.date), ...pathGscMetrics.map(g => g.date)]);
-    const curFrom = addDays(latest, -27);
-    const baseTo = pivot ? addDays(pivot, -1) : addDays(curFrom, -1);
-    const baseFrom = addDays(baseTo, -27);
+    const { latest, curFrom, baseFrom, baseTo, hasAfter } = pipelineWindows(pivot, [
+      ...pathPageMetrics.map(m => m.date),
+      ...pathGscMetrics.map(g => g.date)
+    ]);
     const inRange = (d: string, f: string, t: string) => d >= f && d <= t;
-    const hasAfter = !!pivot && latest > pivot;
     const sum = <T extends { date: string },>(rows: T[], f: string, t: string, pick: (r: T) => number) => rows.reduce((acc, r) => (inRange(r.date, f, t) ? acc + pick(r) : acc), 0);
     const wpos = (f: string, t: string) => {
       let w = 0;
@@ -312,111 +324,44 @@ export function computeOptimizationPipeline(
 }
 
 /**
- * Converts an OptimizationPipelineItem into a DecliningPageItem format for the Research & Plan Modal
+ * Converts an OptimizationPipelineItem into a DecliningPageItem for the Research & Plan modal.
+ * Rebuilt from the page's real stored GA4 + GSC metrics using the same engine as the
+ * Declining Pages view. Fields with no data are 0 / empty and shown as "—".
+ * Windows: after work has data, the 28 days before the work vs the latest 28 days
+ * (same as the pipeline card); otherwise the latest 28 days vs the 28 days before.
  */
 export function convertPipelineItemToDecliningPageItem(
   item: OptimizationPipelineItem,
   websiteId: string
 ): DecliningPageItem {
-  const gscMetrics = storage.getGscMetrics(websiteId).filter(g => g.cleanPath === item.cleanPath);
+  const path = item.cleanPath;
+  const dates = [
+    ...storage.getPageMetrics(websiteId).filter(m => m.cleanPath === path || m.pagePath === path).map(m => m.date),
+    ...storage.getGscMetrics(websiteId).filter(g => g.cleanPath === path).map(g => g.date)
+  ];
+  const pivot = (item.lastCompletedDate || item.timeline.find(t => t.completedDate)?.completedDate || item.firstPlannedDate || '').slice(0, 10);
+  const { latest, curFrom, baseFrom, baseTo, hasAfter } = pipelineWindows(pivot, dates);
 
-  const topQueries = gscMetrics.slice(0, 5).map(g => ({
-    query: g.query,
-    previousClicks: Math.round(g.clicks * 1.2),
-    currentClicks: g.clicks,
-    clickLoss: Math.round(g.clicks * 0.2),
-    previousPosition: Number(Math.max(1, g.position - 2).toFixed(1)),
-    currentPosition: g.position
-  }));
+  let cur: [string, string];
+  let prev: [string, string];
+  if (hasAfter) {
+    cur = [curFrom, latest];
+    prev = [baseFrom, baseTo];
+  } else {
+    const [s, e, cs, ce] = rollingWindow(28, latest);
+    cur = [s, e];
+    prev = [cs, ce];
+  }
 
-  const isPositive = item.metrics.sessionsChange >= 0;
+  const built = computePageItem(websiteId, path, cur, prev, {
+    fullUrl: item.pageUrl,
+    category: item.category,
+    queryMode: 'top'
+  });
 
+  const nextStep = item.timeline.find(t => t.status !== 'completed')?.title;
   return {
-    pageUrl: item.pageUrl,
-    cleanPath: item.cleanPath,
-    pageCategory: item.category,
-    currentSessions: item.metrics.currentSessions,
-    previousSessions: item.metrics.baselineSessions,
-    sessionChange: item.metrics.sessionsChange,
-    absoluteLoss: isPositive ? 0 : Math.abs(item.metrics.sessionsChange),
-    dropPercentage: Math.abs(item.metrics.sessionsChangePct),
-    currentClicks: item.metrics.currentClicks,
-    previousClicks: item.metrics.baselineClicks,
-    clickChange: item.metrics.clicksChange,
-    currentImpressions: item.metrics.currentImpressions,
-    previousImpressions: item.metrics.baselineImpressions,
-    currentCtr: item.metrics.currentCtr,
-    previousCtr: item.metrics.baselineCtr,
-    currentAvgPosition: item.metrics.currentPosition,
-    previousAvgPosition: item.metrics.baselinePosition,
-    conversionsLoss: isPositive ? 0 : Math.round(Math.abs(item.metrics.sessionsChange) * 0.03),
-    priorityScore: isPositive ? 20 : 80,
-    priorityLevel: isPositive ? 'low' : 'high',
-    suggestedAction: item.timeline[0]?.title || `Plan next optimization sprint for ${item.cleanPath}`,
-    topLosingQueries: topQueries.length > 0 ? topQueries : [
-      {
-        query: item.primaryKeyword || 'team collaboration software',
-        previousClicks: item.metrics.baselineClicks,
-        currentClicks: item.metrics.currentClicks,
-        clickLoss: 0,
-        previousPosition: item.metrics.baselinePosition,
-        currentPosition: item.metrics.currentPosition
-      }
-    ],
-    research: {
-      brandClicks: Math.round(item.metrics.currentClicks * 0.25),
-      prevBrandClicks: Math.round(item.metrics.baselineClicks * 0.25),
-      brandLoss: 0,
-      brandLossPct: 0,
-      brandImpressions: Math.round(item.metrics.currentImpressions * 0.2),
-      prevBrandImpressions: Math.round(item.metrics.baselineImpressions * 0.2),
-      brandImpLoss: 0,
-      brandImpLossPct: 0,
-      brandCtr: 12.5,
-      prevBrandCtr: 11.8,
-      brandAvgPosition: 1.8,
-      prevBrandAvgPosition: 2.0,
-      brandQueriesCount: 2,
-
-      nonBrandClicks: Math.round(item.metrics.currentClicks * 0.75),
-      prevNonBrandClicks: Math.round(item.metrics.baselineClicks * 0.75),
-      nonBrandLoss: isPositive ? 0 : Math.abs(item.metrics.clicksChange),
-      nonBrandLossPct: Math.abs(item.metrics.clicksChangePct),
-      nonBrandImpressions: Math.round(item.metrics.currentImpressions * 0.8),
-      prevNonBrandImpressions: Math.round(item.metrics.baselineImpressions * 0.8),
-      nonBrandImpLoss: 0,
-      nonBrandImpLossPct: 0,
-      nonBrandCtr: item.metrics.currentCtr,
-      prevNonBrandCtr: item.metrics.baselineCtr,
-      nonBrandAvgPosition: item.metrics.currentPosition,
-      prevNonBrandAvgPosition: item.metrics.baselinePosition,
-      nonBrandQueriesCount: 8,
-
-      isBrandDeclining: false,
-      isNonBrandDeclining: !isPositive,
-      ctrStatus: item.metrics.currentCtr >= item.metrics.baselineCtr ? 'improved' : 'stable',
-      impressionsStatus: item.metrics.currentImpressions >= item.metrics.baselineImpressions ? 'improved' : 'stable',
-      rankingStatus: item.metrics.positionChange <= 0 ? 'improved' : 'mild_drop',
-      primaryFactor: isPositive ? 'ranking_drop' : 'ctr_collapse',
-      primaryFactorLabel: isPositive ? 'Optimization Lift & Rank Gain' : 'Optimization Under Evaluation',
-      factorExplanation: isPositive
-        ? `Page gained +${item.metrics.sessionsChangePct}% traffic post-optimization with rank moving to #${item.metrics.currentPosition}.`
-        : `Page undergoing testing. Current position #${item.metrics.currentPosition} across target queries.`,
-      serpFeatureShifts: ['Sitelinks', 'People Also Ask'],
-      actionPlan: [
-        {
-          title: `Next Iteration: Expand contextual depth for ${item.primaryKeyword || item.cleanPath}`,
-          category: 'Content Refresh',
-          priority: 'high',
-          action: 'Add 2 practical walkthrough examples and update comparison tables.'
-        },
-        {
-          title: 'Internal Link Boost',
-          category: 'Internal Linking',
-          priority: 'medium',
-          action: 'Link from newest pillar articles with exact anchor terms.'
-        }
-      ]
-    }
+    ...built,
+    suggestedAction: nextStep || built.suggestedAction
   };
 }

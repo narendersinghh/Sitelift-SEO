@@ -25,7 +25,7 @@ import {
 import { Website, Keyword, ActivityType } from '../types';
 import { storage } from '../services/storage';
 import { fmt, PositionCell, StackCell, th, td } from './ui/metrics';
-import { today, addDays } from '../utils/dates';
+import { today, addDays, currentMonth, dataEndDate } from '../utils/dates';
 
 interface KeywordResearchModalProps {
   keyword: Keyword | null;
@@ -55,18 +55,40 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
 
   if (!keyword) return null;
 
-  const currentRank = keyword.currentRank || 15;
-  const previousRank = keyword.previousRank || currentRank;
-  const rankDiff = previousRank - currentRank; // positive = improved, negative = dropped
+  // Rank from the rank tracker; null = not ranking (top 100) or never checked.
+  const currentRank = keyword.currentRank && keyword.currentRank > 0 ? keyword.currentRank : null;
+  const previousRank = keyword.previousRank && keyword.previousRank > 0 ? keyword.previousRank : null;
+  const rankDiff = currentRank && previousRank ? previousRank - currentRank : 0; // positive = improved, negative = dropped
   const isDropped = rankDiff < 0;
+  const rankLabel = currentRank ? `#${currentRank}` : keyword.lastTrackedAt ? 'Not ranking' : '—';
 
-  // Real Google Search Console Query Data
-  const gscQueries = storage.getGscQueries(website.id);
-  const matchingGscQuery = gscQueries.find(q => q.query.toLowerCase().trim() === keyword.keyword.toLowerCase().trim());
-  const relatedGscQueries = gscQueries.filter(q => 
-    q.query.toLowerCase().includes(keyword.keyword.toLowerCase()) || 
-    keyword.keyword.toLowerCase().includes(q.query.toLowerCase())
-  );
+  // Google Search Console rows, aggregated over the latest 28 days of data.
+  const gscRows = storage.getGscQueries(website.id);
+  const windowEnd = dataEndDate(gscRows.map(r => r.date));
+  const windowStart = addDays(windowEnd, -27);
+  const kwNorm = keyword.keyword.toLowerCase().trim();
+  type QueryAgg = { query: string; isBranded: boolean; clicks: number; impressions: number; ctr: number; position: number; pw: number; pi: number };
+  const queryAgg: Record<string, QueryAgg> = {};
+  gscRows.forEach(r => {
+    if (r.date < windowStart || r.date > windowEnd) return;
+    const qn = r.query.toLowerCase().trim();
+    if (!(qn.includes(kwNorm) || kwNorm.includes(qn))) return;
+    const a = (queryAgg[qn] ||= { query: r.query, isBranded: r.isBranded, clicks: 0, impressions: 0, ctr: 0, position: 0, pw: 0, pi: 0 });
+    a.clicks += r.clicks;
+    a.impressions += r.impressions;
+    if (r.position > 0) {
+      const imp = Math.max(1, r.impressions);
+      a.pw += r.position * imp;
+      a.pi += imp;
+    }
+  });
+  const finalize = (a: QueryAgg): QueryAgg => ({
+    ...a,
+    ctr: a.impressions > 0 ? Number(((a.clicks / a.impressions) * 100).toFixed(2)) : 0,
+    position: a.pi > 0 ? Number((a.pw / a.pi).toFixed(1)) : 0
+  });
+  const relatedGscQueries = Object.values(queryAgg).map(finalize).sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions);
+  const matchingGscQuery = relatedGscQueries.find(q => q.query.toLowerCase().trim() === kwNorm);
 
   // Real GA4 Page Metrics for this keyword's target URL
   let targetPath = '/';
@@ -79,60 +101,71 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
   const pageMetrics = allPageMetrics.filter(m => m.cleanPath === targetPath || m.pagePath === targetPath);
   const totalGa4Sessions = pageMetrics.reduce((sum, m) => sum + m.sessions, 0);
 
-  // Live GSC metrics
-  const realImpressions = matchingGscQuery ? matchingGscQuery.impressions : relatedGscQueries.reduce((sum, q) => sum + q.impressions, 0);
-  const realClicks = matchingGscQuery ? matchingGscQuery.clicks : relatedGscQueries.reduce((sum, q) => sum + q.clicks, 0);
-  const realCtr = matchingGscQuery ? matchingGscQuery.ctr : (realImpressions > 0 ? Number(((realClicks / realImpressions) * 100).toFixed(1)) : 0);
-  const realGscPosition = matchingGscQuery?.position || (relatedGscQueries[0]?.position || null);
+  // GSC metrics: exact query if present, otherwise all related queries (28 days)
+  const sumRows = (rows: QueryAgg[]) => {
+    const t = rows.reduce(
+      (acc, q) => ({ clicks: acc.clicks + q.clicks, impressions: acc.impressions + q.impressions, pw: acc.pw + q.pw, pi: acc.pi + q.pi }),
+      { clicks: 0, impressions: 0, pw: 0, pi: 0 }
+    );
+    return {
+      clicks: t.clicks,
+      impressions: t.impressions,
+      ctr: t.impressions > 0 ? Number(((t.clicks / t.impressions) * 100).toFixed(2)) : null,
+      position: t.pi > 0 ? Number((t.pw / t.pi).toFixed(1)) : null
+    };
+  };
+  const gscTotals = sumRows(matchingGscQuery ? [matchingGscQuery] : relatedGscQueries);
+  const realImpressions = gscTotals.impressions;
+  const realClicks = gscTotals.clicks;
+  const realCtr = gscTotals.ctr;
+  const realGscPosition = gscTotals.position;
 
-  // Expected CTR curve by position (SEO industry benchmark)
+  // Benchmark CTR curve by position (rough industry averages, used only for estimates)
   const getExpectedCtr = (pos: number) => {
-    if (pos === 1) return 28.5;
-    if (pos === 2) return 15.7;
-    if (pos === 3) return 11.0;
-    if (pos === 4) return 8.0;
-    if (pos === 5) return 6.1;
+    if (pos <= 1) return 28.5;
+    if (pos <= 2) return 15.7;
+    if (pos <= 3) return 11.0;
+    if (pos <= 4) return 8.0;
+    if (pos <= 5) return 6.1;
     if (pos <= 10) return 3.2;
     return 1.1;
   };
 
-  const expectedBenchmarkCtr = getExpectedCtr(previousRank);
-  const currentEstimatedCtr = getExpectedCtr(currentRank);
-  const isCtrDegraded = currentEstimatedCtr < expectedBenchmarkCtr * 0.7;
+  // Estimate only: clicks this query would get at the benchmark CTR for its GSC position, minus actual clicks.
+  const benchmarkCtr = realGscPosition ? getExpectedCtr(realGscPosition) : null;
+  const estimatedClickGap =
+    benchmarkCtr !== null && realCtr !== null && realImpressions > 0
+      ? Math.max(0, Math.round(((benchmarkCtr - realCtr) / 100) * realImpressions))
+      : null;
+  const isCtrBelowBenchmark = benchmarkCtr !== null && realCtr !== null && realImpressions >= 50 && realCtr < benchmarkCtr * 0.7;
 
-  // Real search volume or impressions
-  const displayImpressions = realImpressions > 0 ? realImpressions : 0;
-  const estimatedClickLoss = realImpressions > 0 
-    ? Math.max(0, Math.round((expectedBenchmarkCtr - (realCtr || currentEstimatedCtr)) / 100 * realImpressions))
-    : (isDropped ? Math.abs(rankDiff) * 12 : 0);
+  // Rule-based summary (not a confirmed diagnosis)
+  let primaryDropReasonLabel = 'Rank tracking summary';
+  let diagnosisNarrative = currentRank
+    ? `Tracking Google ranking for "${keyword.keyword}" targeting ${targetPath}. Last checked rank is #${currentRank} on ${keyword.device || 'mobile'}.`
+    : keyword.lastTrackedAt
+      ? `"${keyword.keyword}" was not found in the top 100 results at the last rank check (${keyword.device || 'mobile'}).`
+      : `"${keyword.keyword}" has not been rank-checked yet.`;
 
-  // Determine root cause diagnosis
-  let primaryDropReasonLabel = 'SERP Rank Fluctuation';
-  let diagnosisNarrative = `Tracking Google ranking for "${keyword.keyword}" targeting ${targetPath}. Rank is #${currentRank} on ${keyword.device || 'mobile'}.`;
-
-  if (keyword.serpFeatures?.includes('ai_overview') || (currentRank > 3 && isCtrDegraded)) {
-    primaryDropReasonLabel = 'Google AI Overview / SERP Feature Competition';
-    diagnosisNarrative = `Rich SERP features (AI Overviews, People Also Ask) are detected for "${keyword.keyword}". These appear above standard results, influencing click-through rates.`;
+  if (keyword.serpFeatures?.includes('ai_overview')) {
+    primaryDropReasonLabel = 'AI Overview present';
+    diagnosisNarrative = `An AI Overview is recorded for "${keyword.keyword}". It appears above standard results and can reduce click-through rate.`;
+  } else if (isCtrBelowBenchmark && realCtr !== null && realGscPosition) {
+    primaryDropReasonLabel = 'CTR below benchmark (estimate)';
+    diagnosisNarrative = `Search Console CTR is ${realCtr}% at average position ${realGscPosition}, below the typical ~${benchmarkCtr}% for that position. Possible causes to check: SERP features above the result or a weak title/meta snippet.${
+      estimatedClickGap ? ` Estimate: about ${estimatedClickGap.toLocaleString()} more clicks in 28 days at the benchmark CTR.` : ''
+    }`;
   } else if (keyword.isBranded && isDropped) {
-    primaryDropReasonLabel = 'Brand SERP Variance';
-    diagnosisNarrative = `Branded query rank drift observed. Check for review sites, third-party directories, or subdomains competing for "${keyword.keyword}".`;
+    primaryDropReasonLabel = 'Brand ranking dropped';
+    diagnosisNarrative = `Branded query rank dropped. Check for review sites, third-party directories, or subdomains competing for "${keyword.keyword}".`;
   } else if (matchingGscQuery && matchingGscQuery.clicks === 0 && matchingGscQuery.impressions > 50) {
     primaryDropReasonLabel = 'Low CTR Optimization Opportunity';
-    diagnosisNarrative = `Google Search Console recorded ${matchingGscQuery.impressions.toLocaleString()} impressions but 0 clicks for this query (Avg Pos: #${matchingGscQuery.position}). Optimize title tag and meta description to improve CTR.`;
+    diagnosisNarrative = `Google Search Console recorded ${matchingGscQuery.impressions.toLocaleString()} impressions but 0 clicks for this query in the last 28 days (avg position ${matchingGscQuery.position || '—'}). Optimize title tag and meta description to improve CTR.`;
   }
 
   // Fetch actual rank history snapshots from storage
   const allSnapshots = storage.getKeywordRankSnapshots(website.id, keyword.id);
-  const rankSnapshots = allSnapshots.length > 0
-    ? allSnapshots.slice(0, 10)
-    : [
-        {
-          snapshotDate: new Date().toISOString().slice(0, 10),
-          rank: currentRank,
-          rankChange: rankDiff,
-          device: keyword.device || 'mobile'
-        }
-      ];
+  const rankSnapshots = allSnapshots.slice(0, 10);
 
   // Concrete suggested activities based on data
   const suggestedActivities = [
@@ -142,7 +175,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
       category: 'Content Strategy',
       priority: keyword.priority === 'critical' ? 'critical' : 'high',
       description: `Expand target URL (${keyword.targetUrl}) with structured comparison tables and step-by-step guidance directly addressing "${keyword.keyword}".`,
-      expectedOutcome: 'Recovers top 3 SERP positioning within 21 days'
+      expectedOutcome: 'Aim: better relevance and rankings for this keyword'
     },
     {
       title: `SERP Snippet & Title Tag Optimization for "${keyword.keyword}"`,
@@ -150,7 +183,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
       category: 'CTR Optimization',
       priority: 'high',
       description: `Revamp <title> tag and meta description to test curiosity hooks and include primary phrase "${keyword.keyword}".`,
-      expectedOutcome: 'Boosts organic CTR by +15-25%'
+      expectedOutcome: 'Aim: higher organic CTR (measure in Search Console)'
     },
     {
       title: `Internal Linking Injection to Target Landing Page`,
@@ -158,7 +191,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
       category: 'Technical Architecture',
       priority: 'medium',
       description: `Add 3-5 contextual internal links from high-authority parent articles to ${keyword.targetUrl} using variations of "${keyword.keyword}".`,
-      expectedOutcome: 'Strengthens PageRank distribution and crawling frequency'
+      expectedOutcome: 'Aim: stronger internal link signals to the target page'
     }
   ];
 
@@ -174,11 +207,11 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
       impact: (item.priority === 'critical' ? 'critical' : 'high') as any,
       relatedPageUrl: keyword.targetUrl,
       relatedKeyword: keyword.keyword,
-      month: new Date().toISOString().slice(0, 7),
+      month: currentMonth(),
       status: 'approved' as const,
       assignedUser: 'SEO Specialist',
-      dueDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
-      notes: `Generated from keyword research data for "${keyword.keyword}" (Rank #${currentRank}).`,
+      dueDate: addDays(today(), 14),
+      notes: `Generated from keyword research data for "${keyword.keyword}" (Rank ${rankLabel}).`,
       createdAt: new Date().toISOString()
     };
 
@@ -203,7 +236,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
       impact: 'high' as const,
       relatedPageUrl: keyword.targetUrl,
       relatedKeyword: keyword.keyword,
-      month: new Date().toISOString().slice(0, 7),
+      month: currentMonth(),
       status: 'approved' as const,
       assignedUser: 'SEO Growth Lead',
       dueDate: customTaskDueDate,
@@ -326,31 +359,31 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
                   <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Current Google Rank</div>
-                  <div className="text-2xl font-bold text-slate-900 mt-1">#{currentRank}</div>
+                  <div className="text-2xl font-bold text-slate-900 mt-1">{rankLabel}</div>
                   <div className={`text-xs font-bold mt-0.5 flex items-center gap-1 ${
                     rankDiff > 0 ? 'text-emerald-600' : rankDiff < 0 ? 'text-rose-600' : 'text-slate-500'
                   }`}>
-                    {rankDiff > 0 ? `▲${rankDiff} positions up` : rankDiff < 0 ? `▼${Math.abs(rankDiff)} positions down` : 'Stable position'}
+                    {rankDiff > 0 ? `▲${rankDiff} positions up` : rankDiff < 0 ? `▼${Math.abs(rankDiff)} positions down` : currentRank && previousRank ? 'Stable position' : 'No previous rank'}
                   </div>
                   <div className="text-[10px] text-slate-500 mt-1">Device: {keyword.device || 'mobile'}</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">GSC Impressions (30d)</div>
+                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">GSC Impressions (28d)</div>
                   <div className="text-2xl font-bold text-blue-700 mt-1">
-                    {displayImpressions > 0 ? displayImpressions.toLocaleString() : '0'}
+                    {gscRows.length ? realImpressions.toLocaleString() : '—'}
                   </div>
                   <div className="text-xs text-blue-800 font-bold mt-0.5">
-                    {matchingGscQuery ? 'Exact query match in GSC' : relatedGscQueries.length > 0 ? 'Aggregated related queries' : 'Awaiting GSC sync'}
+                    {matchingGscQuery ? 'Exact query match in GSC' : relatedGscQueries.length > 0 ? 'Aggregated related queries' : gscRows.length ? 'No matching queries' : 'Awaiting GSC sync'}
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-1">GSC Site: {website.gscSiteUrl || 'Not connected'}</div>
+                  <div className="text-[10px] text-slate-500 mt-1">{gscRows.length ? `${windowStart} to ${windowEnd}` : `GSC Site: ${website.gscSiteUrl || 'Not connected'}`}</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">GSC Organic Clicks</div>
+                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">GSC Organic Clicks (28d)</div>
                   <div className="text-2xl font-bold text-emerald-700 mt-1">{realClicks.toLocaleString()}</div>
-                  <div className="text-xs text-slate-700 font-semibold mt-0.5">CTR: {realCtr}%</div>
-                  <div className="text-[10px] text-slate-500 mt-1">GSC Avg Pos: {realGscPosition ? `#${realGscPosition}` : '–'}</div>
+                  <div className="text-xs text-slate-700 font-semibold mt-0.5">CTR: {realCtr !== null ? `${fmt(realCtr, 2)}%` : '—'}</div>
+                  <div className="text-[10px] text-slate-500 mt-1">GSC Avg Pos: {realGscPosition ? fmt(realGscPosition, 1) : '—'}</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
@@ -368,11 +401,8 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                 <div className="flex items-center justify-between">
                   <div className="text-xs font-bold text-blue-900 uppercase tracking-wider flex items-center gap-1.5">
                     <Sparkles className="w-4 h-4 text-purple-600" />
-                    SERP Position Diagnosis: {primaryDropReasonLabel}
+                    {primaryDropReasonLabel}
                   </div>
-                  <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200 uppercase">
-                    Data-Verified
-                  </span>
                 </div>
                 <p className="text-xs text-slate-700 leading-relaxed font-medium">
                   {diagnosisNarrative}
@@ -386,7 +416,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                   SERP features for “{keyword.keyword}”
                 </h4>
                 <div className="flex flex-wrap gap-2 pt-1">
-                  {!keyword.serpFeatures?.length && <span className="text-xs text-slate-500">No SERP features recorded. They are captured when you use a SERP API provider (Settings → Rank tracker).</span>}
+                  {!keyword.serpFeatures?.length && <span className="text-xs text-slate-500">No SERP features recorded for this keyword.</span>}
                   {(keyword.serpFeatures || []).map((feature, idx) => (
                     <span
                       key={idx}
@@ -446,7 +476,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                   </div>
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                     <div className="text-[10px] text-slate-500 font-bold uppercase">Target Rank</div>
-                    <div className="text-lg font-bold text-amber-700 mt-1">#{currentRank}</div>
+                    <div className="text-lg font-bold text-amber-700 mt-1">{rankLabel}</div>
                   </div>
                 </div>
               </div>
@@ -455,7 +485,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
               <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
                 <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                   <h5 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                    GSC Queries Related to this Keyword or Page ({relatedGscQueries.length})
+                    GSC Queries Related to this Keyword, last 28 days ({relatedGscQueries.length})
                   </h5>
                   <span className="text-[10px] text-slate-500">Source: Google Search Console</span>
                 </div>
@@ -524,6 +554,11 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white">
+                    {rankSnapshots.length === 0 && (
+                      <tr>
+                        <td colSpan={3} className={`${td} text-center text-slate-500`}>No rank checks recorded yet.</td>
+                      </tr>
+                    )}
                     {rankSnapshots.map((snap, idx) => (
                       <tr key={idx} className="hover:bg-slate-50 transition-colors">
                         <td className={`${td} font-mono text-slate-800 font-bold w-full`}>
@@ -586,7 +621,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                       </div>
                       <p className="text-xs text-slate-600 leading-relaxed">{act.description}</p>
                       <div className="text-[11px] text-blue-700 font-bold pt-0.5">
-                        Expected Impact: {act.expectedOutcome}
+                        {act.expectedOutcome}
                       </div>
                     </div>
 

@@ -1,4 +1,5 @@
 import { api } from './api';
+import { today } from '../utils/dates';
 import { storage } from './storage';
 import { Website, GaConnection, GscConnection, PageMetricDaily, GscQueryMetricDaily, SubmittedPageItem, SyncJob } from '../types';
 
@@ -91,6 +92,40 @@ const pathOf = (url: string) => {
   }
 };
 
+/**
+ * Brand-term fallback when none are configured: the domain's root label
+ * ("www.digitalnil.com" -> "digitalnil"), plus variants with hyphens removed / as spaces.
+ * Labels shorter than 3 characters are ignored.
+ */
+export const brandTermsFromDomain = (domain: string): string[] => {
+  const host = (domain || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^sc-domain:/, '')
+    .replace(/^[a-z]+:\/\//, '')
+    .replace(/[/?#:].*$/, '')
+    .replace(/^www\./, '');
+  const labels = host.split('.').filter(Boolean);
+  if (!labels.length) return [];
+  let root = labels[0];
+  if (labels.length >= 2) {
+    const sld = labels[labels.length - 2];
+    const tld = labels[labels.length - 1];
+    const multiPartSuffix = labels.length >= 3 && tld.length === 2 && ['co', 'com', 'net', 'org', 'gov', 'ac', 'edu', 'ltd', 'plc', 'gen', 'firm', 'ind'].includes(sld);
+    root = multiPartSuffix ? labels[labels.length - 3] : sld;
+  }
+  const variants = [root, root.replace(/[-_\s]+/g, ''), root.replace(/[-_]+/g, ' ')];
+  return Array.from(new Set(variants.map(v => v.trim()).filter(v => v.replace(/\s/g, '').length >= 3)));
+};
+
+/** Search Console statuses we cannot know without URL Inspection. Not in the PageIndexStatus union yet. */
+type UnknownableSubmittedPage = Omit<SubmittedPageItem, 'indexStatus' | 'sitemapSubmitted' | 'mobileUsability' | 'coreWebVitals'> & {
+  indexStatus: SubmittedPageItem['indexStatus'] | 'unknown';
+  sitemapSubmitted?: boolean;
+  mobileUsability?: SubmittedPageItem['mobileUsability'];
+  coreWebVitals?: SubmittedPageItem['coreWebVitals'];
+};
+
 const titleFromPath = (path: string) => {
   const slug = path.replace(/^\/|\/$/g, '').replace(/\//g, ' › ').replace(/[-_]/g, ' ');
   return slug ? slug.replace(/\b\w/g, l => l.toUpperCase()) : 'Homepage';
@@ -130,7 +165,8 @@ export async function syncWebsiteGoogleData(website: Website, days = 90): Promis
     result.summary = result.errors[0].message;
     return result;
   }
-  const brand = (website.brandTerms && website.brandTerms.length ? website.brandTerms : [website.name.split(' ')[0]]).map(b => b.toLowerCase()).filter(Boolean);
+  const configuredBrand = (website.brandTerms || []).map(b => b.trim().toLowerCase()).filter(Boolean);
+  const brand = configuredBrand.length ? configuredBrand : brandTermsFromDomain(website.domain || siteUrl);
   const now = new Date().toISOString();
 
   // ---- Search Console ----
@@ -169,22 +205,26 @@ export async function syncWebsiteGoogleData(website: Website, days = 90): Promis
         if (arr) arr.push(q);
         else byPage.set(q.pageUrl, [q]);
       });
-      const pages: SubmittedPageItem[] = (data.gsc.pages || []).map((p: any[], i: number) => {
+      const pages: UnknownableSubmittedPage[] = (data.gsc.pages || []).map((p: any[], i: number): UnknownableSubmittedPage => {
         const [url, clicks, impressions, ctr, position] = p;
         const path = pathOf(url);
-        const qAgg = new Map<string, { query: string; clicks: number; impressions: number; posSum: number; n: number; isBranded: boolean }>();
+        // Position is impression-weighted across days.
+        const qAgg = new Map<string, { query: string; clicks: number; impressions: number; posW: number; posI: number; isBranded: boolean }>();
         (byPage.get(url) || []).forEach(q => {
-          const a = qAgg.get(q.query) || { query: q.query, clicks: 0, impressions: 0, posSum: 0, n: 0, isBranded: q.isBranded };
+          const a = qAgg.get(q.query) || { query: q.query, clicks: 0, impressions: 0, posW: 0, posI: 0, isBranded: q.isBranded };
           a.clicks += q.clicks;
           a.impressions += q.impressions;
-          a.posSum += q.position;
-          a.n++;
+          if (q.position > 0) {
+            const imp = Math.max(1, q.impressions);
+            a.posW += q.position * imp;
+            a.posI += imp;
+          }
           qAgg.set(q.query, a);
         });
         const topQueries = Array.from(qAgg.values())
           .sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions)
           .slice(0, 10)
-          .map(a => ({ query: a.query, clicks: a.clicks, impressions: a.impressions, ctr: a.impressions ? Number(((a.clicks / a.impressions) * 100).toFixed(1)) : 0, position: Number((a.posSum / a.n).toFixed(1)), isBranded: a.isBranded }));
+          .map(a => ({ query: a.query, clicks: a.clicks, impressions: a.impressions, ctr: a.impressions ? Number(((a.clicks / a.impressions) * 100).toFixed(1)) : 0, position: a.posI ? Number((a.posW / a.posI).toFixed(1)) : 0, isBranded: a.isBranded }));
         return {
           id: `page-${website.id}-${i}`,
           websiteId: website.id,
@@ -192,10 +232,11 @@ export async function syncWebsiteGoogleData(website: Website, days = 90): Promis
           cleanPath: path,
           title: titleFromPath(path),
           category: 'General',
-          indexStatus: 'indexed',
-          indexStatusLabel: impressions > 0 ? 'Indexed (has impressions)' : 'Indexed',
+          // Having impressions proves the page was indexed in the period; otherwise we do not know.
+          indexStatus: impressions > 0 ? 'indexed' : 'unknown',
+          indexStatusLabel: impressions > 0 ? 'Seen in search (has impressions)' : 'Index status not checked',
           lastCrawledAt: '',
-          sitemapSubmitted: true,
+          sitemapSubmitted: undefined, // not checked
           totalSessions: 0,
           totalClicks: clicks,
           totalImpressions: impressions,
@@ -205,11 +246,12 @@ export async function syncWebsiteGoogleData(website: Website, days = 90): Promis
           isZeroImpressions: impressions === 0,
           isTopPerformer: clicks > 50,
           topQueries,
-          mobileUsability: 'good',
-          coreWebVitals: 'good'
-        } as SubmittedPageItem;
+          mobileUsability: undefined, // not checked
+          coreWebVitals: undefined // not checked
+        };
       });
-      storage.saveSubmittedPages(website.id, pages);
+      // Cast: PageIndexStatus has no 'unknown' and the check fields are not optional in types.ts yet.
+      storage.saveSubmittedPages(website.id, pages as unknown as SubmittedPageItem[]);
       result.pages = pages.length;
       storage.saveGscConnection({
         ...(gscConn || { websiteId: website.id, siteUrl, createdAt: now }),
@@ -303,7 +345,7 @@ function addJob(websiteId: string, jobType: SyncJob['jobType'], startedAt: strin
     status: error ? 'failed' : 'completed',
     startedAt,
     endedAt: new Date().toISOString(),
-    lastSyncedDate: new Date().toISOString().slice(0, 10),
+    lastSyncedDate: today(),
     attempts: 1,
     recordsProcessed: records,
     errorMessage: error

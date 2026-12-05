@@ -1,10 +1,46 @@
-import { Activity, ActivityType, ActivityStatus, EffortLevel, ImpactLevel, Insight, Website } from '../types';
+import { Activity, ActivityType, EffortLevel, ImpactLevel, SyncJob } from '../types';
 import { storage } from './storage';
 import { computeDecliningPages } from './decliningPagesEngine';
 import { aiService } from './aiService';
 import { currentMonth } from '../utils/dates';
+import { stableHash } from './insightEngine';
 
-export async function generateMonthlyActivities(websiteId: string, monthStr: string = currentMonth()): Promise<Activity[]> {
+const pathOf = (url?: string) => (url || '').replace(/^https?:\/\/[^/]+/, '').replace(/[?#].*$/, '') || '/';
+
+/** Prefix of every auto-generated (rule or AI) activity id for a site + month. */
+export const autoActivityPrefix = (websiteId: string, month: string) => `auto-${websiteId}-${month}-`;
+/** Deterministic id: auto-<site>-<month>-<type>-<hash(path or keyword)>. */
+const autoActivityId = (websiteId: string, month: string, type: string, subject: string) =>
+  `${autoActivityPrefix(websiteId, month)}${type}-${stableHash(subject.trim().toLowerCase())}`;
+/** Persisted per-site marker (a sync-log entry) recording that a month was already generated. */
+const markerJobId = (websiteId: string, month: string) => `auto-actgen-${websiteId}-${month}`;
+
+/** True when auto-generation already ran for this site + month (marker job or auto activities exist). */
+export function hasGeneratedActivitiesForMonth(websiteId: string, month: string): boolean {
+  const prefix = autoActivityPrefix(websiteId, month);
+  if (storage.getActivities(websiteId).some(a => a.id.startsWith(prefix))) return true;
+  return storage.getSyncJobs(websiteId).some(j => j.id === markerJobId(websiteId, month));
+}
+
+export interface GenerateActivitiesOptions {
+  /** Skip entirely if this site + month was already generated (used by the automation cycle). */
+  oncePerMonth?: boolean;
+}
+
+/**
+ * Creates suggested activities for a month from insights / declining pages (or AI when enabled).
+ * Auto-created tasks are 'suggested' (a person approves them) and have deterministic ids, so
+ * re-running never duplicates them.
+ */
+export async function generateMonthlyActivities(
+  websiteId: string,
+  monthStr: string = currentMonth(),
+  options: GenerateActivitiesOptions = {}
+): Promise<Activity[]> {
+  if (options.oncePerMonth && hasGeneratedActivitiesForMonth(websiteId, monthStr)) {
+    return storage.getActivities(websiteId);
+  }
+
   const existingActivities = storage.getActivities(websiteId);
   const insights = storage.getInsights(websiteId);
   const keywords = storage.getKeywords(websiteId);
@@ -22,6 +58,35 @@ export async function generateMonthlyActivities(websiteId: string, monthStr: str
 
   const { items: decliningPages } = computeDecliningPages(websiteId, { period: '28d' });
 
+  const existingIds = new Set(existingActivities.map(a => a.id));
+  const existingTitles = new Set(existingActivities.map(a => a.title.toLowerCase()));
+  const saveUnique = (list: Activity[]) => {
+    const added: Activity[] = [];
+    list.forEach(a => {
+      if (existingIds.has(a.id) || existingTitles.has(a.title.toLowerCase())) return;
+      existingIds.add(a.id);
+      existingTitles.add(a.title.toLowerCase());
+      storage.saveActivity(a);
+      added.push(a);
+    });
+    return added;
+  };
+  const markGenerated = (count: number) => {
+    const now = new Date().toISOString();
+    const job: SyncJob = {
+      id: markerJobId(websiteId, monthStr),
+      websiteId,
+      jobType: 'monthly_activity_gen',
+      status: 'completed',
+      startedAt: now,
+      endedAt: now,
+      lastSyncedDate: monthStr,
+      attempts: 1,
+      recordsProcessed: count
+    };
+    storage.saveSyncJob(job);
+  };
+
   // 1. Try generating with AI Engine if configured
   const aiTasks = await aiService.generateTasks({
     website: currentWebsite,
@@ -32,9 +97,16 @@ export async function generateMonthlyActivities(websiteId: string, monthStr: str
   });
 
   if (aiTasks.length > 0) {
-    const existingTitles = new Set(existingActivities.map(a => a.title.toLowerCase()));
-    const uniqueAi = aiTasks.filter(a => !existingTitles.has(a.title.toLowerCase()));
-    uniqueAi.forEach(a => storage.saveActivity(a));
+    // AI output is a suggestion: never auto-approve it.
+    const added = saveUnique(
+      aiTasks.map(a => ({
+        ...a,
+        id: autoActivityId(websiteId, monthStr, `ai-${a.type}`, a.relatedPageUrl ? pathOf(a.relatedPageUrl) : a.relatedKeyword || a.title),
+        month: monthStr,
+        status: 'suggested' as const
+      }))
+    );
+    markGenerated(added.length);
     return storage.getActivities(websiteId);
   }
 
@@ -65,12 +137,12 @@ export async function generateMonthlyActivities(websiteId: string, monthStr: str
       } else if (ins.type === 'ctr_opportunity') {
         actType = 'ctr_optimization';
         title = `CTR optimization: Revise snippet & title tag for "${ins.relatedKeyword}"`;
-        description = `Test compelling click trigger (year, pricing hook, benefits) to lift CTR above 6%.`;
+        description = `Test a more compelling title and meta description (year, pricing hook, benefits) to improve CTR.`;
         effort = 'low';
       }
 
       newActivities.push({
-        id: `act-gen-${Math.random().toString(36).substr(2, 9)}`,
+        id: autoActivityId(websiteId, monthStr, actType, ins.relatedPageUrl ? pathOf(ins.relatedPageUrl) : ins.relatedKeyword || ins.id),
         websiteId,
         title,
         description,
@@ -81,7 +153,7 @@ export async function generateMonthlyActivities(websiteId: string, monthStr: str
         relatedPageUrl: ins.relatedPageUrl,
         relatedKeyword: ins.relatedKeyword,
         month: monthStr,
-        status: 'approved',
+        status: 'suggested',
         assignedUser: 'SEO Lead',
         dueDate: `${monthStr}-28`,
         sourceInsightId: ins.id,
@@ -95,10 +167,10 @@ export async function generateMonthlyActivities(websiteId: string, monthStr: str
     .slice(0, 2)
     .forEach(dp => {
       newActivities.push({
-        id: `act-gen-dp-${Math.random().toString(36).substr(2, 9)}`,
+        id: autoActivityId(websiteId, monthStr, 'internal_linking-dp', dp.cleanPath),
         websiteId,
         title: `Technical & Internal Linking Audit for ${dp.cleanPath}`,
-        description: `Page suffered ${dp.dropPercentage}% drop (-${dp.absoluteLoss} sessions). Check Core Web Vitals, fix internal redirect chains, and place 5 contextual inbound internal links.`,
+        description: `Sessions fell ${dp.dropPercentage}% (−${dp.absoluteLoss.toLocaleString()}) in the last 28 days vs the 28 days before. Check Core Web Vitals, fix internal redirect chains, and place 5 contextual inbound internal links.`,
         type: 'internal_linking',
         priority: 'high',
         effort: 'low',
@@ -106,18 +178,16 @@ export async function generateMonthlyActivities(websiteId: string, monthStr: str
         relatedPageUrl: dp.pageUrl,
         relatedKeyword: dp.topLosingQueries[0]?.query,
         month: monthStr,
-        status: 'approved',
+        status: 'suggested',
         assignedUser: 'Technical SEO',
         dueDate: `${monthStr}-25`,
         createdAt: nowStr
       });
     });
 
-  // Deduplicate against existing by title
-  const existingTitles = new Set(existingActivities.map(a => a.title.toLowerCase()));
-  const uniqueNew = newActivities.filter(a => !existingTitles.has(a.title.toLowerCase()));
-
-  uniqueNew.forEach(a => storage.saveActivity(a));
+  // Deduplicate against existing by deterministic id and title
+  const added = saveUnique(newActivities);
+  markGenerated(added.length);
 
   return storage.getActivities(websiteId);
 }

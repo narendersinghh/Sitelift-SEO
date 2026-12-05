@@ -164,7 +164,7 @@ Respond in strict JSON format:
           relatedPageUrl: item.relatedPageUrl ? (item.relatedPageUrl.startsWith('http') ? item.relatedPageUrl : `https://${website.domain}${item.relatedPageUrl}`) : undefined,
           relatedKeyword: item.relatedKeyword,
           month: monthStr,
-          status: 'approved',
+          status: 'suggested',
           assignedUser: 'AI SEO Assistant',
           dueDate: `${monthStr}-25`,
           notes: 'Synthesized via AI Engine using real GA4/GSC drop metrics.',
