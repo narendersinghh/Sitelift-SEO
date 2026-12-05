@@ -533,8 +533,8 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 <Calendar className="w-3.5 h-3.5" />
               </div>
               
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-blue-900 font-bold">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="font-mono text-blue-900 font-bold whitespace-nowrap">
                   {activePreset === 'all'
                     ? 'All Time (Full History)'
                     : `${formatDateDisplay(startDate)} – ${formatDateDisplay(endDate)}`}

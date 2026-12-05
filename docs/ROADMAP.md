@@ -24,6 +24,9 @@ This is based on a full code audit and a browser test of every screen on desktop
 | Safe saving | Saves are merged per record on the server, so two people (or two tabs) editing different items no longer overwrite each other. A small indicator shows "Saving…" and any failed save with a Retry button. Unsaved changes are kept in the browser and re-sent after a sign-in or network problem. |
 | Speed | Screens load on demand, so the first load is about half the size it was. The API Connection page caches the Google property list for 15 minutes and no longer re-matches GA4 and Search Console on every visit. Use "Change properties" or "Test access again" to refresh. |
 | Report wording | Reports contain no em dashes. Missing values show "n/a". |
+| AI & Search Visibility | New page and report section:<ul><li>Traffic from AI assistants (ChatGPT, Gemini, Perplexity, Copilot, Claude…) via GA4's AI Assistant channel.</li><li>Google's own branded vs non-branded split.</li><li>Discover, News, Image, Video and Lens results.</li><li>Import of Search Console's Generative AI report (AI Overviews and AI Mode clicks). Google does not offer that report through its API yet.</li></ul> |
+| Per-project Google account | Each project can use the workspace Google connection, its own service-account key, or its own Google sign-in. |
+| Tabs and badges | Tabs are wrapping, selectable capsules everywhere, and badges no longer break onto two lines. |
 
 ## 2. What the report now contains
 
@@ -61,6 +64,9 @@ Each section can be turned on or off, reordered, and given your own commentary. 
    _Effort: M._
 9. **Charts and annotations** on the dashboard (for example "title changed on 12 Nov"), so wins can be tied to work done. _Effort: M._
 10. **Rank tracking depth.** Store the top 10 results and SERP features from each check, label each rank live or estimate, and check beyond position 10 where the provider allows. _Effort: S–M._
+
+11. **AI Overviews data by API.** When Google adds the Generative AI report to the Search Console API, fetch it automatically instead of importing the export. _Effort: S._
+12. **URL Inspection and hourly data.** Index status for key pages, plus Search Console hourly data for the last 10 days. _Effort: S–M._
 
 ### 🗓 Later
 - Two-factor login (TOTP) for staff.
