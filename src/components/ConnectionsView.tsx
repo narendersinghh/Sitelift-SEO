@@ -4,6 +4,10 @@ import { Website, GaConnection, GscConnection } from '../types';
 import { storage } from '../services/storage';
 import { googleApi, GoogleStatus, GooglePropertiesResult, GoogleApiError, cleanPropertyId, syncWebsiteGoogleData } from '../services/google';
 import { CopyButton, ErrorNote } from './GoogleConnectionPanel';
+import { api } from '../services/api';
+
+// Property lists rarely change; keep them for 10 minutes so revisiting this page is instant.
+const propsCache = new Map<string, { at: number; data: GooglePropertiesResult }>();
 
 interface ConnectionsViewProps {
   website: Website;
@@ -33,6 +37,8 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
   const [status, setStatus] = useState<GoogleStatus | null>(googleApi.cachedStatus());
   const [statusError, setStatusError] = useState('');
   const [props, setProps] = useState<GooglePropertiesResult | null>(null);
+  const needsSetup = (gsc?: { siteUrl?: string; status?: string }, ga?: { propertyId?: string; status?: string }) => !(gsc?.siteUrl || ga?.propertyId) || gsc?.status === 'error' || ga?.status === 'error';
+  const [editing, setEditing] = useState(needsSetup(savedGsc, savedGa));
   const [loadingProps, setLoadingProps] = useState(false);
   const [propsError, setPropsError] = useState('');
 
@@ -47,11 +53,23 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
   const [syncMsg, setSyncMsg] = useState<{ ok: boolean; text: string; errors: GoogleApiError[] } | null>(null);
   const [, force] = useState(0);
 
-  const loadProps = async () => {
-    setLoadingProps(true);
+  const loadProps = async (refresh = false) => {
+    const hit = propsCache.get(website.domain);
     setPropsError('');
+    let r: GooglePropertiesResult;
+    if (!refresh && hit && Date.now() - hit.at < 600000) r = hit.data;
+    else {
+      setLoadingProps(true);
+      try {
+        r = await api<GooglePropertiesResult>(`google/properties?domain=${encodeURIComponent(website.domain)}${refresh ? '&refresh=1' : ''}`);
+        propsCache.set(website.domain, { at: Date.now(), data: r });
+      } catch (e: any) {
+        setPropsError(e?.message || 'Could not load your Google properties.');
+        setLoadingProps(false);
+        return;
+      }
+    }
     try {
-      const r = await googleApi.properties(website.domain);
       setProps(r);
       const sites = r.gsc.sites || [];
       const gas = r.ga4.properties || [];
@@ -59,10 +77,9 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
       setGaValue(v => v || r.suggested.ga4PropertyId || (gas.length === 1 ? gas[0].propertyId : ''));
       setGscManual(m => m || (!!gscValue && sites.length > 0 && !sites.some(s => s.siteUrl === gscValue)));
       setGaManual(m => m || (!!gaValue && gas.length > 0 && !gas.some(p => p.propertyId === gaValue)));
-    } catch (e: any) {
-      setPropsError(e?.message || 'Could not load your Google properties.');
+    } finally {
+      setLoadingProps(false);
     }
-    setLoadingProps(false);
   };
 
   useEffect(() => {
@@ -74,11 +91,14 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
     setGaTest({});
     setSyncMsg(null);
     setProps(null);
+    const edit = needsSetup(savedGsc, savedGa);
+    setEditing(edit);
+    // Already connected sites show their saved properties straight away; Google is only asked when changing them.
     googleApi
-      .status(true)
+      .status(!googleApi.cachedStatus())
       .then(s => {
         setStatus(s);
-        if (s.connected) loadProps();
+        if (s.connected && edit) loadProps();
       })
       .catch(e => setStatusError(e?.message || 'Could not load Google status.'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -150,6 +170,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
     const [g, a] = await Promise.all([gsc ? testOne('gsc', gsc) : Promise.resolve({} as TestState), ga ? testOne('ga4', ga) : Promise.resolve({} as TestState)]);
     setGscTest(g);
     setGaTest(a);
+    if ((!gsc || g.ok) && (!ga || a.ok)) setEditing(false);
     persist(gsc, ga, gsc ? !!g.ok : undefined, ga ? !!a.ok : undefined, g.error?.message, a.error?.message);
     setSaving(false);
     onRefresh();
@@ -243,13 +264,43 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
               <p className="text-xs text-slate-500 mt-0.5">Only properties shared with {identity || 'your Google account'} are listed.</p>
             </div>
           </div>
-          <button type="button" onClick={loadProps} disabled={loadingProps || !status?.connected} className="self-start inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:text-blue-800 disabled:opacity-50">
-            <RefreshCw className={`w-3.5 h-3.5 ${loadingProps ? 'animate-spin' : ''}`} /> Refresh list
-          </button>
+          {editing && (
+            <button type="button" onClick={() => loadProps(true)} disabled={loadingProps || !status?.connected} className="self-start inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:text-blue-800 disabled:opacity-50">
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingProps ? 'animate-spin' : ''}`} /> Refresh list
+            </button>
+          )}
         </div>
 
         <ErrorNote error={propsError} />
 
+        {!editing ? (
+          <div className="space-y-3">
+            <div className="grid sm:grid-cols-2 gap-3">
+              {[
+                { label: 'Search Console', icon: Search, conn: gscConn, value: gscConn?.siteUrl },
+                { label: 'GA4 property', icon: BarChart3, conn: gaConn, value: gaConn?.propertyName ? `${gaConn.propertyName} (${gaConn.propertyId})` : gaConn?.propertyId }
+              ].map(c => (
+                <div key={c.label} className="p-3.5 rounded-xl border border-slate-200 flex items-center gap-3 min-w-0">
+                  <c.icon className="w-4 h-4 text-slate-500 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">{c.label}</div>
+                    <div className="text-sm font-semibold text-slate-900 truncate" title={c.value || ''}>{c.value || 'Not connected'}</div>
+                  </div>
+                  <Badge conn={c.conn} />
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => { setEditing(true); if (status?.connected) loadProps(); }} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50">Change properties</button>
+              <button type="button" onClick={handleSaveAndTest} disabled={saving || !status?.connected} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50">
+                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}{saving ? 'Testing…' : 'Test access again'}
+              </button>
+            </div>
+            <TestLine t={gscTest} />
+            <TestLine t={gaTest} />
+          </div>
+        ) : (
+        <>
         <div className="grid lg:grid-cols-2 gap-4">
           {/* GSC */}
           <div className="p-4 rounded-xl border border-slate-200 space-y-2">
@@ -338,7 +389,10 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
             {saving ? 'Saving & testing…' : 'Save & test connection'}
           </button>
           <span className="text-xs text-slate-500">You can connect just one of them if you only use GA4 or Search Console.</span>
+          {hasSaved && <button type="button" onClick={() => setEditing(false)} className="text-xs font-semibold text-slate-600 hover:text-slate-900">Cancel</button>}
         </div>
+        </>
+        )}
       </div>
 
       {/* Step 3: data */}

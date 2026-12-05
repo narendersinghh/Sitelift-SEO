@@ -370,8 +370,21 @@ switch ($r0) {
             } catch (Throwable $e) {
                 json_error(400, 'NOT_CONNECTED', $e->getMessage());
             }
-            $gsc = gsc_sites();
-            $ga4 = ga4_properties();
+            // Property lists change rarely: cache them for 15 minutes per Google identity (Refresh list bypasses it).
+            $ident = google_public_status()['identity'] ?? '';
+            $cacheKey = sha1(($ident ?: 'none') . '|' . (google_config()['mode'] ?? ''));
+            $cache = read_json('google-cache.json', []);
+            $hit = $cache['props'][$cacheKey] ?? null;
+            if (empty($_GET['refresh']) && $hit && ($hit['at'] ?? 0) > time() - 900) {
+                [$gsc, $ga4] = [$hit['gsc'], $hit['ga4']];
+            } else {
+                $gsc = gsc_sites();
+                $ga4 = ga4_properties();
+                if (empty($gsc['error']) && empty($ga4['error'])) {
+                    $cache['props'] = [$cacheKey => ['at' => time(), 'gsc' => $gsc, 'ga4' => $ga4]];
+                    write_json('google-cache.json', $cache);
+                }
+            }
             $domain = strtolower(preg_replace('#^(https?://)?(www\.)?#', '', trim((string) ($_GET['domain'] ?? ''))));
             $domain = rtrim(explode('/', $domain)[0], '.');
             $suggest = ['gscSiteUrl' => null, 'ga4PropertyId' => null];
@@ -398,13 +411,8 @@ switch ($r0) {
                         break;
                     }
                 }
-                if (!$suggest['ga4PropertyId']) {
-                    foreach (array_slice($props, 0, 30) as $p) {
-                        if (in_array($domain, ga4_stream_hosts($p['propertyId']), true)) {
-                            $suggest['ga4PropertyId'] = $p['propertyId'];
-                            break;
-                        }
-                    }
+                if (!$suggest['ga4PropertyId'] && empty($_GET['nomatch'])) {
+                    $suggest['ga4PropertyId'] = ga4_match_by_stream($props, $domain);
                 }
                 if (!$suggest['ga4PropertyId'] && strlen($root) > 3) {
                     foreach ($props as $p) {

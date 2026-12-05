@@ -1,27 +1,29 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, lazy, Suspense } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
 import { DashboardView } from './components/DashboardView';
-import { OptimizationPipelineView } from './components/OptimizationPipelineView';
-import { DecliningPagesView } from './components/DecliningPagesView';
-import { AllPagesView } from './components/AllPagesView';
-import { KeywordsView } from './components/KeywordsView';
-import { InsightsView } from './components/InsightsView';
-import { ActivitiesView } from './components/ActivitiesView';
-import { ReportsView } from './components/ReportsView';
-import { ConnectionsView } from './components/ConnectionsView';
-import { WebsitesView } from './components/WebsitesView';
-import { CategoryRulesView } from './components/CategoryRulesView';
-import { SyncLogsView } from './components/SyncLogsView';
-import { UsersView } from './components/UsersView';
-import { SettingsView } from './components/SettingsView';
-import { UpdatesView } from './components/UpdatesView';
-import { PageDetailModal } from './components/PageDetailModal';
 import { Website, DecliningPageItem, NavTab } from './types';
 import { storage } from './services/storage';
 import { initAutomationRunner } from './services/automationRunner';
 import { getCurrentRoute, navigateToRoute } from './utils/router';
-import { CheckCircle2, AlertCircle, Globe } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Globe, Loader2 } from 'lucide-react';
+// Screens load on demand so the first page opens faster.
+const OptimizationPipelineView = lazy(() => import('./components/OptimizationPipelineView').then(m => ({ default: m.OptimizationPipelineView })));
+const DecliningPagesView = lazy(() => import('./components/DecliningPagesView').then(m => ({ default: m.DecliningPagesView })));
+const AllPagesView = lazy(() => import('./components/AllPagesView').then(m => ({ default: m.AllPagesView })));
+const KeywordsView = lazy(() => import('./components/KeywordsView').then(m => ({ default: m.KeywordsView })));
+const InsightsView = lazy(() => import('./components/InsightsView').then(m => ({ default: m.InsightsView })));
+const ActivitiesView = lazy(() => import('./components/ActivitiesView').then(m => ({ default: m.ActivitiesView })));
+const ReportsView = lazy(() => import('./components/ReportsView').then(m => ({ default: m.ReportsView })));
+const ConnectionsView = lazy(() => import('./components/ConnectionsView').then(m => ({ default: m.ConnectionsView })));
+const WebsitesView = lazy(() => import('./components/WebsitesView').then(m => ({ default: m.WebsitesView })));
+const CategoryRulesView = lazy(() => import('./components/CategoryRulesView').then(m => ({ default: m.CategoryRulesView })));
+const SyncLogsView = lazy(() => import('./components/SyncLogsView').then(m => ({ default: m.SyncLogsView })));
+const UsersView = lazy(() => import('./components/UsersView').then(m => ({ default: m.UsersView })));
+const SettingsView = lazy(() => import('./components/SettingsView').then(m => ({ default: m.SettingsView })));
+const UpdatesView = lazy(() => import('./components/UpdatesView').then(m => ({ default: m.UpdatesView })));
+const PageDetailModal = lazy(() => import('./components/PageDetailModal').then(m => ({ default: m.PageDetailModal })));
+
 
 export function App({ onLogout }: { onLogout: () => void }) {
   
@@ -173,6 +175,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
 
         {/* Main View Container */}
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+          <Suspense fallback={<div className="py-24 flex justify-center text-slate-400" role="status" aria-label="Loading"><Loader2 className="w-6 h-6 animate-spin" /></div>}>
           {/* If no website exists yet and user is on a website-specific tab */}
           {!activeWebsite && !['websites', 'settings', 'users', 'deployment'].includes(activeTab) && (
             <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs max-w-2xl mx-auto space-y-6">
@@ -313,10 +316,12 @@ export function App({ onLogout }: { onLogout: () => void }) {
           )}
 
           {activeTab === 'deployment' && <UpdatesView />}
+          </Suspense>
         </main>
 
         {/* Declining Page Deep Diagnosis & Action Planning Modal */}
         {selectedDecliningItem && activeWebsite && (
+          <Suspense fallback={null}>
           <PageDetailModal
             item={selectedDecliningItem}
             website={activeWebsite}
@@ -326,6 +331,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
               showToast('SEO Activity added to monthly action plan!');
             }}
           />
+          </Suspense>
         )}
 
       </div>
