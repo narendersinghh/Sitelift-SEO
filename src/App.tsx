@@ -13,10 +13,8 @@ import { ConnectionsView } from './components/ConnectionsView';
 import { WebsitesView } from './components/WebsitesView';
 import { CategoryRulesView } from './components/CategoryRulesView';
 import { SyncLogsView } from './components/SyncLogsView';
-import { DeploymentView } from './components/DeploymentView';
 import { UsersView } from './components/UsersView';
 import { SettingsView } from './components/SettingsView';
-import { LoginView } from './components/LoginView';
 import { PageDetailModal } from './components/PageDetailModal';
 import { Website, DecliningPageItem, NavTab } from './types';
 import { storage } from './services/storage';
@@ -24,8 +22,7 @@ import { initAutomationRunner } from './services/automationRunner';
 import { getCurrentRoute, navigateToRoute } from './utils/router';
 import { CheckCircle2, AlertCircle, Globe } from 'lucide-react';
 
-export function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => !!storage.getAuthUser());
+export function App({ onLogout }: { onLogout: () => void }) {
   
   // Initialize tab and website from URL route
   const initialRoute = getCurrentRoute();
@@ -61,9 +58,9 @@ export function App() {
   const activeWebsite = websites.find(w => w.id === activeSiteId) || websites[0];
 
   // URL Sync Handler
-  const handleNavigateToTab = useCallback((tab: NavTab) => {
+  const handleNavigateToTab = useCallback((tab: NavTab, siteId?: string) => {
     setActiveTabState(tab);
-    navigateToRoute(tab, activeSiteId);
+    navigateToRoute(tab, siteId || activeSiteId);
   }, [activeSiteId]);
 
   // Synchronize browser history and hash navigation
@@ -123,23 +120,8 @@ export function App() {
   };
 
   const handleLogout = () => {
-    storage.logout();
-    setIsAuthenticated(false);
+    onLogout();
   };
-
-  // If user is not authenticated or session expired, require login
-  if (!isAuthenticated) {
-    return (
-      <LoginView
-        onLoginSuccess={() => {
-          setIsAuthenticated(true);
-          const current = getCurrentRoute();
-          setActiveTabState(current.tab);
-          navigateToRoute(current.tab, activeSiteId, true);
-        }}
-      />
-    );
-  }
 
   return (
     <div className="h-screen w-screen bg-[#f0f5fa] text-slate-800 flex font-sans selection:bg-blue-600 selection:text-white relative overflow-hidden">
@@ -191,25 +173,38 @@ export function App() {
         {/* Main View Container */}
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
           {/* If no website exists yet and user is on a website-specific tab */}
-          {!activeWebsite && !['websites', 'settings', 'deployment', 'code_package', 'installer'].includes(activeTab) && (
-            <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center shadow-xs max-w-xl mx-auto space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
-                <Globe className="w-6 h-6" />
+          {!activeWebsite && !['websites', 'settings', 'users'].includes(activeTab) && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs max-w-2xl mx-auto space-y-6">
+              <div className="text-center space-y-1.5">
+                <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
+                  <Globe className="w-6 h-6" />
+                </div>
+                <h2 className="text-lg font-bold text-slate-900">Let&rsquo;s set up your first website</h2>
+                <p className="text-sm text-slate-500">Three quick steps and Sitelift starts tracking traffic, rankings and declining pages for you.</p>
               </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900">No Website Connected Yet</h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  You are in clean fresh state. Add your first website property or client project to begin tracking SEO declines and keyword rankings.
-                </p>
-              </div>
-              <div>
-                <button
-                  onClick={() => handleNavigateToTab('websites')}
-                  className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition-all"
-                >
-                  Add Website Project Now
-                </button>
-              </div>
+              <ol className="space-y-3">
+                {[
+                  { n: 1, t: 'Add your website', d: 'Enter the name and domain you want to monitor.', cta: 'Add website', tab: 'websites' },
+                  { n: 2, t: 'Connect Google (once)', d: 'Upload a service-account key or sign in with Google — works for all websites.', cta: 'Open Google setup', tab: 'settings' },
+                  { n: 3, t: 'Pick GA4 & Search Console properties', d: 'Choose the matching properties and import up to 16 months of data.', cta: '', tab: '' }
+                ].map(s => (
+                  <li key={s.n} className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 bg-slate-50/60">
+                    <span className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${s.n === 1 ? 'bg-blue-600 text-white' : 'bg-white border border-slate-300 text-slate-600'}`}>{s.n}</span>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-semibold text-slate-900">{s.t}</p>
+                      <p className="text-xs text-slate-500 mt-0.5">{s.d}</p>
+                    </div>
+                    {s.cta && (
+                      <button
+                        onClick={() => handleNavigateToTab(s.tab as NavTab)}
+                        className={`px-3.5 py-2 rounded-xl text-xs font-bold transition shrink-0 ${s.n === 1 ? 'bg-blue-600 hover:bg-blue-700 text-white' : 'bg-white border border-slate-300 hover:bg-slate-100 text-slate-700'}`}
+                      >
+                        {s.cta}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ol>
             </div>
           )}
 
@@ -289,6 +284,8 @@ export function App() {
               activeWebsite={activeWebsite}
               onSelectWebsite={handleSelectWebsite}
               onRefresh={refreshAllData}
+              onCreated={id => handleNavigateToTab('connections', id)}
+              onOpenConnections={id => handleNavigateToTab('connections', id)}
             />
           )}
 
@@ -303,17 +300,6 @@ export function App() {
             <SyncLogsView
               website={activeWebsite}
               onRefresh={refreshAllData}
-            />
-          )}
-
-          {(activeTab === 'deployment' || activeTab === 'code_package' || activeTab === 'installer') && (
-            <DeploymentView 
-              initialTab={activeTab === 'installer' ? 'installer' : activeTab === 'code_package' ? 'package' : 'updates'} 
-              onNavigateToDashboard={() => {
-                handleNavigateToTab('websites');
-                showToast('Welcome to Sitelift! Add your first website project.');
-              }}
-              onNavigateToTab={handleNavigateToTab}
             />
           )}
 

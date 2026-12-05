@@ -1,16 +1,81 @@
-import {StrictMode} from 'react';
-import {createRoot} from 'react-dom/client';
+import { StrictMode, useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 import { storage } from './services/storage';
+import { api, setUnauthorizedHandler } from './services/api';
+import { LoginView } from './components/LoginView';
+import { AuthUser } from './types';
 
-// Initialize default storage state if not yet seeded
-storage.init();
+type Phase = 'loading' | 'setup' | 'login' | 'ready' | 'error';
 
-const rootElement = document.getElementById('root')!;
-createRoot(rootElement).render(
+function Root() {
+  const [phase, setPhase] = useState<Phase>('loading');
+  const [error, setError] = useState('');
+
+  const enter = async (user: AuthUser) => {
+    storage.setAuthUser(user);
+    await Promise.all([storage.load(), storage.loadUsers().catch(() => [])]);
+    setPhase('ready');
+  };
+
+  const boot = async () => {
+    setPhase('loading');
+    try {
+      const s = await api<{ setupRequired: boolean; user: AuthUser | null }>('auth/status', { silent401: true });
+      if (s.setupRequired) setPhase('setup');
+      else if (s.user) await enter(s.user);
+      else setPhase('login');
+    } catch (e: any) {
+      setError(e?.message || 'Could not reach the server.');
+      setPhase('error');
+    }
+  };
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => setPhase('login'));
+    const unload = () => storage.flushOnUnload();
+    window.addEventListener('pagehide', unload);
+    boot();
+    return () => window.removeEventListener('pagehide', unload);
+  }, []);
+
+  if (phase === 'loading') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#f4f6fb]">
+        <div className="flex flex-col items-center gap-3 text-slate-500 text-sm">
+          <div className="w-9 h-9 border-[3px] border-blue-600 border-t-transparent rounded-full animate-spin" />
+          <span>Loading your workspace…</span>
+        </div>
+      </div>
+    );
+  }
+  if (phase === 'error') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#f4f6fb] p-4">
+        <div className="bg-white border border-slate-200 rounded-2xl p-8 max-w-md text-center space-y-3">
+          <h1 className="text-lg font-bold text-slate-900">Sitelift is unavailable</h1>
+          <p className="text-sm text-slate-600">{error}</p>
+          <button onClick={boot} className="px-4 py-2 bg-blue-600 text-white rounded-xl text-sm font-semibold">Try again</button>
+        </div>
+      </div>
+    );
+  }
+  if (phase === 'setup' || phase === 'login') {
+    return <LoginView mode={phase} onLoginSuccess={user => enter(user)} />;
+  }
+  return (
+    <App
+      onLogout={async () => {
+        await storage.logout();
+        setPhase('login');
+      }}
+    />
+  );
+}
+
+createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
-  </StrictMode>,
+    <Root />
+  </StrictMode>
 );
-

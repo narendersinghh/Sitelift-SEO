@@ -1,176 +1,131 @@
 import React, { useState } from 'react';
-import { Lock, Mail, ArrowRight, Eye, EyeOff, ShieldCheck, Check } from 'lucide-react';
-import { storage } from '../services/storage';
+import { Lock, Mail, ArrowRight, Eye, EyeOff, User, ShieldCheck } from 'lucide-react';
+import { api } from '../services/api';
+import { AuthUser } from '../types';
 
 interface LoginViewProps {
-  onLoginSuccess: () => void;
+  mode: 'login' | 'setup';
+  onLoginSuccess: (user: AuthUser) => void | Promise<void>;
 }
 
-export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
-  const [email, setEmail] = useState('admin@sitelift.local');
-  const [password, setPassword] = useState('password123');
+export const LoginView: React.FC<LoginViewProps> = ({ mode, onLoginSuccess }) => {
+  const isSetup = mode === 'setup';
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
   const [keepLoggedIn, setKeepLoggedIn] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-
-    const cleanEmail = email.trim();
-    const cleanPassword = password.trim();
-
-    if (!cleanEmail || !cleanPassword) {
-      setError('Please enter both email address and password.');
-      return;
-    }
-
+    if (isSetup && password.length < 8) return setError('Use at least 8 characters for your password.');
+    if (isSetup && password !== confirm) return setError('The two passwords do not match.');
     setIsSubmitting(true);
-
-    // Calculate expiry: 24 hours from now if keepLoggedIn is false, otherwise null (persistent)
-    const expiresAt = keepLoggedIn
-      ? null
-      : new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-
-    const authUser = {
-      id: 'usr-' + Math.random().toString(36).substr(2, 6),
-      name: cleanEmail.includes('@') ? cleanEmail.split('@')[0].replace(/[^a-zA-Z0-9]/g, ' ').trim() : 'Administrator',
-      email: cleanEmail,
-      role: 'admin' as const,
-      loggedInAt: new Date().toISOString(),
-      expiresAt,
-      keepLoggedIn,
-      csrfToken: 'csrf_' + Math.random().toString(36).substr(2, 12),
-      createdAt: new Date().toISOString()
-    };
-
-    storage.saveAuthUser(authUser);
-
-    setTimeout(() => {
+    try {
+      const res = await api<{ user: AuthUser }>(isSetup ? 'auth/setup' : 'auth/login', {
+        body: isSetup ? { name: name.trim(), email: email.trim(), password } : { email: email.trim(), password, remember: keepLoggedIn },
+        silent401: true
+      });
+      await onLoginSuccess(res.user);
+    } catch (err: any) {
+      setError(err?.message || 'Sign in failed. Please try again.');
       setIsSubmitting(false);
-      onLoginSuccess();
-    }, 200);
+    }
   };
 
+  const inputCls = 'w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 placeholder-slate-400 focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-100 focus:outline-none text-sm';
+
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-[#f0f5fa] text-slate-900 relative">
-      <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-md p-8 shadow-xl space-y-6">
-        
-        {/* Brand Header */}
+    <div className="min-h-screen flex items-center justify-center p-4 bg-[#f4f6fb] text-slate-900">
+      <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-md p-7 sm:p-8 shadow-xl space-y-6">
         <div className="text-center space-y-2">
-          <div className="w-12 h-12 rounded-2xl bg-blue-600 mx-auto flex items-center justify-center font-bold text-white text-xl shadow-xs">
-            S
-          </div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Sitelift</h1>
-          <p className="text-sm font-medium text-slate-500">Sign in to your private SEO Suite</p>
+          <div className="w-12 h-12 rounded-2xl bg-blue-600 mx-auto flex items-center justify-center font-bold text-white text-xl font-heading">S</div>
+          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">{isSetup ? 'Welcome to Sitelift' : 'Sign in to Sitelift'}</h1>
+          <p className="text-sm text-slate-500">
+            {isSetup ? 'Create the administrator account for this workspace. You can invite teammates later.' : 'Your private SEO monitoring workspace'}
+          </p>
         </div>
 
         {error && (
-          <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 text-center font-bold">
+          <div role="alert" className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-sm text-rose-800 text-center font-medium">
             {error}
           </div>
         )}
 
-        {/* Login Form */}
-        <form onSubmit={handleLogin} className="space-y-4 text-sm">
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {isSetup && (
+            <div>
+              <label htmlFor="sl-name" className="block text-slate-700 font-semibold mb-1.5 text-xs">Your name</label>
+              <div className="relative">
+                <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                <input id="sl-name" value={name} onChange={e => setName(e.target.value)} className={inputCls} placeholder="Full name" autoComplete="name" autoFocus />
+              </div>
+            </div>
+          )}
           <div>
-            <label className="block text-slate-700 font-bold mb-1.5 text-xs">Email Address</label>
+            <label htmlFor="sl-email" className="block text-slate-700 font-semibold mb-1.5 text-xs">Email address</label>
             <div className="relative">
               <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-              <input
-                type="email"
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 placeholder-slate-400 focus:bg-white focus:border-blue-500 focus:outline-none text-sm font-medium"
-                placeholder="admin@yourdomain.com"
-                required
-              />
+              <input id="sl-email" type="email" value={email} onChange={e => setEmail(e.target.value)} className={inputCls} placeholder="you@company.com" autoComplete="email" required autoFocus={!isSetup} />
             </div>
           </div>
-
           <div>
-            <label className="block text-slate-700 font-bold mb-1.5 text-xs">Password</label>
+            <label htmlFor="sl-pass" className="block text-slate-700 font-semibold mb-1.5 text-xs">Password</label>
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
               <input
+                id="sl-pass"
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={e => setPassword(e.target.value)}
-                className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 placeholder-slate-400 focus:bg-white focus:border-blue-500 focus:outline-none text-sm font-medium font-mono"
-                placeholder="••••••••••••"
+                className={inputCls + ' pr-10'}
+                placeholder={isSetup ? 'At least 8 characters' : 'Your password'}
+                autoComplete={isSetup ? 'new-password' : 'current-password'}
                 required
               />
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 focus:outline-none p-0.5"
-                title={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 p-1.5"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
           </div>
-
-          {/* Keep Logged In Checkbox (Checked by default) */}
-          <div className="pt-1">
-            <label className="flex items-start gap-2.5 cursor-pointer select-none">
-              <div className="relative flex items-center justify-center mt-0.5">
-                <input
-                  type="checkbox"
-                  checked={keepLoggedIn}
-                  onChange={e => setKeepLoggedIn(e.target.checked)}
-                  className="sr-only"
-                />
-                <div
-                  className={`w-4 h-4 rounded-md border flex items-center justify-center transition-colors ${
-                    keepLoggedIn
-                      ? 'bg-blue-600 border-blue-600 text-white'
-                      : 'bg-white border-slate-300'
-                  }`}
-                >
-                  {keepLoggedIn && <Check className="w-3 h-3 stroke-[3]" />}
-                </div>
+          {isSetup ? (
+            <div>
+              <label htmlFor="sl-pass2" className="block text-slate-700 font-semibold mb-1.5 text-xs">Confirm password</label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                <input id="sl-pass2" type={showPassword ? 'text' : 'password'} value={confirm} onChange={e => setConfirm(e.target.value)} className={inputCls} placeholder="Repeat password" autoComplete="new-password" required />
               </div>
-              <div className="text-xs">
-                <span className="font-semibold text-slate-800">Keep logged in</span>
-                <p className="text-[11px] text-slate-500 leading-tight mt-0.5">
-                  {keepLoggedIn
-                    ? 'Stay logged in on this browser until you sign out'
-                    : 'Session expires automatically in 24 hours'}
-                </p>
-              </div>
+            </div>
+          ) : (
+            <label className="flex items-center gap-2.5 cursor-pointer select-none text-sm text-slate-700">
+              <input type="checkbox" checked={keepLoggedIn} onChange={e => setKeepLoggedIn(e.target.checked)} className="w-4 h-4 accent-blue-600" />
+              Keep me signed in for 30 days
             </label>
-          </div>
+          )}
 
           <button
             type="submit"
             disabled={isSubmitting}
-            className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-sm shadow-xs transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+            className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-xl text-sm transition-all flex items-center justify-center gap-2 disabled:opacity-60"
           >
-            <span>{isSubmitting ? 'Signing In...' : 'Sign In to Dashboard'}</span>
+            <span>{isSubmitting ? (isSetup ? 'Creating account…' : 'Signing in…') : isSetup ? 'Create account & continue' : 'Sign in'}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
 
-        {/* Demo Credentials Quick Pill */}
-        <div className="p-3 bg-blue-50/60 border border-blue-100 rounded-2xl text-[11px] text-blue-900 space-y-1">
-          <div className="font-bold flex items-center gap-1.5 text-blue-800">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>Default Instance Credentials</span>
-          </div>
-          <div className="text-slate-600 flex items-center justify-between font-mono text-[10px]">
-            <span>Email: <strong>admin@sitelift.local</strong></span>
-            <span>Pass: <strong>password123</strong></span>
-          </div>
+        <div className="pt-4 border-t border-slate-100 text-center text-xs text-slate-500 flex items-center justify-center gap-1.5">
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+          {isSetup ? 'Passwords are stored as secure hashes on your server.' : 'Forgot your password? Ask an administrator to reset it in Users.'}
         </div>
-
-        {/* Self-Hosted Footer Note */}
-        <div className="pt-4 border-t border-slate-100 text-center text-xs text-slate-500 space-y-1">
-          <div className="text-slate-600 font-medium">Private Self-Hosted Instance</div>
-          <div className="text-blue-700 font-bold">No external telemetry or SaaS tracking</div>
-        </div>
-
       </div>
     </div>
   );

@@ -20,6 +20,7 @@ import {
 import { Website, MonthlyReport } from '../types';
 import { storage } from '../services/storage';
 import { generateReportSnapshot } from '../services/reportGenerator';
+import { prevMonth, recentMonths, monthLabel, currentMonth } from '../utils/dates';
 
 interface ReportsViewProps {
   website: Website;
@@ -32,15 +33,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
   const [isGenerating, setIsGenerating] = useState(false);
 
   // Customization Form State
-  const [targetMonth, setTargetMonth] = useState('2026-08');
-  const [agencyName, setAgencyName] = useState('Apex Growth Studio');
-  const [clientName, setClientName] = useState(`${website.name} Leadership`);
-  const [brandColor, setBrandColor] = useState('#0d9488');
+  const [targetMonth, setTargetMonth] = useState(() => prevMonth());
+  const [agencyName, setAgencyName] = useState(() => storage.getGlobalSettings().appName || 'Sitelift');
+  const [clientName, setClientName] = useState(website.name);
+  const [brandColor, setBrandColor] = useState('#101ec5');
   const [customIntro, setCustomIntro] = useState(
-    'Executive audit of search visibility, rankings, traffic shifts, and tactical SEO execution for the month.'
+    'Search visibility, traffic, rankings and SEO work completed this month.'
   );
   const [manualNotes, setManualNotes] = useState(
-    'All metrics verified from Google Analytics 4, Search Console, and Bright Data SERP rank tracker.'
+    'Data from Google Search Console and Google Analytics 4.'
   );
   const [sections, setSections] = useState({
     executiveSummary: true,
@@ -302,8 +303,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
                       <div className="text-2xl font-bold text-slate-900 mt-1">
                         {activeReport.snapshotData.executiveSummary.totalSessions.toLocaleString()}
                       </div>
-                      <div className="text-xs text-emerald-700 font-bold mt-1">
-                        +{activeReport.snapshotData.executiveSummary.sessionsGrowthMoM}% MoM
+                      <div className={`text-xs font-bold mt-1 ${activeReport.snapshotData.executiveSummary.sessionsGrowthMoM >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                        {activeReport.snapshotData.executiveSummary.sessionsGrowthMoM >= 0 ? '+' : ''}{activeReport.snapshotData.executiveSummary.sessionsGrowthMoM}% vs prev. month
                       </div>
                     </div>
 
@@ -312,8 +313,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
                       <div className="text-2xl font-bold text-slate-900 mt-1">
                         {activeReport.snapshotData.executiveSummary.organicClicks.toLocaleString()}
                       </div>
-                      <div className="text-xs text-emerald-700 font-bold mt-1">
-                        +{activeReport.snapshotData.executiveSummary.clicksGrowthMoM}% MoM
+                      <div className={`text-xs font-bold mt-1 ${activeReport.snapshotData.executiveSummary.clicksGrowthMoM >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                        {activeReport.snapshotData.executiveSummary.clicksGrowthMoM >= 0 ? '+' : ''}{activeReport.snapshotData.executiveSummary.clicksGrowthMoM}% vs prev. month
                       </div>
                     </div>
 
@@ -471,9 +472,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
                     onChange={e => setTargetMonth(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-700 font-semibold focus:border-blue-500 focus:outline-none"
                   >
-                    <option value="2026-08">August 2026</option>
-                    <option value="2026-07">July 2026</option>
-                    <option value="2026-06">June 2026</option>
+                    {recentMonths(13).map(m => (
+                      <option key={m} value={m}>{monthLabel(m)}{m === currentMonth() ? ' (so far)' : ''}</option>
+                    ))}
                   </select>
                 </div>
 

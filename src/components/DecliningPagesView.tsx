@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { Website, DecliningPageItem } from '../types';
 import { computeDecliningPages, DecliningPagesFilterOptions } from '../services/decliningPagesEngine';
+import { storage } from '../services/storage';
+import { dataEndDate, rollingWindow, monthStart, monthEnd } from '../utils/dates';
 
 interface DecliningPagesViewProps {
   website: Website;
@@ -28,12 +30,14 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
   website,
   onOpenPageDetail
 }) => {
+  const [refEnd] = useState(() => dataEndDate(storage.getPageMetrics(website.id).map(m => m.date)));
+  const [initWin] = useState(() => rollingWindow(28, refEnd));
   const [period, setPeriod] = useState<DecliningPagesFilterOptions['period']>('28d');
-  const [startDate, setStartDate] = useState('2026-07-24');
-  const [endDate, setEndDate] = useState('2026-08-20');
+  const [startDate, setStartDate] = useState(initWin[0]);
+  const [endDate, setEndDate] = useState(initWin[1]);
   const [comparisonMode, setComparisonMode] = useState<'previous_period' | 'previous_month' | 'yoy' | 'custom'>('previous_period');
-  const [compStartDate, setCompStartDate] = useState('2026-06-26');
-  const [compEndDate, setCompEndDate] = useState('2026-07-23');
+  const [compStartDate, setCompStartDate] = useState(initWin[2]);
+  const [compEndDate, setCompEndDate] = useState(initWin[3]);
   
   // Date modal toggle & temporary modal state
   const [showDateModal, setShowDateModal] = useState(false);
@@ -109,25 +113,13 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
   const handlePresetSelect = (presetId: DecliningPagesFilterOptions['period']) => {
     setTempPeriod(presetId);
     if (presetId === '7d') {
-      setTempStartDate('2026-08-14');
-      setTempEndDate('2026-08-20');
-      setTempCompStart('2026-08-07');
-      setTempCompEnd('2026-08-13');
+      { const w = rollingWindow(7, refEnd); setTempStartDate(w[0]); setTempEndDate(w[1]); setTempCompStart(w[2]); setTempCompEnd(w[3]); }
     } else if (presetId === '14d') {
-      setTempStartDate('2026-08-07');
-      setTempEndDate('2026-08-20');
-      setTempCompStart('2026-07-24');
-      setTempCompEnd('2026-08-06');
+      { const w = rollingWindow(14, refEnd); setTempStartDate(w[0]); setTempEndDate(w[1]); setTempCompStart(w[2]); setTempCompEnd(w[3]); }
     } else if (presetId === '28d') {
-      setTempStartDate('2026-07-24');
-      setTempEndDate('2026-08-20');
-      setTempCompStart('2026-06-26');
-      setTempCompEnd('2026-07-23');
+      { const w = rollingWindow(28, refEnd); setTempStartDate(w[0]); setTempEndDate(w[1]); setTempCompStart(w[2]); setTempCompEnd(w[3]); }
     } else if (presetId === 'last_month') {
-      setTempStartDate('2026-07-01');
-      setTempEndDate('2026-07-31');
-      setTempCompStart('2026-06-01');
-      setTempCompEnd('2026-06-30');
+      { const w = [monthStart(-1), monthEnd(-1), monthStart(-2), monthEnd(-2)]; setTempStartDate(w[0]); setTempEndDate(w[1]); setTempCompStart(w[2]); setTempCompEnd(w[3]); }
       setTempCompMode('previous_month');
     }
   };
@@ -348,7 +340,7 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
       )}
 
       {/* Summary KPI Strip with Multi-Color Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-2xl shadow-xs">
           <div className="text-xs font-bold text-blue-800 uppercase tracking-wider">Declining URLs Found</div>
           <div className="text-2xl font-extrabold text-blue-950 mt-1">{summary.totalDecliningPages}</div>
@@ -357,23 +349,21 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
 
         <div className="p-4 bg-rose-50/70 border border-rose-200 rounded-2xl shadow-xs">
           <div className="text-xs font-bold text-rose-800 uppercase tracking-wider">Total Traffic Lost</div>
-          <div className="text-2xl font-extrabold text-rose-900 mt-1">-{summary.totalTrafficLoss.toLocaleString()}</div>
+          <div className="text-2xl font-extrabold text-rose-900 mt-1">{summary.totalTrafficLoss > 0 ? '−' : ''}{summary.totalTrafficLoss.toLocaleString()}</div>
           <div className="text-xs text-rose-700 mt-0.5 font-semibold">Sessions lost vs baseline</div>
         </div>
 
         <div className="p-4 bg-amber-50/70 border border-amber-200 rounded-2xl shadow-xs">
           <div className="text-xs font-bold text-amber-800 uppercase tracking-wider">Average Drop Rate</div>
-          <div className="text-2xl font-extrabold text-amber-900 mt-1">-{summary.avgDropPercentage}%</div>
+          <div className="text-2xl font-extrabold text-amber-900 mt-1">{summary.avgDropPercentage > 0 ? '−' : ''}{summary.avgDropPercentage}%</div>
           <div className="text-xs text-amber-700 mt-0.5 font-semibold">Sensitivity: &gt;{minDropPct}%</div>
         </div>
 
         <div className="p-4 bg-purple-50/70 border border-purple-200 rounded-2xl shadow-xs">
           <div className="text-xs font-bold text-purple-800 uppercase tracking-wider">Priority Distribution</div>
-          <div className="text-xs font-bold text-slate-800 mt-2 flex items-center gap-2">
+          <div className="text-xs font-bold text-slate-800 mt-2 flex items-center gap-1.5 flex-wrap">
             <span className="text-rose-800 font-bold bg-rose-100 px-1.5 py-0.5 rounded">{summary.criticalCount} Crit</span>
-            <span className="text-slate-300">•</span>
             <span className="text-amber-800 font-bold bg-amber-100 px-1.5 py-0.5 rounded">{summary.highCount} High</span>
-            <span className="text-slate-300">•</span>
             <span className="text-blue-800 font-bold bg-blue-100 px-1.5 py-0.5 rounded">{summary.mediumCount} Med</span>
           </div>
           <div className="text-xs text-purple-700/80 mt-1 font-medium">Ranked by Priority Score (0–100)</div>
@@ -452,18 +442,16 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
           </div>
 
           {/* Category Dropdown */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <select
               value={pageCategory}
               onChange={e => setPageCategory(e.target.value)}
               className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none"
             >
               <option value="all">All URL Categories</option>
-              <option value="Features">Features</option>
-              <option value="Blog">Blog & Guides</option>
-              <option value="Comparisons">Product Comparisons</option>
-              <option value="Pricing">Pricing</option>
-              <option value="Landing Pages">Landing Pages</option>
+              {Array.from(new Set(storage.getCategoryRules(website.id).map(r => r.category).filter(Boolean))).map(c => (
+                <option key={c} value={c}>{c}</option>
+              ))}
             </select>
 
             {/* Branded / Non-Branded Segment */}

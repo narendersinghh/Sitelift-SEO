@@ -35,7 +35,7 @@ export function isAutomationDue(): boolean {
   const lastDate = new Date(lastRunStr).toISOString().slice(0, 10);
   const todayDate = new Date().toISOString().slice(0, 10);
 
-  return hoursSinceLastRun >= 6 || lastDate !== todayDate;
+  return hoursSinceLastRun >= 20 || lastDate !== todayDate;
 }
 
 /**
@@ -52,7 +52,7 @@ export async function triggerAutomatedRun(forced: boolean = false): Promise<Cron
 
   isAutomationRunning = true;
   try {
-    const result = await runCronBatch();
+    const result = await runCronBatch(undefined, forced);
     const settings = storage.getGlobalSettings();
     storage.saveGlobalSettings({
       ...settings,

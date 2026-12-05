@@ -38,14 +38,14 @@ export const SLUG_TO_TAB: Record<string, NavTab> = {
   'category_rules': 'category_rules',
   'sync-logs': 'sync_logs',
   'sync_logs': 'sync_logs',
-  deployment: 'deployment',
-  'deploy-updates': 'deployment',
+  deployment: 'settings',
+  'deploy-updates': 'settings',
   users: 'users',
   'user-management': 'users',
   settings: 'settings',
-  'code-package': 'code_package',
-  'code_package': 'code_package',
-  installer: 'installer',
+  'code-package': 'settings',
+  'code_package': 'settings',
+  installer: 'settings',
 };
 
 /**

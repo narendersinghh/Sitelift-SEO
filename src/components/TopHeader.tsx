@@ -163,10 +163,10 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               </div>
               <div className="text-left hidden sm:block">
                 <span className={`block text-xs font-bold truncate max-w-[150px] ${showSiteMenu ? 'text-white' : 'text-slate-900'}`}>
-                  {activeWebsite ? activeWebsite.name : 'Select Website'}
+                  {activeWebsite ? activeWebsite.name : 'No website yet'}
                 </span>
                 <span className={`block text-[11px] font-mono -mt-0.5 truncate max-w-[150px] ${showSiteMenu ? 'text-blue-100' : 'text-slate-500'}`}>
-                  {activeWebsite?.domain || 'no domain'}
+                  {activeWebsite?.domain || 'Add one to begin'}
                 </span>
               </div>
               <ChevronDown className={`w-4 h-4 shrink-0 transition-transform ${showSiteMenu ? 'rotate-180 text-white' : 'text-slate-500'}`} />

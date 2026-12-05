@@ -1,194 +1,189 @@
-import { MonthlyReport, Website } from '../types';
+import { MonthlyReport, Website, PageMetricDaily, GscQueryMetricDaily } from '../types';
 import { storage } from './storage';
 import { computeDecliningPages } from './decliningPagesEngine';
 import { aiService } from './aiService';
 
+const monthBounds = (ym: string) => {
+  const [y, m] = ym.split('-').map(Number);
+  const last = new Date(y, m, 0).getDate();
+  return [`${ym}-01`, `${ym}-${String(last).padStart(2, '0')}`];
+};
+const prevYm = (ym: string) => {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(y, m - 2, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+const pct = (cur: number, prev: number) => (prev > 0 ? Number((((cur - prev) / prev) * 100).toFixed(1)) : 0);
+const sum = <T,>(rows: T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);
+
+/**
+ * Builds a monthly report snapshot from the real GA4 / Search Console data stored for the website.
+ * Re-generating a month replaces the earlier snapshot for that month.
+ */
 export async function generateReportSnapshot(
   website: Website,
   monthStr: string,
   customConfig?: Partial<MonthlyReport['config']>
 ): Promise<MonthlyReport> {
-  const pageMetrics = storage.getPageMetrics(website.id);
-  const gscMetrics = storage.getGscMetrics(website.id);
+  const [from, to] = monthBounds(monthStr);
+  const [pFrom, pTo] = monthBounds(prevYm(monthStr));
+  const inM = (d: string) => d >= from && d <= to;
+  const inP = (d: string) => d >= pFrom && d <= pTo;
+  const allPm = storage.getPageMetrics(website.id);
+  const allGsc = storage.getGscMetrics(website.id);
+  const pm: PageMetricDaily[] = allPm.filter(m => inM(m.date));
+  const ppm = allPm.filter(m => inP(m.date));
+  const gsc: GscQueryMetricDaily[] = allGsc.filter(g => inM(g.date));
+  const pgsc = allGsc.filter(g => inP(g.date));
   const keywords = storage.getKeywords(website.id);
   const activities = storage.getActivities(website.id);
-  const { items: decliningList } = computeDecliningPages(website.id, { period: '28d' });
+  const { items: decliningList } = computeDecliningPages(website.id, { period: 'last_month' });
+  const limit = customConfig?.topLimit || 5;
 
-  // Calculate totals
-  const totalSessions = pageMetrics.reduce((sum, m) => sum + m.sessions, 0) || 128500;
-  const organicSessions = pageMetrics.filter(m => m.channelGroup === 'Organic Search').reduce((sum, m) => sum + m.sessions, 0) || 84200;
-  const engagedSessions = pageMetrics.reduce((sum, m) => sum + m.engagedSessions, 0) || 87380;
-  const totalConversions = pageMetrics.reduce((sum, m) => sum + m.conversions, 0) || 3820;
+  const totalSessions = sum(pm, m => m.sessions);
+  const previousSessions = sum(ppm, m => m.sessions);
+  const organicSessions = sum(pm.filter(m => m.channelGroup === 'Organic Search'), m => m.sessions);
+  const engagedSessions = sum(pm, m => m.engagedSessions);
+  const totalConversions = sum(pm, m => m.conversions);
+  const totalClicks = sum(gsc, g => g.clicks);
+  const previousClicks = sum(pgsc, g => g.clicks);
+  const totalImpressions = sum(gsc, g => g.impressions);
+  const previousImpressions = sum(pgsc, g => g.impressions);
+  const avgCtr = totalImpressions > 0 ? Number(((totalClicks / totalImpressions) * 100).toFixed(2)) : 0;
+  const avgPos = totalImpressions > 0 ? Number((sum(gsc, g => g.position * g.impressions) / totalImpressions).toFixed(1)) : 0;
 
-  const totalClicks = gscMetrics.reduce((sum, g) => sum + g.clicks, 0) || 79400;
-  const totalImpressions = gscMetrics.reduce((sum, g) => sum + g.impressions, 0) || 1290000;
-  const avgCtr = totalImpressions > 0 ? Number(((totalClicks / totalImpressions) * 100).toFixed(2)) : 6.15;
-  const avgPos = 11.2;
+  // Daily trend (one point per day with data)
+  const days: Record<string, { sessions: number; clicks: number }> = {};
+  pm.forEach(m => ((days[m.date] ||= { sessions: 0, clicks: 0 }).sessions += m.sessions));
+  gsc.forEach(g => ((days[g.date] ||= { sessions: 0, clicks: 0 }).clicks += g.clicks));
+  const dailyTrends = Object.entries(days).sort(([a], [b]) => a.localeCompare(b)).map(([date, v]) => ({ date, ...v }));
 
-  // Category performance
+  // Clicks per clean path (Search Console)
+  const clicksBy = (rows: GscQueryMetricDaily[]) => rows.reduce<Record<string, number>>((acc, g) => ((acc[g.cleanPath] = (acc[g.cleanPath] || 0) + g.clicks), acc), {});
+  const curClicks = clicksBy(gsc);
+
+  // Pages
+  const agg = (rows: PageMetricDaily[]) => rows.reduce<Record<string, { path: string; category: string; sessions: number }>>((acc, m) => {
+    const k = m.cleanPath || m.pagePath;
+    (acc[k] ||= { path: k, category: m.category || 'General', sessions: 0 }).sessions += m.sessions;
+    return acc;
+  }, {});
+  const cur = agg(pm);
+  const prev = agg(ppm);
+  const topPages = Object.values(cur)
+    .sort((a, b) => b.sessions - a.sessions)
+    .slice(0, limit)
+    .map(p => ({ path: p.path, category: p.category, sessions: p.sessions, clicks: curClicks[p.path] || 0, changePct: pct(p.sessions, prev[p.path]?.sessions || 0) }));
+  const growingPages = Object.values(cur)
+    .map(p => ({ path: p.path, category: p.category, sessionGain: p.sessions - (prev[p.path]?.sessions || 0), currentSessions: p.sessions }))
+    .filter(p => p.sessionGain > 0 && prev[p.path])
+    .sort((a, b) => b.sessionGain - a.sessionGain)
+    .slice(0, limit);
+  const decliningPages = decliningList.slice(0, limit).map(dp => ({ path: dp.cleanPath, category: dp.pageCategory, sessionLoss: dp.absoluteLoss, currentSessions: dp.currentSessions }));
+
+  // Categories
   const catMap: Record<string, { sessions: number; clicks: number }> = {};
-  pageMetrics.forEach(p => {
-    const cat = p.category || 'General';
-    if (!catMap[cat]) catMap[cat] = { sessions: 0, clicks: 0 };
-    catMap[cat].sessions += p.sessions;
-    catMap[cat].clicks += Math.round(p.sessions * 0.62);
+  Object.values(cur).forEach(p => {
+    const c = (catMap[p.category] ||= { sessions: 0, clicks: 0 });
+    c.sessions += p.sessions;
+    c.clicks += curClicks[p.path] || 0;
   });
-
-  const categoryPerformance = Object.entries(catMap).map(([category, val]) => ({
-    category,
-    sessions: val.sessions,
-    clicks: val.clicks,
-    sharePct: totalSessions > 0 ? Number(((val.sessions / totalSessions) * 100).toFixed(1)) : 20
-  })).sort((a, b) => b.sessions - a.sessions);
+  const categoryPerformance = Object.entries(catMap)
+    .map(([category, v]) => ({ category, ...v, sharePct: totalSessions > 0 ? Number(((v.sessions / totalSessions) * 100).toFixed(1)) : 0 }))
+    .sort((a, b) => b.sessions - a.sessions);
 
   // Brand vs non-brand
-  let brandedClicks = 0;
-  let nonBrandedClicks = 0;
-  let brandedImp = 0;
-  let nonBrandedImp = 0;
+  const branded = gsc.filter(g => g.isBranded);
+  const nonBranded = gsc.filter(g => !g.isBranded);
 
-  gscMetrics.forEach(g => {
-    if (g.isBranded) {
-      brandedClicks += g.clicks;
-      brandedImp += g.impressions;
-    } else {
-      nonBrandedClicks += g.clicks;
-      nonBrandedImp += g.impressions;
-    }
-  });
+  // Channels (GA4 default channel group)
+  const chMap: Record<string, number> = {};
+  pm.forEach(m => (chMap[m.channelGroup || 'Unassigned'] = (chMap[m.channelGroup || 'Unassigned'] || 0) + m.sessions));
+  const sourceBreakdown = Object.entries(chMap)
+    .map(([channel, sessions]) => ({ source: channel, channel, sessions, sharePct: totalSessions > 0 ? Number(((sessions / totalSessions) * 100).toFixed(1)) : 0 }))
+    .sort((a, b) => b.sessions - a.sessions);
 
-  if (brandedClicks === 0) {
-    brandedClicks = Math.round(totalClicks * 0.28);
-    nonBrandedClicks = totalClicks - brandedClicks;
-    brandedImp = Math.round(totalImpressions * 0.08);
-    nonBrandedImp = totalImpressions - brandedImp;
-  }
-
-  // Top Pages
-  const pageAgg: Record<string, { path: string; category: string; sessions: number; clicks: number }> = {};
-  pageMetrics.forEach(p => {
-    if (!pageAgg[p.pagePath]) {
-      pageAgg[p.pagePath] = { path: p.pagePath, category: p.category, sessions: 0, clicks: 0 };
-    }
-    pageAgg[p.pagePath].sessions += p.sessions;
-    pageAgg[p.pagePath].clicks += Math.round(p.sessions * 0.65);
-  });
-
-  const topPages = Object.values(pageAgg)
-    .sort((a, b) => b.sessions - a.sessions)
-    .slice(0, customConfig?.topLimit || 5)
-    .map(p => ({
-      path: p.path,
-      category: p.category,
-      sessions: p.sessions,
-      clicks: p.clicks,
-      changePct: p.path.includes('async') ? -18.2 : p.path.includes('kanban') ? -12.4 : 15.6
-    }));
-
-  const growingPages = Object.values(pageAgg)
-    .filter(p => !p.path.includes('async') && !p.path.includes('kanban') && !p.path.includes('sprint'))
-    .slice(0, 3)
-    .map(p => ({
-      path: p.path,
-      category: p.category,
-      sessionGain: Math.round(p.sessions * 0.18),
-      currentSessions: p.sessions
-    }));
-
-  const decliningPages = decliningList.slice(0, 3).map(dp => ({
-    path: dp.cleanPath,
-    category: dp.pageCategory,
-    sessionLoss: dp.absoluteLoss,
-    currentSessions: dp.currentSessions
-  }));
-
-  // Keyword movements
+  // Keywords
   const top3 = keywords.filter(k => k.currentRank && k.currentRank <= 3).length;
   const top10 = keywords.filter(k => k.currentRank && k.currentRank <= 10).length;
   const improved = keywords.filter(k => k.currentRank && k.previousRank && k.currentRank < k.previousRank).length;
   const dropped = keywords.filter(k => k.currentRank && k.previousRank && k.currentRank > k.previousRank).length;
-
+  const newRankings = keywords.filter(k => k.currentRank && !k.previousRank).length;
+  const lostRankings = keywords.filter(k => !k.currentRank && k.previousRank).length;
   const topMovements = keywords
     .filter(k => k.currentRank && k.previousRank && k.currentRank !== k.previousRank)
-    .map(k => ({
-      keyword: k.keyword,
-      oldRank: k.previousRank!,
-      newRank: k.currentRank!,
-      change: k.previousRank! - k.currentRank!
-    }))
-    .slice(0, 4);
+    .map(k => ({ keyword: k.keyword, oldRank: k.previousRank!, newRank: k.currentRank!, change: k.previousRank! - k.currentRank! }))
+    .sort((a, b) => Math.abs(b.change) - Math.abs(a.change))
+    .slice(0, 8);
 
   // Activities
-  const monthActivities = activities.filter(a => a.month === monthStr || a.month === '2026-08' || a.month === '2026-07');
-  const completedActivities = monthActivities
-    .filter(a => a.status === 'completed')
-    .map(a => ({
-      title: a.title,
-      type: a.type,
-      impact: a.impact,
-      completedDate: a.completedDate || monthStr + '-20'
-    }));
+  const completedActivities = activities
+    .filter(a => a.status === 'completed' && ((a.completedDate && inM(a.completedDate.slice(0, 10))) || (!a.completedDate && a.month === monthStr)))
+    .map(a => ({ title: a.title, type: a.type, impact: a.impact, completedDate: (a.completedDate || to).slice(0, 10) }));
+  const nextMonthPlan = activities
+    .filter(a => ['suggested', 'approved', 'in_progress'].includes(a.status) && (!a.month || a.month >= monthStr))
+    .slice(0, 10)
+    .map(a => ({ title: a.title, type: a.type, priority: a.priority, impact: a.impact }));
 
-  const nextMonthPlan = monthActivities
-    .filter(a => a.status === 'suggested' || a.status === 'approved' || a.status === 'in_progress')
-    .map(a => ({
-      title: a.title,
-      type: a.type,
-      priority: a.priority,
-      impact: a.impact
-    }));
+  const sessionsGrowth = pct(totalSessions, previousSessions);
+  const clicksGrowth = pct(totalClicks, previousClicks);
+  const hasData = totalSessions > 0 || totalClicks > 0;
+  let keyHighlight = !hasData
+    ? 'No GA4 or Search Console data was available for this month. Connect Google on the API Connection page and sync, then regenerate the report.'
+    : `Organic clicks ${clicksGrowth >= 0 ? 'grew' : 'fell'} ${Math.abs(clicksGrowth)}% and sessions ${sessionsGrowth >= 0 ? 'grew' : 'fell'} ${Math.abs(sessionsGrowth)}% vs the previous month${keywords.length ? `, with ${top3} tracked keyword${top3 === 1 ? '' : 's'} in the top 3` : ''}.`;
 
-  let recommendations = [
-    `Focus content refresh efforts on high-drop assets (${decliningPages[0]?.path || '/blog/guide'}) to recover search visibility.`,
-    'Capitalize on emerging high-impression keywords by expanding dedicated feature comparison matrices.',
-    'Continue internal linking sprint to support newly ranking commercial terms.'
-  ];
+  let recommendations: string[] = [];
+  if (decliningPages[0]) recommendations.push(`Refresh ${decliningPages[0].path} — it lost ${decliningPages[0].sessionLoss.toLocaleString()} sessions compared with the previous period.`);
+  const lowCtr = Object.entries(gsc.reduce<Record<string, { c: number; i: number }>>((acc, g) => {
+    const r = (acc[g.cleanPath] ||= { c: 0, i: 0 });
+    r.c += g.clicks;
+    r.i += g.impressions;
+    return acc;
+  }, {})).filter(([, v]) => v.i >= 500 && v.c / v.i < 0.02).sort((a, b) => b[1].i - a[1].i)[0];
+  if (lowCtr) recommendations.push(`Rewrite the title and meta description of ${lowCtr[0]} — ${lowCtr[1].i.toLocaleString()} impressions but only ${((lowCtr[1].c / lowCtr[1].i) * 100).toFixed(1)}% CTR.`);
+  const striking = keywords.filter(k => k.currentRank && k.currentRank > 3 && k.currentRank <= 15).sort((a, b) => (a.currentRank || 0) - (b.currentRank || 0))[0];
+  if (striking) recommendations.push(`Push “${striking.keyword}” (position ${striking.currentRank}) into the top 3 with internal links and a content upgrade.`);
+  if (!recommendations.length) recommendations.push(hasData ? 'Performance is stable. Keep publishing and track new keywords to find growth opportunities.' : 'Connect GA4 and Search Console to get data-driven recommendations.');
 
-  let keyHighlight = `Overall organic search traffic grew +7.1% MoM with ${top3} primary target keywords ranking in Top 3.`;
-
-  // Try fetching AI summary if enabled
-  try {
-    const aiNarrative = await aiService.generateReportNarrative({
-      website,
-      monthStr,
-      metrics: {
-        totalSessions,
-        organicSessions,
-        totalClicks,
-        totalImpressions,
-        avgCtr,
-        topDecliningPages: decliningPages.map(p => ({ path: p.path, loss: p.sessionLoss })),
-        topLosingKeywords: topMovements.map(m => ({ keyword: m.keyword, oldRank: m.oldRank, newRank: m.newRank })),
-        completedTasksCount: completedActivities.length
-      }
-    });
-
-    if (aiNarrative) {
-      if (aiNarrative.executiveSummary) {
-        keyHighlight = aiNarrative.executiveSummary;
-      }
-      if (aiNarrative.recommendations && aiNarrative.recommendations.length > 0) {
-        recommendations = aiNarrative.recommendations;
-      }
+  if (hasData) {
+    try {
+      const ai = await aiService.generateReportNarrative({
+        website,
+        monthStr,
+        metrics: {
+          totalSessions,
+          organicSessions,
+          totalClicks,
+          totalImpressions,
+          avgCtr,
+          topDecliningPages: decliningPages.map(p => ({ path: p.path, loss: p.sessionLoss })),
+          topLosingKeywords: topMovements.filter(m => m.change < 0).map(m => ({ keyword: m.keyword, oldRank: m.oldRank, newRank: m.newRank })),
+          completedTasksCount: completedActivities.length
+        }
+      });
+      if (ai?.executiveSummary) keyHighlight = ai.executiveSummary;
+      if (ai?.recommendations?.length) recommendations = ai.recommendations;
+    } catch (err) {
+      console.warn('AI report narrative skipped:', err);
     }
-  } catch (err) {
-    console.warn('AI report narrative generation skipped:', err);
   }
 
+  const settings = storage.getGlobalSettings();
+  const existing = storage.getMonthlyReports(website.id).find(r => r.month === monthStr);
   const report: MonthlyReport = {
-    id: `rep-${monthStr}-${website.id}-${Math.random().toString(36).substr(2, 6)}`,
+    id: existing?.id || `rep-${monthStr}-${website.id}`,
     websiteId: website.id,
     month: monthStr,
-    title: `Monthly SEO Performance Report - ${monthStr}`,
+    title: `SEO Performance Report — ${new Date(from + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}`,
     createdAt: new Date().toISOString(),
     config: {
-      agencyName: customConfig?.agencyName ?? 'Apex Growth Studio',
-      clientName: customConfig?.clientName ?? `${website.name} Stakeholders`,
+      agencyName: customConfig?.agencyName ?? existing?.config.agencyName ?? settings.appName ?? 'Sitelift',
+      clientName: customConfig?.clientName ?? existing?.config.clientName ?? website.name,
       logoUrl: customConfig?.logoUrl ?? '',
-      brandColor: customConfig?.brandColor ?? '#0d9488',
-      footerText: customConfig?.footerText ?? `Automated Monthly Intelligence • ${website.domain}`,
-      customIntro: customConfig?.customIntro ?? `Executive audit of search performance, ranking shifts, page degradation, and planned strategic activities for ${monthStr}.`,
-      manualNotes: customConfig?.manualNotes ?? 'All data synced directly from Google Search Console, Google Analytics 4, and Bright Data Rank Tracker.',
+      brandColor: customConfig?.brandColor ?? '#101ec5',
+      footerText: customConfig?.footerText ?? `Monthly SEO report • ${website.domain}`,
+      customIntro: customConfig?.customIntro ?? `Search visibility, traffic, rankings and SEO work for ${website.domain} in ${new Date(from + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}.`,
+      manualNotes: customConfig?.manualNotes ?? 'Data from Google Search Console and Google Analytics 4.',
       sections: {
         executiveSummary: customConfig?.sections?.executiveSummary ?? true,
         trafficOverview: customConfig?.sections?.trafficOverview ?? true,
@@ -204,67 +199,24 @@ export async function generateReportSnapshot(
         nextMonthPlan: customConfig?.sections?.nextMonthPlan ?? true,
         recommendations: customConfig?.sections?.recommendations ?? true
       },
-      topLimit: customConfig?.topLimit ?? 5
+      topLimit: limit
     },
     snapshotData: {
-      executiveSummary: {
-        totalSessions,
-        sessionsGrowthMoM: 5.4,
-        organicClicks: totalClicks,
-        clicksGrowthMoM: 7.1,
-        topKeywordCount: top3,
-        completedTasksCount: completedActivities.length,
-        keyHighlight
-      },
-      trafficOverview: {
-        totalSessions,
-        previousSessions: Math.round(totalSessions * 0.94),
-        organicSessions,
-        engagedSessions,
-        avgEngagementRate: 0.68,
-        totalConversions,
-        dailyTrends: [
-          { date: `${monthStr}-01`, sessions: 4200, clicks: 2600 },
-          { date: `${monthStr}-08`, sessions: 4350, clicks: 2750 },
-          { date: `${monthStr}-15`, sessions: 4420, clicks: 2810 },
-          { date: `${monthStr}-22`, sessions: 4600, clicks: 2950 },
-          { date: `${monthStr}-28`, sessions: 4780, clicks: 3100 }
-        ]
-      },
-      organicSearch: {
-        totalClicks,
-        previousClicks: Math.round(totalClicks * 0.93),
-        totalImpressions,
-        previousImpressions: Math.round(totalImpressions * 0.95),
-        avgCtr,
-        avgPosition: avgPos
-      },
+      executiveSummary: { totalSessions, sessionsGrowthMoM: sessionsGrowth, organicClicks: totalClicks, clicksGrowthMoM: clicksGrowth, topKeywordCount: top3, completedTasksCount: completedActivities.length, keyHighlight },
+      trafficOverview: { totalSessions, previousSessions, organicSessions, engagedSessions, avgEngagementRate: totalSessions > 0 ? Number((engagedSessions / totalSessions).toFixed(2)) : 0, totalConversions, dailyTrends },
+      organicSearch: { totalClicks, previousClicks, totalImpressions, previousImpressions, avgCtr, avgPosition: avgPos },
       topPages,
       growingPages,
       decliningPages,
       categoryPerformance,
       brandVsNonBrand: {
-        brandedClicks,
-        nonBrandedClicks,
-        brandedImpressions: brandedImp,
-        nonBrandedImpressions: nonBrandedImp
+        brandedClicks: sum(branded, g => g.clicks),
+        nonBrandedClicks: sum(nonBranded, g => g.clicks),
+        brandedImpressions: sum(branded, g => g.impressions),
+        nonBrandedImpressions: sum(nonBranded, g => g.impressions)
       },
-      sourceBreakdown: [
-        { source: 'Google Organic', channel: 'Organic Search', sessions: organicSessions, sharePct: 65.5 },
-        { source: 'Direct', channel: 'Direct', sessions: Math.round(totalSessions * 0.21), sharePct: 21.0 },
-        { source: 'Referral', channel: 'Referral', sessions: Math.round(totalSessions * 0.08), sharePct: 8.0 },
-        { source: 'Social', channel: 'Social', sessions: Math.round(totalSessions * 0.055), sharePct: 5.5 }
-      ],
-      keywordSummary: {
-        trackedTotal: keywords.length,
-        top3Count: top3,
-        top10Count: top10,
-        improvedCount: improved,
-        declinedCount: dropped,
-        newRankings: 1,
-        lostRankings: 0,
-        topMovements
-      },
+      sourceBreakdown,
+      keywordSummary: { trackedTotal: keywords.length, top3Count: top3, top10Count: top10, improvedCount: improved, declinedCount: dropped, newRankings, lostRankings, topMovements },
       completedActivities,
       nextMonthPlan,
       recommendations

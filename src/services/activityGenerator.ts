@@ -2,8 +2,9 @@ import { Activity, ActivityType, ActivityStatus, EffortLevel, ImpactLevel, Insig
 import { storage } from './storage';
 import { computeDecliningPages } from './decliningPagesEngine';
 import { aiService } from './aiService';
+import { currentMonth } from '../utils/dates';
 
-export async function generateMonthlyActivities(websiteId: string, monthStr: string = '2026-08'): Promise<Activity[]> {
+export async function generateMonthlyActivities(websiteId: string, monthStr: string = currentMonth()): Promise<Activity[]> {
   const existingActivities = storage.getActivities(websiteId);
   const insights = storage.getInsights(websiteId);
   const keywords = storage.getKeywords(websiteId);

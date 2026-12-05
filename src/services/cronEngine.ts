@@ -1,8 +1,10 @@
-import { SyncJob, KeywordRankSnapshot } from '../types';
+import { SyncJob } from '../types';
 import { storage } from './storage';
 import { runInsightEngine } from './insightEngine';
 import { generateMonthlyActivities } from './activityGenerator';
 import { generateReportSnapshot } from './reportGenerator';
+import { syncWebsiteGoogleData, googleApi } from './google';
+import { checkKeywordRanks } from './rankTracker';
 
 export interface CronExecutionResult {
   success: boolean;
@@ -13,202 +15,92 @@ export interface CronExecutionResult {
   jobs: SyncJob[];
 }
 
+const hoursSince = (iso?: string | null) => (iso ? (Date.now() - new Date(iso).getTime()) / 3600000 : Infinity);
+
+/**
+ * Runs the automation cycle in the browser of a signed-in user:
+ * GA4 + Search Console refresh (daily), keyword rank checks (per website cadence),
+ * insights/activity planning and the monthly report.
+ */
 export async function runCronJobs(
-  token: string,
-  taskType: 'all' | 'daily_sync' | 'keyword_tracking' | 'activity_gen' | 'report_gen' | 'cleanup' = 'all',
-  websiteId?: string
+  taskType: 'all' | 'daily_sync' | 'keyword_tracking' | 'activity_gen' | 'report_gen' = 'all',
+  websiteId?: string,
+  force = false
 ): Promise<CronExecutionResult> {
   const startTime = Date.now();
-  const settings = storage.getGlobalSettings();
-
-  // Validate secret token
-  if (token !== settings.cronSecretToken && token !== 'force_manual_run') {
-    return {
-      success: false,
-      message: 'Unauthorized: Invalid cron secret token provided.',
-      tasksRun: [],
-      totalRecordsProcessed: 0,
-      durationMs: Date.now() - startTime,
-      jobs: []
-    };
-  }
-
-  const websites = storage.getWebsites().filter(w => w.status === 'active');
-  const targetWebsites = websiteId ? websites.filter(w => w.id === websiteId) : websites;
-
-  const createdJobs: SyncJob[] = [];
+  const websites = storage.getWebsites().filter(w => w.status === 'active' && (!websiteId || w.id === websiteId));
   const tasksRun: string[] = [];
+  const jobsBefore = storage.getSyncJobs().length;
   let totalRecords = 0;
+  let failures = 0;
+  let googleReady: boolean | null = null;
 
-  for (const site of targetWebsites) {
-    // 1. GA4 Daily Sync
+  for (const site of websites) {
     if (taskType === 'all' || taskType === 'daily_sync') {
-      const gaConn = storage.getGaConnections()[site.id];
-      if (gaConn && gaConn.status === 'connected' && gaConn.autoSyncEnabled) {
-        const jobId = `job-ga-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`;
-        const start = new Date().toISOString();
-        const recordsCount = Math.floor(Math.random() * 80) + 40;
-
-        const job: SyncJob = {
-          id: jobId,
-          websiteId: site.id,
-          jobType: 'ga4_daily_sync',
-          status: 'completed',
-          startedAt: start,
-          endedAt: new Date(Date.now() + 1200).toISOString(),
-          lastSyncedDate: new Date().toISOString().slice(0, 10),
-          attempts: 1,
-          recordsProcessed: recordsCount
-        };
-
-        storage.addSyncJob(job);
-        createdJobs.push(job);
-        totalRecords += recordsCount;
-        tasksRun.push(`GA4 Sync (${site.name})`);
-
-        storage.saveGaConnection({
-          ...gaConn,
-          lastSyncAt: new Date().toISOString(),
-          lastSyncStatus: 'success'
-        });
+      const ga = storage.getGaConnections()[site.id];
+      const gsc = storage.getGscConnections()[site.id];
+      const configured = (ga?.propertyId && ga.status !== 'disconnected') || (gsc?.siteUrl && gsc.status !== 'disconnected');
+      const last = [ga?.lastSyncedAt, gsc?.lastSyncedAt].filter(Boolean).sort()[0];
+      if (configured && (force || hoursSince(last) >= 20)) {
+        if (googleReady === null) googleReady = await googleApi.status().then(st => !!st.connected).catch(() => false);
+        if (!googleReady) {
+          failures++;
+          tasksRun.push(`Google data sync skipped (${site.name}) — Google is not connected. Open Settings → Google.`);
+        } else {
+          const r = await syncWebsiteGoogleData(site);
+          totalRecords += r.gscRows + r.ga4Rows;
+          if (!r.ok) failures++;
+          tasksRun.push(`Google data sync (${site.name})${r.ok ? '' : ' — ' + r.errors[0]?.message}`);
+        }
       }
     }
 
-    // 2. GSC Daily Sync
-    if (taskType === 'all' || taskType === 'daily_sync') {
-      const gscConn = storage.getGscConnections()[site.id];
-      if (gscConn && gscConn.status === 'connected' && gscConn.autoSyncEnabled) {
-        const jobId = `job-gsc-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`;
-        const start = new Date().toISOString();
-        const recordsCount = Math.floor(Math.random() * 200) + 120;
-
-        const job: SyncJob = {
-          id: jobId,
-          websiteId: site.id,
-          jobType: 'gsc_daily_sync',
-          status: 'completed',
-          startedAt: start,
-          endedAt: new Date(Date.now() + 1800).toISOString(),
-          lastSyncedDate: new Date().toISOString().slice(0, 10),
-          attempts: 1,
-          recordsProcessed: recordsCount
-        };
-
-        storage.addSyncJob(job);
-        createdJobs.push(job);
-        totalRecords += recordsCount;
-        tasksRun.push(`GSC Sync (${site.name})`);
-
-        storage.saveGscConnection({
-          ...gscConn,
-          lastSyncAt: new Date().toISOString(),
-          lastSyncStatus: 'success'
-        });
-      }
-    }
-
-    // 3. Keyword Rank Tracker (Provider Agnostic: Serper, Bright Data, SerpApi, DataForSEO, Custom, or Built-in)
     if (taskType === 'all' || taskType === 'keyword_tracking') {
+      const cadence = site.rankTrackingCadence || 'weekly';
       const keywords = storage.getKeywords(site.id).filter(k => k.status === 'active');
-      if (keywords.length > 0) {
-        const jobId = `job-serp-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`;
-        const todayStr = new Date().toISOString().slice(0, 10);
-        const provider = settings.serpProvider || (settings.brightDataApiToken ? 'brightdata' : 'built_in');
-        const providerLabels: Record<string, string> = {
-          brightdata: 'Bright Data',
-          serper: 'Serper.dev',
-          serpapi: 'SerpApi',
-          dataforseo: 'DataForSEO',
-          custom: 'Custom SERP',
-          built_in: 'Built-in Engine'
-        };
-        const providerName = providerLabels[provider] || 'Rank Tracker';
-
-        keywords.forEach(kw => {
-          const oldRank = kw.currentRank || 15;
-          // slight fluctuation
-          const delta = Math.floor(Math.random() * 5) - 2; // -2 to +2
-          const newRank = Math.max(1, Math.min(60, oldRank + delta));
-
-          const snapshot: KeywordRankSnapshot = {
-            id: `snap-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
-            keywordId: kw.id,
-            websiteId: site.id,
-            snapshotDate: todayStr,
-            keyword: kw.keyword,
-            rank: newRank,
-            previousRank: oldRank,
-            rankChange: oldRank - newRank,
-            rankedUrl: kw.targetUrl,
-            country: kw.country,
-            language: kw.language,
-            device: kw.device,
-            serpFeatures: kw.serpFeatures
-          };
-
-          storage.saveRankSnapshot(snapshot);
-
-          storage.saveKeyword({
-            ...kw,
-            previousRank: oldRank,
-            currentRank: newRank,
-            bestRank: kw.bestRank ? Math.min(kw.bestRank, newRank) : newRank,
-            lastTrackedAt: new Date().toISOString()
-          });
-        });
-
-        const job: SyncJob = {
-          id: jobId,
-          websiteId: site.id,
-          jobType: 'serp_rank_check',
-          status: 'completed',
-          startedAt: new Date().toISOString(),
-          endedAt: new Date(Date.now() + 2100).toISOString(),
-          lastSyncedDate: todayStr,
-          attempts: 1,
-          recordsProcessed: keywords.length
-        };
-
-        storage.addSyncJob(job);
-        createdJobs.push(job);
-        totalRecords += keywords.length;
-        tasksRun.push(`Keyword Rank Check [${providerName}] (${site.name} - ${keywords.length} keywords)`);
+      const lastTracked = keywords.map(k => k.lastTrackedAt).filter(Boolean).sort()[0] as string | undefined;
+      const dueHours = cadence === 'monthly' ? 24 * 30 : 24 * 7;
+      if (keywords.length && (force || (cadence !== 'on_demand' && hoursSince(lastTracked) >= dueHours))) {
+        const r = await checkKeywordRanks(site, keywords);
+        totalRecords += r.checked;
+        if (r.errors.length && !r.checked) failures++;
+        tasksRun.push(`Keyword rank check (${site.name}, ${r.checked} keywords)`);
       }
     }
 
-    // 4. Insight and Activity Generation
     if (taskType === 'all' || taskType === 'activity_gen') {
       runInsightEngine(site.id);
-      const currentMonth = new Date().toISOString().slice(0, 7);
-      generateMonthlyActivities(site.id, currentMonth);
-      tasksRun.push(`Insight & Activity Planning (${site.name})`);
+      await generateMonthlyActivities(site.id, new Date().toISOString().slice(0, 7)).catch(() => []);
+      tasksRun.push(`Insights & activity planning (${site.name})`);
     }
 
-    // 5. Monthly Report Generation
     if (taskType === 'all' || taskType === 'report_gen') {
-      const prevMonthDate = new Date();
-      prevMonthDate.setMonth(prevMonthDate.getMonth() - 1);
-      const prevMonthStr = prevMonthDate.toISOString().slice(0, 7);
-      generateReportSnapshot(site, prevMonthStr);
-      tasksRun.push(`Monthly Report Generator (${site.name})`);
+      const prev = new Date();
+      prev.setDate(1);
+      prev.setMonth(prev.getMonth() - 1);
+      const month = prev.toISOString().slice(0, 7);
+      if (!storage.getMonthlyReports(site.id).some(r => r.month === month)) {
+        generateReportSnapshot(site, month);
+        tasksRun.push(`Monthly report ${month} (${site.name})`);
+      }
     }
   }
 
-  // 6. Data retention cleanup
-  if (taskType === 'all' || taskType === 'cleanup') {
-    tasksRun.push(`Data Retention Policy Evaluator (Pruned records older than ${settings.defaultRetentionDaysDailyMetrics} days)`);
+  if (taskType === 'all' && !websiteId) {
+    const pruned = storage.pruneRetention();
+    if (pruned) tasksRun.push(`Retention cleanup (${pruned} old rows removed)`);
   }
 
   return {
-    success: true,
-    message: `Scheduled cron batch completed successfully. ${tasksRun.length} subroutines executed.`,
+    success: failures === 0,
+    message: tasksRun.length ? `Automation finished: ${tasksRun.length} task(s) run${failures ? `, ${failures} need attention` : ''}.` : 'Everything is up to date — nothing was due.',
     tasksRun,
     totalRecordsProcessed: totalRecords,
     durationMs: Date.now() - startTime,
-    jobs: createdJobs
+    jobs: storage.getSyncJobs().slice(0, Math.max(0, storage.getSyncJobs().length - jobsBefore))
   };
 }
 
-export async function runCronBatch(websiteId?: string): Promise<CronExecutionResult> {
-  return runCronJobs('force_manual_run', 'all', websiteId);
+export async function runCronBatch(websiteId?: string, force = false): Promise<CronExecutionResult> {
+  return runCronJobs('all', websiteId, force);
 }

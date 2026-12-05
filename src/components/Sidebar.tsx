@@ -11,7 +11,6 @@ import {
   Globe,
   Layers,
   Clock,
-  FolderCode,
   Users as UsersIcon,
   Settings,
   ChevronLeft,
@@ -46,7 +45,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse
 }) => {
   const authUser = storage.getAuthUser();
-  const versionState = storage.getVersionState();
+  const gaConn = activeWebsite ? storage.getGaConnections()[activeWebsite.id] : undefined;
+  const gscConn = activeWebsite ? storage.getGscConnections()[activeWebsite.id] : undefined;
+  const connCount = (gaConn?.status === 'connected' ? 1 : 0) + (gscConn?.status === 'connected' ? 1 : 0);
+  const connDot = connCount === 2 ? 'bg-emerald-400' : connCount === 1 ? 'bg-amber-400' : 'bg-rose-400';
+  const connTitle = connCount === 2 ? 'GA4 & Search Console connected' : connCount === 1 ? 'Only one Google source connected' : 'Google not connected for this website';
 
   interface NavItem {
     id: NavTab;
@@ -160,13 +163,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           iconBg: 'bg-orange-500/10 group-hover:bg-orange-500/20'
         },
         {
-          id: 'deployment',
-          label: 'Deploy & Updates',
-          icon: FolderCode,
-          iconColor: 'text-blue-400',
-          iconBg: 'bg-blue-500/10 group-hover:bg-blue-500/20'
-        },
-        {
           id: 'users',
           label: 'Users',
           icon: UsersIcon,
@@ -206,7 +202,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="font-bold text-base tracking-tight text-white flex items-center gap-1.5">
                 <span>Sitelift</span>
                 <span className="text-[11px] px-1.5 py-0.2 rounded-full font-mono bg-blue-500/20 text-blue-300 border border-blue-500/30">
-                  {versionState.currentVersion}
+                  v2.0
                 </span>
               </div>
               <div className="text-xs text-slate-400 truncate">Your personal SEO Suite</div>
@@ -271,14 +267,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <span className="truncate">{item.label}</span>
                         {item.id === 'connections' && (
                           <span
-                            className="w-2 h-2 rounded-full bg-amber-400 shrink-0 inline-block shadow-xs"
-                            title="Google API Connection Status"
+                            className={`w-2 h-2 rounded-full ${connDot} shrink-0 inline-block shadow-xs`}
+                            title={connTitle}
                           />
                         )}
                       </span>
                     )}
                     {isCollapsed && item.id === 'connections' && (
-                      <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-[#0b132b]" />
+                      <span className={`absolute top-2 right-2 w-2 h-2 rounded-full ${connDot} ring-2 ring-[#0b132b]`} />
                     )}
                   </button>
                 );
@@ -297,14 +293,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {!isCollapsed ? (
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-lg bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400 font-bold text-xs shrink-0">
-                {authUser?.name ? authUser.name.charAt(0) : 'A'}
+                {authUser?.name ? authUser.name.charAt(0).toUpperCase() : 'A'}
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-slate-200 truncate leading-tight">
-                  {authUser?.name?.replace(/Primary /i, '') || 'Administrator'}
+                  {authUser?.name || 'Administrator'}
                 </div>
                 <div className="text-xs text-slate-400 font-medium truncate leading-tight">
-                  Active Session
+                  {authUser?.email || 'Signed in'}
                 </div>
               </div>
             </div>

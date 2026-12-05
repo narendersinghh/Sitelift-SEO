@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { DecliningPageItem, ActivityType, Website } from '../types';
 import { storage } from '../services/storage';
+import { today, addDays } from '../utils/dates';
 
 interface PageDetailModalProps {
   item: DecliningPageItem | null;
@@ -40,7 +41,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
   const [taskType, setTaskType] = useState<ActivityType>('content_refresh');
   const [taskPriority, setTaskPriority] = useState<'low' | 'medium' | 'high' | 'critical'>('high');
   const [taskAssigned, setTaskAssigned] = useState('Content & SEO Team');
-  const [taskDueDate, setTaskDueDate] = useState('2026-09-01');
+  const [taskDueDate, setTaskDueDate] = useState(() => addDays(today(), 14));
   const [taskNotes, setTaskNotes] = useState(
     item ? `Focus on degraded search queries: ${item.topLosingQueries.map(q => q.query).slice(0, 3).join(', ')}.` : ''
   );

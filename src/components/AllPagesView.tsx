@@ -436,7 +436,6 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
               <option value="sessions">Sort: GA4 Sessions</option>
               <option value="impressions">Sort: Impressions</option>
               <option value="position">Sort: Avg Position</option>
-              <option value="crawled">Sort: Last Crawled</option>
             </select>
             <button
               onClick={() => setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc')}
@@ -513,8 +512,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                   />
                 </th>
                 <th className="px-4 py-3">Submitted URL & Category</th>
-                <th className="px-4 py-3">GSC Index Status</th>
-                <th className="px-4 py-3">Last Crawled</th>
+                <th className="px-4 py-3">Search status</th>
                 <th className="px-4 py-3 text-right">GSC Impressions</th>
                 <th className="px-4 py-3 text-right">GSC Clicks</th>
                 <th className="px-4 py-3 text-right">CTR</th>
@@ -609,10 +607,6 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                       {getStatusBadge(page.indexStatus, page.indexStatusLabel)}
                     </td>
 
-                    {/* Last Crawled */}
-                    <td className="px-4 py-3 whitespace-nowrap font-mono text-slate-500 text-[11px]">
-                      {page.lastCrawledAt}
-                    </td>
 
                     {/* Impressions */}
                     <td className="px-4 py-3 text-right font-mono text-slate-700 font-medium">
@@ -791,22 +785,14 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
                 <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
                   <Zap className="w-4 h-4 text-blue-600" />
-                  Indexation & Technical Diagnostics
+                  Indexing
                 </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
-                  <div className="p-2.5 bg-white rounded-lg border border-slate-200 shadow-xs">
-                    <span className="text-slate-500 block text-[10px] font-semibold">Googlebot Last Crawl</span>
-                    <span className="font-mono text-slate-900 font-bold">{selectedPageForModal.lastCrawledAt}</span>
-                  </div>
-                  <div className="p-2.5 bg-white rounded-lg border border-slate-200 shadow-xs">
-                    <span className="text-slate-500 block text-[10px] font-semibold">Mobile Usability</span>
-                    <span className="text-emerald-700 font-bold capitalize">{selectedPageForModal.mobileUsability}</span>
-                  </div>
-                  <div className="p-2.5 bg-white rounded-lg border border-slate-200 shadow-xs">
-                    <span className="text-slate-500 block text-[10px] font-semibold">Core Web Vitals</span>
-                    <span className="text-emerald-700 font-bold capitalize">{selectedPageForModal.coreWebVitals}</span>
-                  </div>
-                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {selectedPageForModal.indexStatusLabel}. For crawl dates, mobile usability and Core Web Vitals, open the{' '}
+                  <a className="text-blue-700 font-semibold hover:underline" target="_blank" rel="noreferrer" href={`https://search.google.com/search-console/inspect?resource_id=${encodeURIComponent(storage.getGscConnections()[selectedPageForModal.websiteId]?.siteUrl || '')}&id=${encodeURIComponent(selectedPageForModal.pageUrl)}`}>
+                    URL Inspection tool in Search Console
+                  </a>.
+                </p>
                 {selectedPageForModal.diagnosisNote && (
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 font-medium mt-2">
                     <span className="font-bold">Diagnostic Observation: </span>

@@ -1,3 +1,4 @@
+import { dataEndDate } from '../utils/dates';
 import { PageMetricDaily, GscQueryMetricDaily, DecliningPageItem, DecliningPriority, PageResearchBreakdown } from '../types';
 import { storage } from './storage';
 
@@ -141,7 +142,7 @@ export function computeDecliningPages(
   const gscMetrics = storage.getGscMetrics(websiteId);
 
   // Determine date ranges
-  const maxDateStr = pageMetrics.length > 0 ? pageMetrics.map(m => m.date).sort().reverse()[0] : '2026-08-20';
+  const maxDateStr = dataEndDate(pageMetrics.map(m => m.date));
   const refDate = new Date(maxDateStr);
 
   let curStartStr: string;
@@ -174,7 +175,7 @@ export function computeDecliningPages(
       prevEndStr = pEnd.toISOString().slice(0, 10);
     }
   } else if (options.period === 'last_month') {
-    // Current Period: Last Full Calendar Month (e.g. July 2026 if refDate is August 2026)
+    // Current Period: Last Full Calendar Month (the month before refDate)
     const refYear = refDate.getFullYear();
     const refMonth = refDate.getMonth(); // 0-indexed (0=Jan, 7=Aug)
     const lastMonthStart = new Date(refYear, refMonth - 1, 1);
@@ -192,7 +193,7 @@ export function computeDecliningPages(
       prevStartStr = yoyStart.toISOString().slice(0, 10);
       prevEndStr = yoyEnd.toISOString().slice(0, 10);
     } else {
-      // Compare to month prior to last month (e.g. June 2026)
+      // Compare to month prior to last month 
       const prevMonthStart = new Date(refYear, refMonth - 2, 1);
       const prevMonthEnd = new Date(refYear, refMonth - 1, 0);
       prevStartStr = prevMonthStart.toISOString().slice(0, 10);

@@ -1,3 +1,4 @@
+import { addDays, dataEndDate } from '../utils/dates';
 import {
   Activity,
   OptimizationPipelineItem,
@@ -38,7 +39,7 @@ export function computeOptimizationPipeline(
   const gscMetrics = storage.getGscMetrics(websiteId);
   const keywords = storage.getKeywords(websiteId);
   const website = storage.getWebsites().find(w => w.id === websiteId);
-  const domain = website?.domain || 'acmesoftware.io';
+  const domain = website?.domain || '';
 
   // Group activities by clean URL path
   const urlMap: Record<string, { fullUrl: string; cleanPath: string; acts: Activity[] }> = {};
@@ -115,89 +116,35 @@ export function computeOptimizationPipeline(
     const pathPageMetrics = pageMetrics.filter(m => m.cleanPath === cleanPath || m.pagePath === cleanPath);
     const pathGscMetrics = gscMetrics.filter(g => g.cleanPath === cleanPath);
 
-    // Baseline (before optimization) vs Current (post optimization)
-    // For realistic calculation:
-    let baselineSessions = 0;
-    let currentSessions = 0;
-    let baselineClicks = 0;
-    let currentClicks = 0;
-    let baselineImpressions = 0;
-    let currentImpressions = 0;
-    let baselinePositions: number[] = [];
-    let currentPositions: number[] = [];
-
-    // Specific simulated benchmarks per recognized test pages if metrics exist or baseline defaults
-    if (cleanPath === '/features/collaboration') {
-      baselineSessions = 19760;
-      currentSessions = 24180;
-      baselineClicks = 12200;
-      currentClicks = 16200;
-      baselineImpressions = 185000;
-      currentImpressions = 240000;
-      baselinePositions = [7.4];
-      currentPositions = [4.1];
-    } else if (cleanPath === '/vs/trello') {
-      baselineSessions = 11740;
-      currentSessions = 12710;
-      baselineClicks = 7740;
-      currentClicks = 8900;
-      baselineImpressions = 142000;
-      currentImpressions = 151000;
-      baselinePositions = [4.2];
-      currentPositions = [2.8];
-    } else if (cleanPath === '/pricing') {
-      baselineSessions = 18880;
-      currentSessions = 19840;
-      baselineClicks = 11800;
-      currentClicks = 12400;
-      baselineImpressions = 175000;
-      currentImpressions = 194000;
-      baselinePositions = [3.2];
-      currentPositions = [2.9];
-    } else if (cleanPath === '/features/kanban') {
-      baselineSessions = 18340;
-      currentSessions = 16120;
-      baselineClicks = 11600;
-      currentClicks = 10200;
-      baselineImpressions = 192000;
-      currentImpressions = 170000;
-      baselinePositions = [6.2];
-      currentPositions = [11.8];
-    } else if (cleanPath === '/blog/async-communication-guide') {
-      baselineSessions = 4420;
-      currentSessions = 2280;
-      baselineClicks = 2100;
-      currentClicks = 1120;
-      baselineImpressions = 38000;
-      currentImpressions = 24000;
-      baselinePositions = [3.1];
-      currentPositions = [8.2];
-    } else {
-      // Dynamic computation from raw metrics
-      const totalS = pathPageMetrics.reduce((s, m) => s + m.sessions, 0) || 5400;
-      const totalC = pathGscMetrics.reduce((s, g) => s + g.clicks, 0) || 2800;
-      const totalImp = pathGscMetrics.reduce((s, g) => s + g.impressions, 0) || 45000;
-
-      if (completedCount > 0) {
-        baselineSessions = Math.round(totalS * 0.85);
-        currentSessions = totalS;
-        baselineClicks = Math.round(totalC * 0.82);
-        currentClicks = totalC;
-        baselineImpressions = Math.round(totalImp * 0.88);
-        currentImpressions = totalImp;
-        baselinePositions = [8.5];
-        currentPositions = [5.4];
-      } else {
-        baselineSessions = totalS;
-        currentSessions = Math.round(totalS * 0.95);
-        baselineClicks = totalC;
-        currentClicks = Math.round(totalC * 0.94);
-        baselineImpressions = totalImp;
-        currentImpressions = totalImp;
-        baselinePositions = [7.0];
-        currentPositions = [7.2];
-      }
-    }
+    // Before vs after: 28 days before the work started vs the most recent 28 days of data.
+    const pivot = (lastCompletedDate || timeline.find(t => t.completedDate)?.completedDate || firstPlannedDate || '').slice(0, 10);
+    const latest = dataEndDate([...pathPageMetrics.map(m => m.date), ...pathGscMetrics.map(g => g.date)]);
+    const curFrom = addDays(latest, -27);
+    const baseTo = pivot ? addDays(pivot, -1) : addDays(curFrom, -1);
+    const baseFrom = addDays(baseTo, -27);
+    const inRange = (d: string, f: string, t: string) => d >= f && d <= t;
+    const hasAfter = !!pivot && latest > pivot;
+    const sum = <T extends { date: string },>(rows: T[], f: string, t: string, pick: (r: T) => number) => rows.reduce((acc, r) => (inRange(r.date, f, t) ? acc + pick(r) : acc), 0);
+    const wpos = (f: string, t: string) => {
+      let w = 0;
+      let i = 0;
+      pathGscMetrics.forEach(g => {
+        if (inRange(g.date, f, t) && g.position > 0) {
+          const imp = Math.max(1, g.impressions);
+          w += g.position * imp;
+          i += imp;
+        }
+      });
+      return i ? [Number((w / i).toFixed(1))] : [];
+    };
+    const baselineSessions = sum(pathPageMetrics, baseFrom, baseTo, m => m.sessions);
+    const currentSessions = hasAfter ? sum(pathPageMetrics, curFrom, latest, m => m.sessions) : baselineSessions;
+    const baselineClicks = sum(pathGscMetrics, baseFrom, baseTo, g => g.clicks);
+    const currentClicks = hasAfter ? sum(pathGscMetrics, curFrom, latest, g => g.clicks) : baselineClicks;
+    const baselineImpressions = sum(pathGscMetrics, baseFrom, baseTo, g => g.impressions);
+    const currentImpressions = hasAfter ? sum(pathGscMetrics, curFrom, latest, g => g.impressions) : baselineImpressions;
+    const baselinePositions = wpos(baseFrom, baseTo);
+    const currentPositions = hasAfter ? wpos(curFrom, latest) : baselinePositions;
 
     const sessionsChange = currentSessions - baselineSessions;
     const sessionsChangePct = baselineSessions > 0 ? Number(((sessionsChange / baselineSessions) * 100).toFixed(1)) : 0;
@@ -205,12 +152,12 @@ export function computeOptimizationPipeline(
     const clicksChange = currentClicks - baselineClicks;
     const clicksChangePct = baselineClicks > 0 ? Number(((clicksChange / baselineClicks) * 100).toFixed(1)) : 0;
 
-    const baselinePos = baselinePositions.length > 0 ? baselinePositions[0] : 8.0;
-    const currentPos = currentPositions.length > 0 ? currentPositions[0] : 7.0;
-    const positionChange = Number((currentPos - baselinePos).toFixed(1)); // negative is improved rank
+    const baselinePos = baselinePositions.length > 0 ? baselinePositions[0] : 0;
+    const currentPos = currentPositions.length > 0 ? currentPositions[0] : baselinePos;
+    const positionChange = baselinePos && currentPos ? Number((currentPos - baselinePos).toFixed(1)) : 0; // negative is improved rank
 
-    const baselineCtr = baselineImpressions > 0 ? Number(((baselineClicks / baselineImpressions) * 100).toFixed(2)) : 5.0;
-    const currentCtr = currentImpressions > 0 ? Number(((currentClicks / currentImpressions) * 100).toFixed(2)) : 5.2;
+    const baselineCtr = baselineImpressions > 0 ? Number(((baselineClicks / baselineImpressions) * 100).toFixed(2)) : 0;
+    const currentCtr = currentImpressions > 0 ? Number(((currentClicks / currentImpressions) * 100).toFixed(2)) : 0;
 
     // Outcome determination
     let outcome: OptimizationOutcome = 'neutral';
@@ -221,6 +168,10 @@ export function computeOptimizationPipeline(
       outcome = 'measuring';
       outcomeLabel = stage === 'in_progress' ? 'Optimization In Progress' : 'Planned & In Queue';
       outcomeScore = 60;
+    } else if (completedCount > 0 && (!hasAfter || (!baselineSessions && !baselineClicks))) {
+      outcome = 'measuring';
+      outcomeLabel = hasAfter ? 'No baseline data before this change' : 'Waiting for post-change data';
+      outcomeScore = 55;
     } else if (completedCount > 0) {
       if (sessionsChangePct >= 5 || clicksChangePct >= 5 || positionChange <= -0.5) {
         outcome = 'positive_win';
