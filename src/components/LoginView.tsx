@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Lock, Mail, ArrowRight, Eye, EyeOff, User, ShieldCheck } from 'lucide-react';
 import { api } from '../services/api';
 import { AuthUser } from '../types';
+import { LogoMark } from './ui/Logo';
 
 interface LoginViewProps {
   mode: 'login' | 'setup';
@@ -43,7 +44,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ mode, onLoginSuccess }) =>
     <div className="min-h-screen flex items-center justify-center p-4 bg-[#f4f6fb] text-slate-900">
       <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-md p-7 sm:p-8 shadow-xl space-y-6">
         <div className="text-center space-y-2">
-          <div className="w-12 h-12 rounded-2xl bg-blue-600 mx-auto flex items-center justify-center font-bold text-white text-xl font-heading">S</div>
+          <LogoMark className="w-14 h-14 mx-auto drop-shadow-[0_10px_20px_rgba(16,30,197,0.25)]" title="Sitelift SEO" />
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">{isSetup ? 'Welcome to Sitelift' : 'Sign in to Sitelift'}</h1>
           <p className="text-sm text-slate-500">
             {isSetup ? 'Create the administrator account for this workspace. You can invite teammates later.' : 'Your private SEO monitoring workspace'}

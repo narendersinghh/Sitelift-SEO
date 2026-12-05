@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Website, NavTab } from '../types';
 import { storage } from '../services/storage';
+import { LogoMark, Wordmark } from './ui/Logo';
 
 interface SidebarProps {
   activeTab: NavTab;
@@ -202,13 +203,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={() => handleItemClick('dashboard')}
           className="flex items-center gap-3 cursor-pointer group"
         >
-          <div className="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center font-bold text-white shadow-lg shadow-blue-600/30 group-hover:scale-105 transition-transform shrink-0">
-            S
-          </div>
+          <LogoMark className="w-9 h-9 shrink-0 drop-shadow-[0_6px_14px_rgba(16,30,197,0.45)] group-hover:scale-105 transition-transform" />
           {!isCollapsed && (
             <div className="leading-tight overflow-hidden">
               <div className="font-bold text-base tracking-tight text-white flex items-center gap-1.5">
-                <span>Sitelift</span>
+                <Wordmark variant="light" showTag={false} className="text-[17px]" />
                 <span className="text-[11px] px-1.5 py-0.2 rounded-full font-mono bg-blue-500/20 text-blue-300 border border-blue-500/30">
                   v2.0
                 </span>
