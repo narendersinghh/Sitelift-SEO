@@ -13,6 +13,7 @@ import {
   Clock,
   Users as UsersIcon,
   Settings,
+  DownloadCloud,
   ChevronLeft,
   ChevronRight,
   LogOut,
@@ -168,6 +169,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: UsersIcon,
           iconColor: 'text-teal-400',
           iconBg: 'bg-teal-500/10 group-hover:bg-teal-500/20'
+        },
+        {
+          id: 'deployment',
+          label: 'App Updates',
+          icon: DownloadCloud,
+          iconColor: 'text-sky-400',
+          iconBg: 'bg-sky-500/10 group-hover:bg-sky-500/20'
         },
         {
           id: 'settings',

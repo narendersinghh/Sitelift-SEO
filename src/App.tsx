@@ -15,6 +15,7 @@ import { CategoryRulesView } from './components/CategoryRulesView';
 import { SyncLogsView } from './components/SyncLogsView';
 import { UsersView } from './components/UsersView';
 import { SettingsView } from './components/SettingsView';
+import { UpdatesView } from './components/UpdatesView';
 import { PageDetailModal } from './components/PageDetailModal';
 import { Website, DecliningPageItem, NavTab } from './types';
 import { storage } from './services/storage';
@@ -173,7 +174,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
         {/* Main View Container */}
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
           {/* If no website exists yet and user is on a website-specific tab */}
-          {!activeWebsite && !['websites', 'settings', 'users'].includes(activeTab) && (
+          {!activeWebsite && !['websites', 'settings', 'users', 'deployment'].includes(activeTab) && (
             <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs max-w-2xl mx-auto space-y-6">
               <div className="text-center space-y-1.5">
                 <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
@@ -310,6 +311,8 @@ export function App({ onLogout }: { onLogout: () => void }) {
           {activeTab === 'settings' && (
             <SettingsView onRefresh={refreshAllData} />
           )}
+
+          {activeTab === 'deployment' && <UpdatesView />}
         </main>
 
         {/* Declining Page Deep Diagnosis & Action Planning Modal */}

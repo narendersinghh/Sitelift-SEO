@@ -13,6 +13,7 @@ set_time_limit(300);
 require __DIR__ . '/lib/core.php';
 require __DIR__ . '/lib/google.php';
 require __DIR__ . '/lib/serp.php';
+require __DIR__ . '/lib/updater.php';
 
 set_exception_handler(function (Throwable $e) {
     json_error(500, 'SERVER_ERROR', $e->getMessage());
@@ -444,6 +445,11 @@ switch ($r0) {
         if ($r1 === 'fetch' && $method === 'POST') {
             google_fetch(body());
         }
+        break;
+
+    /* ----------------------------- Updates ----------------------------- */
+    case 'updates':
+        updates_route($r1, $r2, $method);
         break;
 
     /* ------------------------------- SERP ------------------------------- */

@@ -23,6 +23,23 @@ Data is stored in `../../sitelift-data` relative to `api/`, which keeps it outsi
 4. Add the service-account email as a user in Search Console and as a Viewer in GA4.
 5. On **API Connection**, pick the properties for each website. Sitelift imports the last 90 days and then refreshes the data daily.
 
+## Updating from GitHub (App Updates)
+
+You can update a deployed Sitelift from the **App Updates** page in the sidebar. Admins only.
+
+1. Enter the repository as `owner/name`.
+2. For a private repository, add a fine-grained token with *Contents: Read-only*. The token is stored only on the server.
+3. Choose where updates come from:
+   - **Latest release:** installs the release's `sitelift-dist.zip`.
+   - **Latest commit on a branch:** installs the newest commit of a branch that contains the built app, normally `build`.
+4. Click **Check for updates**, then **Install**.
+
+Before replacing any files, the app backs itself up to `sitelift-data/backups/`. It keeps the last three backups, and you can restore any of them from the same page. The data folder is never touched.
+
+The workflow `.github/workflows/sitelift-build.yml` produces the built files the updater installs:
+- Each push to `main` refreshes the `build` branch.
+- Each published release gets `sitelift-dist.zip` attached.
+
 ## Local development
 
 ```bash
