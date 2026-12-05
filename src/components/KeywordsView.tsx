@@ -494,8 +494,8 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
               : 'bg-emerald-50/60 border-emerald-200 hover:bg-emerald-100/50'
           }`}
         >
-          <div className="text-xs text-emerald-800 font-bold uppercase tracking-wider flex items-center justify-between">
-            <span>Improved (↑)</span>
+          <div className="text-xs text-emerald-800 font-bold uppercase tracking-wider flex items-center justify-between flex-wrap gap-x-2 gap-y-1">
+            <span className="whitespace-nowrap">Improved (↑)</span>
             <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded bg-emerald-200 text-emerald-900 font-bold">Gains</span>
           </div>
           <div className="text-2xl font-extrabold text-emerald-900 mt-1">{rankGains ? `+${rankGains}` : '0'}</div>
@@ -510,8 +510,8 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
               : 'bg-rose-50/60 border-rose-200 hover:bg-rose-100/50'
           }`}
         >
-          <div className="text-xs text-rose-800 font-bold uppercase tracking-wider flex items-center justify-between">
-            <span>Declined (↓)</span>
+          <div className="text-xs text-rose-800 font-bold uppercase tracking-wider flex items-center justify-between flex-wrap gap-x-2 gap-y-1">
+            <span className="whitespace-nowrap">Declined (↓)</span>
             <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded bg-rose-200 text-rose-900 font-bold">Drops</span>
           </div>
           <div className="text-2xl font-extrabold text-rose-900 mt-1">{rankDrops ? `−${rankDrops}` : '0'}</div>
@@ -526,8 +526,8 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
               : 'bg-cyan-50/60 border-cyan-200 hover:bg-cyan-100/50'
           }`}
         >
-          <div className="text-xs text-cyan-800 font-bold uppercase tracking-wider flex items-center justify-between">
-            <span>Stable (=)</span>
+          <div className="text-xs text-cyan-800 font-bold uppercase tracking-wider flex items-center justify-between flex-wrap gap-x-2 gap-y-1">
+            <span className="whitespace-nowrap">Stable (=)</span>
             <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded bg-cyan-200 text-cyan-900 font-bold">Neutral</span>
           </div>
           <div className="text-2xl font-extrabold text-cyan-950 mt-1">{rankStable}</div>
