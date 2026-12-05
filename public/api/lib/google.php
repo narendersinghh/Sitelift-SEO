@@ -289,6 +289,71 @@ function ga4_stream_hosts(string $propertyId): array
     return $hosts;
 }
 
+/**
+ * Match a domain to a GA4 property through its web streams. Stream hosts are fetched in parallel
+ * (up to 40 properties) and cached for a day, so repeat visits cost no Google calls.
+ */
+function ga4_match_by_stream(array $props, string $domain): ?string
+{
+    $cache = read_json('google-cache.json', []);
+    $hosts = $cache['streams'] ?? [];
+    $fresh = fn($pid) => isset($hosts[$pid]) && ($hosts[$pid]['at'] ?? 0) > time() - 86400;
+    foreach ($props as $p) {
+        if ($fresh($p['propertyId']) && in_array($domain, $hosts[$p['propertyId']]['hosts'], true)) {
+            return $p['propertyId'];
+        }
+    }
+    $todo = array_values(array_filter(array_slice($props, 0, 40), fn($p) => !$fresh($p['propertyId'])));
+    if (!$todo || !function_exists('curl_multi_init')) {
+        return null;
+    }
+    try {
+        $token = google_access_token();
+    } catch (Throwable $e) {
+        return null;
+    }
+    $mh = curl_multi_init();
+    $handles = [];
+    foreach ($todo as $p) {
+        $ch = curl_init("https://analyticsadmin.googleapis.com/v1beta/properties/{$p['propertyId']}/dataStreams?pageSize=50");
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token]]);
+        curl_multi_add_handle($mh, $ch);
+        $handles[$p['propertyId']] = $ch;
+    }
+    do {
+        $st = curl_multi_exec($mh, $running);
+        if ($running) {
+            curl_multi_select($mh, 1.0);
+        }
+    } while ($running && $st === CURLM_OK);
+    $match = null;
+    foreach ($handles as $pid => $ch) {
+        $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $json = json_decode((string) curl_multi_getcontent($ch), true);
+        curl_multi_remove_handle($mh, $ch);
+        curl_close($ch);
+        if ($code !== 200) {
+            continue;
+        }
+        $list = [];
+        foreach (($json['dataStreams'] ?? []) as $s) {
+            $u = $s['webStreamData']['defaultUri'] ?? '';
+            if ($u) {
+                $list[] = preg_replace('#^www\.#', '', strtolower((string) parse_url(strpos($u, '://') ? $u : 'https://' . $u, PHP_URL_HOST)));
+            }
+        }
+        $hosts[$pid] = ['at' => time(), 'hosts' => $list];
+        if (!$match && in_array($domain, $list, true)) {
+            $match = $pid;
+        }
+    }
+    curl_multi_close($mh);
+    $cache = read_json('google-cache.json', []);
+    $cache['streams'] = $hosts;
+    write_json('google-cache.json', $cache);
+    return $match;
+}
+
 function ga4_run_report(string $propertyId, array $req): array
 {
     return google_api('POST', "https://analyticsdata.googleapis.com/v1beta/properties/{$propertyId}:runReport", $req, 120);
