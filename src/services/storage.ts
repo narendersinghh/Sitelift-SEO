@@ -186,7 +186,12 @@ class StorageService {
         return fallback;
       }
     }
-    const v = this.cache[key];
+    let v = this.cache[key];
+    // The server stores an empty map as [] (PHP has one array type). Treat it as {} for map keys,
+    // otherwise entries written as map[id] = … would be dropped when the value is saved.
+    if (Array.isArray(v) && v.length === 0 && fallback && typeof fallback === 'object' && !Array.isArray(fallback)) {
+      v = this.cache[key] = {};
+    }
     if (v !== null && v !== undefined) return v;
     // never hand out (and later mutate) the shared default objects
     return fallback && typeof fallback === 'object' ? structuredClone(fallback) : fallback;

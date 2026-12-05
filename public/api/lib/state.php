@@ -128,7 +128,14 @@ function state_filter(string $key, $value, ?array $scope, array $siteIds)
 function state_merge(string $key, $current, $incoming, array $deleted, bool $replace, ?array $scope, array $siteIds)
 {
     $del = array_fill_keys(array_map('strval', $deleted), true);
-    if (state_is_id_list($incoming) && ($current === null || state_is_id_list($current))) {
+    // {} from the browser decodes to []; when the stored value is a map, treat it as an empty map
+    // (otherwise a user limited to some projects could wipe other projects' entries).
+    if ($incoming === [] && is_array($current) && $current !== [] && !array_is_list($current)) {
+        $incomingMap = true;
+    } else {
+        $incomingMap = is_array($incoming) && $incoming !== [] && !array_is_list($incoming);
+    }
+    if (!$incomingMap && state_is_id_list($incoming) && ($current === null || state_is_id_list($current))) {
         $out = [];
         $seen = [];
         foreach ($incoming as $item) {
@@ -156,7 +163,9 @@ function state_merge(string $key, $current, $incoming, array $deleted, bool $rep
         }
         return $out;
     }
-    if (is_array($incoming) && !array_is_list($incoming) && is_array($current) && !array_is_list($current)) {
+    // An empty array is stored for an empty map; treat it as one.
+    $currentIsMap = is_array($current) && ($current === [] ? $incomingMap : !array_is_list($current));
+    if ($incomingMap && $currentIsMap) {
         $siteKeyed = false;
         foreach (array_keys($incoming + $current) as $k) {
             if (isset($siteIds[(string) $k])) {
