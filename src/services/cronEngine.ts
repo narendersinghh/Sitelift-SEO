@@ -19,6 +19,8 @@ export interface CronExecutionResult {
   skipped: string[];
   /** Error messages of tasks that ran but failed. */
   errors: string[];
+  /** Extra information, e.g. which tasks the server scheduler handled. */
+  notes?: string[];
   totalRecordsProcessed: number;
   durationMs: number;
   jobs: SyncJob[];
@@ -63,16 +65,27 @@ function hasDataForMonth(websiteId: string, month: string): boolean {
   );
 }
 
+export interface CronRunOptions {
+  /**
+   * The server scheduler (api/lib/cron.php) handles the Google sync, keyword rank checks and the
+   * retention cleanup, so the browser only prepares insights, activity plans and monthly reports.
+   */
+  skipServerTasks?: boolean;
+}
+
 /**
  * Runs the automation cycle in the browser of a signed-in user:
  * GA4 + Search Console refresh (daily), keyword rank checks (per website cadence),
  * insights/activity planning and the monthly report.
+ * With `skipServerTasks` the data tasks are left to the server scheduler.
  */
 export async function runCronJobs(
   taskType: 'all' | 'daily_sync' | 'keyword_tracking' | 'activity_gen' | 'report_gen' = 'all',
   websiteId?: string,
-  force = false
+  force = false,
+  options: CronRunOptions = {}
 ): Promise<CronExecutionResult> {
+  const serverHandlesData = !!options.skipServerTasks;
   const startTime = Date.now();
   const websites = storage.getWebsites().filter(w => w.status === 'active' && (!websiteId || w.id === websiteId));
   const tasksRun: string[] = [];
@@ -101,7 +114,7 @@ export async function runCronJobs(
         ? abortMessage || 'Automation stopped: your session ended.'
         : tasksRun.length || skipped.length
           ? `Automation finished: ${tasksRun.length} task(s) run${errors.length ? `, ${errors.length} failed` : ''}${skipped.length ? `, ${skipped.length} skipped` : ''}.`
-          : 'Everything is up to date — nothing was due.',
+          : 'Everything is up to date. Nothing was due.',
       tasksRun,
       skipped,
       errors,
@@ -115,7 +128,7 @@ export async function runCronJobs(
     ensureSession();
     for (const site of websites) {
       ensureSession();
-      if (taskType === 'all' || taskType === 'daily_sync') {
+      if (!serverHandlesData && (taskType === 'all' || taskType === 'daily_sync')) {
         const ga = storage.getGaConnections()[site.id];
         const gsc = storage.getGscConnections()[site.id];
         const configured = (ga?.propertyId && ga.status !== 'disconnected') || (gsc?.siteUrl && gsc.status !== 'disconnected');
@@ -145,7 +158,7 @@ export async function runCronJobs(
         }
       }
 
-      if (taskType === 'all' || taskType === 'keyword_tracking') {
+      if (!serverHandlesData && (taskType === 'all' || taskType === 'keyword_tracking')) {
         const cadence = site.rankTrackingCadence || 'weekly';
         const keywords = storage.getKeywords(site.id).filter(k => k.status === 'active');
         const lastTracked = keywords.map(k => k.lastTrackedAt).filter(Boolean).sort()[0] as string | undefined;
@@ -197,7 +210,7 @@ export async function runCronJobs(
       }
     }
 
-    if (taskType === 'all' && !websiteId) {
+    if (taskType === 'all' && !websiteId && !serverHandlesData) {
       ensureSession();
       const pruned = storage.pruneRetention();
       if (pruned) tasksRun.push(`Retention cleanup (${pruned} old rows removed)`);
@@ -210,6 +223,6 @@ export async function runCronJobs(
   return finish(false);
 }
 
-export async function runCronBatch(websiteId?: string, force = false): Promise<CronExecutionResult> {
-  return runCronJobs('all', websiteId, force);
+export async function runCronBatch(websiteId?: string, force = false, options: CronRunOptions = {}): Promise<CronExecutionResult> {
+  return runCronJobs('all', websiteId, force, options);
 }

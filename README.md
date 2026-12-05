@@ -23,6 +23,23 @@ Data is stored in `../../sitelift-data` relative to `api/`, which keeps it outsi
 4. Add the service-account email as a user in Search Console and as a Viewer in GA4.
 5. On **API Connection**, pick the properties for each website. Sitelift imports the last 90 days and then refreshes the data daily.
 
+## Scheduler (automatic syncs)
+
+A server-side scheduler keeps the data fresh even when no one has Sitelift open:
+- **Google sync:** Search Console and GA4 data for every connected website, once a day after the sync hour (03:00 by default, in the website's timezone).
+- **Keyword rank checks:** on each website's cadence (weekly, monthly or on demand), with your SERP provider or Search Console estimates.
+- **Retention cleanup:** once a day, using the limits in **Settings → Data Retention**.
+
+Insights, activity plans and monthly reports are prepared in the browser the next time someone opens Sitelift.
+
+Set up one hourly cron job. On Hostinger: **hPanel → Advanced → Cron Jobs**, choose "every hour" and use the command shown on the **Sync & Cron Logs** page, for example:
+
+```bash
+php /home/USER/domains/example.com/public_html/api/lib/cron-cli.php
+```
+
+Add `--force` to run every task now, or `--site=<website id>` for one website. If your host has no cron jobs, let any cron service open the secret cron URL from the same page every hour (`https://example.com/api/cron/run?token=…`). Until a cron job runs, Sitelift falls back to running these tasks after app visits and in the browser. The page also shows the last runs, the next sync time and a **Run now** button, and lets an administrator change the sync hour, turn the scheduler off or create a new cron URL.
+
 ## Updating from GitHub (App Updates)
 
 You can update a deployed Sitelift from the **App Updates** page in the sidebar. Admins only.
