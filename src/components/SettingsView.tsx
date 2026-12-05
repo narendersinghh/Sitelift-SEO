@@ -160,7 +160,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
         setAutomationResult({
           ok: result.success,
           title: result.message,
-          lines: [...result.tasksRun, ...(result.errors || []).map(e => `Failed — ${e}`), ...(result.skipped || []).map(e => `Skipped — ${e}`)]
+          lines: [...result.tasksRun, ...(result.errors || []).map(e => `Failed: ${e}`), ...(result.skipped || []).map(e => `Skipped: ${e}`), ...(result.notes || [])]
         });
         if (result.success) setSavedMessage('Automation cycle finished.');
       }
@@ -655,7 +655,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
-                  Sitelift refreshes GA4 &amp; Search Console data, runs keyword rank checks on their cadence and generates insights once a day — <strong>no cPanel cron setup needed</strong>.
+                  The server syncs GA4 &amp; Search Console data every day and checks keyword ranks on their cadence. Insights, activity plans and monthly reports are prepared the next time someone opens Sitelift. Scheduler status, the cron job command and the sync hour are in <a href="#/sync-logs" className="font-bold text-[#101ec5] hover:underline">Sync &amp; Cron Logs</a>.
                 </p>
               </div>
 
@@ -692,7 +692,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <span>GA4 & GSC Ingestion</span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">Daily refresh of sessions, users, clicks and impressions for connected websites.</p>
-                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">Auto Scheduled</span>
+                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">On the server</span>
               </div>
 
               <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl">
@@ -701,7 +701,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <span>SERP Rank Tracking</span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">Checks keywords on their weekly/monthly cadence via your SERP provider or Search Console estimates.</p>
-                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">Auto Scheduled</span>
+                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">On the server</span>
               </div>
 
               <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl">
@@ -710,7 +710,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <span>Insights & Anomalies</span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">Flags CTR decay, traffic drops and keyword losses as insights.</p>
-                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">Auto Scheduled</span>
+                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[10px] font-mono text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded">When Sitelift is opened</span>
               </div>
 
               <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl">
@@ -719,7 +719,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <span>Monthly Reports</span>
                 </div>
                 <p className="text-[11px] text-slate-500 mt-1">Builds the previous month's report automatically when it is missing.</p>
-                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">Auto Scheduled</span>
+                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[10px] font-mono text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded">When Sitelift is opened</span>
               </div>
             </div>
 
@@ -764,7 +764,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
             </div>
 
             <div className="pt-3 border-t border-slate-100 text-[11px] text-slate-500 leading-relaxed">
-              <strong className="text-slate-700">How scheduling works:</strong> Sitelift runs these jobs in the browser while a signed-in team member has the app open — at most once a day (every 20 hours or after the date changes). Nothing runs while no one has Sitelift open; a server-side scheduler is on the roadmap. Use <em>Run Automation Now</em> to refresh immediately.
+              <strong className="text-slate-700">How scheduling works:</strong> an hourly cron job on your hosting runs the server scheduler, so data syncs and rank checks happen even when no one is signed in. Until the cron job is set up, Sitelift runs them in the browser while it is open. Use <em>Run Automation Now</em> to refresh immediately, or open <a href="#/sync-logs" className="font-bold text-[#101ec5] hover:underline">Sync &amp; Cron Logs</a> for the scheduler settings.
             </div>
           </div>
         </div>

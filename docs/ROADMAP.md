@@ -27,6 +27,7 @@ This is based on a full code audit and a browser test of every screen on desktop
 | AI & Search Visibility | New page and report section:<ul><li>Traffic from AI assistants (ChatGPT, Gemini, Perplexity, Copilot, Claude…) via GA4's AI Assistant channel.</li><li>Google's own branded vs non-branded split.</li><li>Discover, News, Image, Video and Lens results.</li><li>Import of Search Console's Generative AI report (AI Overviews and AI Mode clicks). Google does not offer that report through its API yet.</li></ul> |
 | Per-project Google account | Each project can use the workspace Google connection, its own service-account key, or its own Google sign-in. |
 | Tabs and badges | Tabs are wrapping, selectable capsules everywhere, and badges no longer break onto two lines. |
+| Server-side scheduler | Google syncs, keyword rank checks and retention cleanup run on the server from an hourly cron job (`api/lib/cron-cli.php`) or a secret cron URL, even when no one is signed in. Sync & Cron Logs shows the scheduler status, recent runs and the next sync, with Run now, the sync hour and an on/off switch. The app tells you when new data arrived in the background. Insights, activity plans and reports are still prepared in the browser. |
 
 ## 2. What the report now contains
 
@@ -45,7 +46,7 @@ Each section can be turned on or off, reordered, and given your own commentary. 
 
 ### 🔜 Next (highest value)
 
-1. **Server-side scheduler.** Today, automatic syncs, rank checks and reports run only while someone has the app open. Add a secure cron URL (`/api/cron?token=…`) for an hPanel cron job, so everything runs nightly on the server. _Effort: M._
+1. ✅ **Server-side scheduler.** Done: see §1. Still to do: prepare insights, activity plans and monthly reports on the server too. _Effort: M._
 2. **Keep full history.** Each Google sync replaces a site's data with the last 90 days, so older history is lost. Merge by date instead, so year-on-year comparisons and older reports work. _Effort: S–M._
 3. **Accurate site totals.**
    - Sessions are summed from page-level GA4 rows, which over-counts sessions that view several pages.
