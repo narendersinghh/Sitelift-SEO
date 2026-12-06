@@ -710,6 +710,10 @@ function oauth_callback(): void
         $cfg['oauth']['refreshToken'] = $refresh;
         $cfg['oauth']['email'] = $email;
         $cfg['oauth']['connectedAt'] = gmdate('c');
+        if (!empty($json['refresh_token'])) {
+            $cfg['oauth'] = oauth_expiry_fields($cfg['oauth'], $json);
+        }
+        unset($cfg['oauth']['needsReauth']);
         $cfg['mode'] = 'oauth';
         $cfg['tokenCache'] = ['identity' => 'oauth:' . $cfg['oauth']['clientId'], 'token' => $json['access_token'], 'exp' => time() + (int) ($json['expires_in'] ?? 3600) - 120];
         save_google_config($cfg);
@@ -804,7 +808,7 @@ function oauth_callback_project(array $cfg, string $state, array $pending): void
     }
     $entry = [
         'mode' => 'oauth',
-        'oauth' => ['refreshToken' => $json['refresh_token'], 'email' => $email, 'connectedAt' => gmdate('c')],
+        'oauth' => oauth_expiry_fields(['refreshToken' => $json['refresh_token'], 'email' => $email, 'connectedAt' => gmdate('c')], $json),
         'tokenCache' => ['identity' => 'oauth:' . ($cfg['oauth']['clientId'] ?? '') . ':' . $email, 'token' => $json['access_token'], 'exp' => time() + (int) ($json['expires_in'] ?? 3600) - 120],
     ];
     with_lock('google-sites', function () use ($siteId, $entry) {
