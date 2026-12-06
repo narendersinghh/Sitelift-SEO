@@ -233,7 +233,7 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
                   <m.icon className={`w-4 h-4 shrink-0 ${tab === m.id ? 'text-blue-600' : 'text-slate-500'}`} />
                   {m.title}
                 </span>
-                <span className="ml-auto inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5">
                   {m.badge && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-accent text-black font-bold">{m.badge}</span>}
                   {status?.mode === m.id && status.connected && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">In use</span>}
                 </span>
