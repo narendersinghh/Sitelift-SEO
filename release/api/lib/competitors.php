@@ -14,14 +14,20 @@ declare(strict_types=1);
  *   <siteId>/profiles/<domain>.json  homepage scan, tech, sitemap count, CrUX, authority
  *   <siteId>/pages/<hash>.json  page-vs-page facts (7 days)
  *   <siteId>/ai.json            AI summaries generated in the browser (labelled "AI summary")
+ *   <siteId>/suggest.json       keyword suggestions for a research website (competitors_ext.php)
+ *   <siteId>/ideas/<domain>.json  Google Ads keyword ideas for a competitor domain (7 days)
  *   _serp/<hash>.json           shared SERP cache (7 days), keyed by keyword + market + device
  *   _workspace/settings.json    workspace keys for Open PageRank and Ahrefs (never sent back in full)
+ *
+ * Research websites (ids "ext-...", docs/RESEARCH_TARGETS.md) use the same files under their own id. Their keywords,
+ * competitors and market live on the target record; they never run on a schedule (see competitors_ext.php).
  *
  * Test only: SITELIFT_FAKE_SERP (see competitors_fetch.php) replaces the SERP provider and the network with fixtures.
  */
 
 require_once __DIR__ . '/competitors_math.php';
 require_once __DIR__ . '/competitors_fetch.php';
+require_once __DIR__ . '/competitors_ext.php';
 
 const CMP_SERP_TTL = 7 * 86400;
 const CMP_STEP_SECONDS = 40;
@@ -98,8 +104,8 @@ function cmp_site_domain(array $site): string
 
 function cmp_defaults(array $site): array
 {
-    $country = strtolower((string) ($site['defaultCountry'] ?? ''));
-    if ($country === '') {
+    $country = strtolower((string) ($site['defaultCountry'] ?? ($site['country'] ?? '')));
+    if ($country === '' && !cmp_is_ext($site)) {
         foreach ((array) (state_read('sitelift_keywords') ?? []) as $k) {
             if (is_array($k) && ($k['websiteId'] ?? null) === $site['id'] && !empty($k['country'])) {
                 $country = strtolower((string) $k['country']);
@@ -109,9 +115,9 @@ function cmp_defaults(array $site): array
     }
     return [
         'country' => $country ?: 'us',
-        'language' => strtolower((string) ($site['defaultLanguage'] ?? '')) ?: 'en',
+        'language' => strtolower((string) ($site['defaultLanguage'] ?? ($site['language'] ?? ''))) ?: 'en',
         'device' => ($site['defaultDevice'] ?? '') === 'desktop' ? 'desktop' : 'mobile',
-        'sampleSize' => 100,
+        'sampleSize' => cmp_is_ext($site) ? CMP_EXT_DEFAULT_SAMPLE : 100,
         'depth' => 20,
         'useTracked' => true,
         'useGsc' => true,
@@ -137,7 +143,113 @@ function cmp_defaults(array $site): array
 function cmp_settings(array $site): array
 {
     $s = cmp_load((string) $site['id'], 'settings', []);
-    return array_merge(cmp_defaults($site), is_array($s) ? $s : []);
+    $s = array_merge(cmp_defaults($site), is_array($s) ? $s : []);
+    if (cmp_is_ext($site)) {
+        // The research website record holds the market, the keyword list and the competitors.
+        $c = strtolower((string) ($site['country'] ?? ''));
+        if (preg_match('/^[a-z]{2}$/', $c)) {
+            $s['country'] = $c;
+        }
+        $l = strtolower((string) ($site['language'] ?? ''));
+        if (preg_match('/^[a-z]{2}$/', $l) && explode('-', (string) $s['language'])[0] !== $l) {
+            $s['language'] = $l;
+        }
+        $s = cmp_ext_overlay($site, $s);
+    }
+    return $s;
+}
+
+/**
+ * How the keywords of a run are weighted. weightMode: auto (search volume when a volume source is connected, else
+ * Search Console impressions for projects and equal weights for research websites), volume, gsc, equal.
+ * Returns ['mode' => volume|gsc|equal, 'source' => google_ads|bing|gsc|null, 'label', 'reason'].
+ */
+function cmp_weight_plan(array $site, array $s): array
+{
+    $ext = cmp_is_ext($site);
+    $want = in_array($s['weightMode'] ?? 'auto', ['auto', 'volume', 'gsc', 'equal'], true) ? $s['weightMode'] : 'auto';
+    $equal = ['mode' => 'equal', 'source' => null, 'label' => 'Equal weights', 'requested' => $want];
+    if ($want === 'equal') {
+        return $equal + ['reason' => 'Weighting is off: every keyword counts the same.'];
+    }
+    $vs = $want === 'gsc' ? 'none' : cmp_volume_source();
+    if ($vs !== 'none') {
+        $l = cmp_volume_label($vs);
+        return ['mode' => 'volume', 'source' => $vs, 'label' => $l['label'], 'requested' => $want, 'reason' => 'Keywords are weighted by monthly search volume (' . $l['shortLabel'] . ').'];
+    }
+    if ($ext) {
+        return $equal + ['reason' => 'Research websites have no Search Console data and no search volume source is connected (Settings > Integrations), so every keyword counts the same.'];
+    }
+    return ['mode' => 'gsc', 'source' => 'gsc', 'label' => 'Measured: Search Console impressions', 'requested' => $want,
+        'reason' => $want === 'volume' ? 'No search volume source is connected (Settings > Integrations), so Search Console impressions are used.' : 'Keywords are weighted by Search Console impressions.'];
+}
+
+/**
+ * Apply a weight plan to sample items. $volumes: normalised keyword => int|null from cmp_volume_lookup (null = not
+ * looked up yet). Volume mode: keywords without a volume get the lowest known volume of the sample (volume_imputed);
+ * with no volume at all it falls back to Search Console (projects) or equal weights. Returns the applied plan.
+ */
+function cmp_apply_weights(array &$items, array $plan, ?array $volumes, ?float $gscMedian): array
+{
+    $applied = $plan + ['known' => 0, 'imputed' => 0, 'fallback' => null];
+    if ($plan['mode'] === 'volume') {
+        if ($volumes === null) {
+            foreach ($items as &$it) {
+                $it['weight'] = 1.0;
+                $it['weightSource'] = 'volume_pending';
+                $it['volume'] = null;
+            }
+            unset($it);
+            return ['pending' => true] + $applied;
+        }
+        $known = [];
+        foreach ($items as $it) {
+            $v = $volumes[$it['key']] ?? null;
+            if ($v !== null && $v > 0) {
+                $known[] = (float) $v;
+            }
+        }
+        if ($known) {
+            $floor = min($known);
+            foreach ($items as &$it) {
+                $v = $volumes[$it['key']] ?? null;
+                $it['volume'] = $v;
+                if ($v !== null && $v > 0) {
+                    $it['weight'] = (float) $v;
+                    $it['weightSource'] = 'volume';
+                    $applied['known']++;
+                } else {
+                    $it['weight'] = $floor;
+                    $it['weightSource'] = 'volume_imputed';
+                    $applied['imputed']++;
+                }
+            }
+            unset($it);
+            return $applied;
+        }
+        $applied['fallback'] = 'The volume source returned no volumes for these keywords.';
+        $plan = $gscMedian !== null ? ['mode' => 'gsc', 'source' => 'gsc', 'label' => 'Measured: Search Console impressions'] + $plan : ['mode' => 'equal', 'source' => null, 'label' => 'Equal weights'] + $plan;
+        $applied = array_merge($applied, $plan);
+    }
+    foreach ($items as &$it) {
+        if ($plan['mode'] === 'equal' || $gscMedian === null) {
+            $it['weight'] = 1.0;
+            $it['weightSource'] = 'equal';
+        } elseif (($it['impressions'] ?? null) !== null && $it['impressions'] > 0) {
+            $it['weight'] = $it['impressions'];
+            $it['weightSource'] = 'gsc';
+            $applied['known']++;
+        } else {
+            $it['weight'] = (float) $gscMedian;
+            $it['weightSource'] = 'imputed';
+            $applied['imputed']++;
+        }
+    }
+    unset($it);
+    if ($plan['mode'] === 'gsc' && $gscMedian === null) {
+        $applied = array_merge($applied, ['mode' => 'equal', 'source' => null, 'label' => 'Equal weights', 'fallback' => $applied['fallback'] ?? 'No Search Console impressions are stored for these keywords.']);
+    }
+    return $applied;
 }
 
 /** The CTR curve in use and where it comes from. */
@@ -172,6 +284,8 @@ function cmp_settings_update(array $site, array $in, array $me): array
 {
     $s = cmp_settings($site);
     $siteDomain = cmp_site_domain($site);
+    $ext = cmp_is_ext($site);
+    $before = $s;
     if (isset($in['country'])) {
         $c = strtolower(trim((string) $in['country']));
         if (!preg_match('/^[a-z]{2}$/', $c)) {
@@ -190,7 +304,7 @@ function cmp_settings_update(array $site, array $in, array $me): array
         $s['device'] = $in['device'] === 'desktop' ? 'desktop' : 'mobile';
     }
     if (isset($in['sampleSize'])) {
-        $s['sampleSize'] = max(10, min(CMP_MAX_SAMPLE, (int) $in['sampleSize']));
+        $s['sampleSize'] = max(10, min($ext ? CMP_EXT_MAX_SAMPLE : CMP_MAX_SAMPLE, (int) $in['sampleSize']));
     }
     if (isset($in['depth'])) {
         $d = (int) $in['depth'];
@@ -205,10 +319,13 @@ function cmp_settings_update(array $site, array $in, array $me): array
         $s['gscDays'] = in_array((int) $in['gscDays'], [28, 90, 180], true) ? (int) $in['gscDays'] : 90;
     }
     if (isset($in['weightMode'])) {
-        $s['weightMode'] = $in['weightMode'] === 'equal' ? 'equal' : 'auto';
+        $s['weightMode'] = in_array($in['weightMode'], ['auto', 'volume', 'gsc', 'equal'], true) ? $in['weightMode'] : 'auto';
+        if ($ext && $s['weightMode'] === 'gsc') {
+            $s['weightMode'] = 'auto';
+        }
     }
     if (array_key_exists('manualKeywords', $in)) {
-        $s['manualKeywords'] = cmp_str_list($in['manualKeywords'], CMP_MAX_SAMPLE, 120);
+        $s['manualKeywords'] = cmp_str_list($in['manualKeywords'], $ext ? CMP_EXT_MAX_KEYWORDS : CMP_MAX_SAMPLE, 120);
     }
     if (array_key_exists('excludedKeywords', $in)) {
         $s['excludedKeywords'] = array_values(array_unique(array_map('cmp_norm_kw', cmp_str_list($in['excludedKeywords'], 2000, 120))));
@@ -250,6 +367,9 @@ function cmp_settings_update(array $site, array $in, array $me): array
         }
         $s['competitors'] = $list;
     }
+    if ($ext && isset($in['ctrSource']) && $in['ctrSource'] === 'calibrated') {
+        json_error(422, 'NO_CALIBRATION', 'Research websites have no Search Console data to calibrate from. Use the default or a custom curve.');
+    }
     if (isset($in['ctrSource'])) {
         $src = in_array($in['ctrSource'], ['default', 'calibrated', 'custom'], true) ? $in['ctrSource'] : 'default';
         if ($src === 'calibrated' && (($s['calibration']['status'] ?? '') !== 'ok')) {
@@ -269,6 +389,36 @@ function cmp_settings_update(array $site, array $in, array $me): array
     }
     $s['updatedAt'] = gmdate('c');
     $s['updatedBy'] = (string) ($me['email'] ?? $me['id'] ?? '');
+    if ($ext) {
+        // Keywords, competitors and market belong to the research website record (as PATCH /api/targets/<id>).
+        $t = [];
+        if (array_key_exists('manualKeywords', $in)) {
+            $t['keywords'] = $s['manualKeywords'];
+        }
+        if (array_key_exists('competitors', $in)) {
+            // Saved domains past the 10 analysed stay on the record.
+            $shown = array_column($before['competitors'], 'domain');
+            $hidden = array_values(array_filter(array_map(fn($d) => cmp_clean_domain((string) $d), (array) ($site['competitors'] ?? [])), fn($d) => $d !== '' && !in_array($d, $shown, true) && cmp_root_domain($d) !== cmp_root_domain($siteDomain)));
+            $t['competitors'] = array_values(array_unique(array_merge(array_column($s['competitors'], 'domain'), $hidden)));
+        }
+        if (isset($in['country']) && $s['country'] !== $before['country']) {
+            $t['country'] = strtoupper($s['country']);
+        }
+        if (isset($in['language']) && $s['language'] !== $before['language']) {
+            $t['language'] = explode('-', $s['language'])[0];
+        }
+        cmp_ext_save_target($site, $me, $t);
+        foreach (['keywords', 'competitors', 'country', 'language'] as $k) {
+            if (isset($t[$k])) {
+                $site[$k] = $t[$k];
+            }
+        }
+        $store = $s;
+        unset($store['manualKeywords'], $store['savedCompetitors']);
+        cmp_save((string) $site['id'], 'settings', $store);
+        $site['competitors'] = array_slice((array) ($site['competitors'] ?? []), 0, TARGETS_MAX_COMPETITORS);
+        return cmp_settings($site);
+    }
     cmp_save((string) $site['id'], 'settings', $s);
     return $s;
 }
@@ -487,11 +637,30 @@ function cmp_usable_query(string $q): bool
 
 /**
  * Build the keyword sample: manual keywords, then tracked keywords, then top non-brand Search Console queries by impressions.
- * Weight: Search Console impressions when known; otherwise the median of the known ones (imputed); 1 for all with "equal".
+ * Research websites: their saved keyword list only. Weights follow cmp_weight_plan(): search volume ($volumes from
+ * cmp_volume_lookup; null = not looked up yet, the run does it first), Search Console impressions (median when unknown)
+ * or 1 for all.
  */
-function cmp_build_sample(array $site, array $s, ?array &$rowsCache = null): array
+function cmp_build_sample(array $site, array $s, ?array &$rowsCache = null, ?array $volumes = null): array
 {
     $sid = (string) $site['id'];
+    $plan = cmp_weight_plan($site, $s);
+    if (cmp_is_ext($site)) {
+        $excluded = array_fill_keys($s['excludedKeywords'], true);
+        $items = [];
+        foreach ($s['manualKeywords'] as $kw) {
+            $key = cmp_norm_kw((string) $kw);
+            if ($key !== '' && !isset($excluded[$key]) && !isset($items[$key])) {
+                $items[$key] = ['key' => $key, 'keyword' => trim((string) $kw), 'sources' => ['manual'], 'impressions' => null, 'clicks' => null, 'gscPos' => null, 'page' => null];
+            }
+        }
+        $items = array_slice(array_values($items), 0, (int) $s['sampleSize']);
+        $applied = cmp_apply_weights($items, $plan, $volumes, null);
+        return [
+            'items' => $items, 'counts' => ['manual' => count($items), 'tracked' => 0, 'gsc' => 0], 'available' => ['manual' => count($s['manualKeywords']), 'tracked' => 0, 'gsc' => 0],
+            'gsc' => ['rows' => 0, 'from' => null, 'to' => null, 'days' => (int) $s['gscDays']], 'brandTerms' => [], 'median' => null, 'weights' => $applied, 'external' => true,
+        ];
+    }
     $terms = cmp_brand_terms($site);
     $excluded = array_fill_keys($s['excludedKeywords'], true);
     $items = [];
@@ -561,19 +730,7 @@ function cmp_build_sample(array $site, array $s, ?array &$rowsCache = null): arr
     if ($known && count($known) % 2 === 0) {
         $median = ($known[count($known) / 2 - 1] + $known[count($known) / 2]) / 2;
     }
-    foreach ($items as &$it) {
-        if ($s['weightMode'] === 'equal' || $median === null) {
-            $it['weight'] = 1.0;
-            $it['weightSource'] = 'equal';
-        } elseif ($it['impressions'] !== null && $it['impressions'] > 0) {
-            $it['weight'] = $it['impressions'];
-            $it['weightSource'] = 'gsc';
-        } else {
-            $it['weight'] = (float) $median;
-            $it['weightSource'] = 'imputed';
-        }
-    }
-    unset($it);
+    $applied = cmp_apply_weights($items, $plan, $volumes, $median === null ? null : (float) $median);
     $counts = ['manual' => 0, 'tracked' => 0, 'gsc' => 0];
     foreach ($items as $it) {
         foreach ($it['sources'] as $src) {
@@ -583,8 +740,23 @@ function cmp_build_sample(array $site, array $s, ?array &$rowsCache = null): arr
     return [
         'items' => $items, 'counts' => $counts, 'available' => ['manual' => count($s['manualKeywords']), 'tracked' => count($tracked), 'gsc' => $gscAvailable],
         'gsc' => ['rows' => $agg['rows'] ?? 0, 'from' => $agg['from'] ?? null, 'to' => $agg['to'] ?? null, 'days' => (int) $s['gscDays']],
-        'brandTerms' => $terms, 'median' => $median,
+        'brandTerms' => $terms, 'median' => $median, 'weights' => $applied, 'external' => false,
     ];
+}
+
+/** Volumes for a sample preview (Bing answers about one keyword a second, so a short budget; the run completes them). */
+function cmp_sample_with_volumes(array $site, array $s, float $budget = 6.0): array
+{
+    $plan = cmp_weight_plan($site, $s);
+    if ($plan['mode'] !== 'volume') {
+        return cmp_build_sample($site, $s);
+    }
+    $pre = cmp_build_sample($site, $s);
+    $v = cmp_volume_lookup(array_column($pre['items'], 'keyword'), (string) $s['country'], (string) $s['language'], $budget);
+    $sample = cmp_build_sample($site, $s, $rows, $v['volumes']);
+    $sample['weights']['pendingLookups'] = count($v['pending']);
+    $sample['weights']['error'] = $v['error'];
+    return $sample;
 }
 
 /** Credits needed for a sample: keywords without a fresh cached SERP × credits per keyword. */
@@ -628,14 +800,15 @@ function cmp_run_start(array $site, string $trigger, ?int $confirmCredits, ?arra
     $s = cmp_settings($site);
     $sample = cmp_build_sample($site, $s, $rowsCache);
     if (!$sample['items']) {
-        return ['error' => 'EMPTY_SAMPLE', 'message' => 'The keyword sample is empty. Add keywords, track keywords, or connect Search Console.'];
+        return ['error' => 'EMPTY_SAMPLE', 'message' => cmp_is_ext($site) ? 'The keyword list is empty. Add keywords or take the suggestions in Setup and run.' : 'The keyword sample is empty. Add keywords, track keywords, or connect Search Console.'];
     }
+    $volPhase = !empty($sample['weights']['pending']);
     $est = cmp_estimate($sample, $s, $prov);
     if ($trigger !== 'cron' && ($confirmCredits === null || $confirmCredits < $est['credits'])) {
         return ['error' => 'CONFIRM', 'message' => 'Confirm the estimated ' . $est['credits'] . ' credits to start.', 'estimate' => $est];
     }
     $id = 'run-' . gmdate('Ymd-His') . '-' . bin2hex(random_bytes(2));
-    $res = with_lock('cmp-run-' . $sid, function () use ($sid, $id, $trigger, $s, $sample, $est, $prov) {
+    $res = with_lock('cmp-run-' . $sid, function () use ($sid, $id, $trigger, $s, $sample, $est, $prov, $volPhase) {
         $cur = cmp_run_state($sid);
         if (($cur['status'] ?? '') === 'running') {
             return ['error' => 'RUN_ACTIVE', 'message' => 'A run is already in progress.'];
@@ -644,14 +817,16 @@ function cmp_run_start(array $site, string $trigger, ?int $confirmCredits, ?arra
             'id' => $id, 'startedAt' => gmdate('c'), 'trigger' => $trigger, 'provider' => $prov['provider'], 'providerLabel' => $prov['label'],
             'market' => ['country' => $s['country'], 'language' => $s['language'], 'device' => $s['device']], 'depth' => (int) $s['depth'],
             'aioDetection' => $prov['aioDetection'], 'sample' => $sample['items'], 'sampleCounts' => $sample['counts'], 'gsc' => $sample['gsc'],
-            'weightMode' => $s['weightMode'], 'results' => (object) [],
+            'weightMode' => $s['weightMode'], 'weights' => $sample['weights'], 'results' => (object) [],
+            'phase' => $volPhase ? 'volumes' : 'serp', 'volumes' => (object) [], 'volPending' => $volPhase ? array_column($sample['items'], 'key') : [],
         ];
         cmp_save($sid, 'runs/' . $id, $runFile);
         $state = [
             'id' => $id, 'status' => 'running', 'trigger' => $trigger, 'startedAt' => $runFile['startedAt'], 'finishedAt' => null, 'lastStepAt' => null,
             'total' => count($sample['items']), 'pos' => 0, 'fetched' => 0, 'cached' => 0, 'failed' => 0, 'credits' => 0, 'estimate' => $est,
             'provider' => $prov['provider'], 'providerLabel' => $prov['label'], 'market' => $runFile['market'], 'depth' => (int) $s['depth'],
-            'errors' => [], 'message' => '',
+            'errors' => [], 'message' => '', 'phase' => $runFile['phase'], 'weights' => cmp_weights_public($sample['weights']),
+            'volumesPending' => count($runFile['volPending']),
         ];
         cmp_save($sid, 'run', $state);
         return $state;
@@ -689,6 +864,20 @@ function cmp_run_step(array $site, float $budget): array
         $results = is_array($run['results'] ?? null) ? $run['results'] : [];
         $deadline = microtime(true) + $budget;
         $m = $run['market'];
+        if (($run['phase'] ?? 'serp') === 'volumes') {
+            cmp_run_volumes($run, $site, min($budget, 25.0));
+            cmp_save($sid, 'runs/' . $state['id'], $run);
+            $state = cmp_run_update($sid, function ($r) use ($run) {
+                $r['phase'] = $run['phase'];
+                $r['weights'] = cmp_weights_public($run['weights']);
+                $r['volumesPending'] = count($run['volPending'] ?? []);
+                $r['lastStepAt'] = gmdate('c');
+                return $r;
+            });
+            if ($run['phase'] === 'volumes' || microtime(true) > $deadline - 2) {
+                return $state;
+            }
+        }
         $depth = (int) $run['depth'];
         $pos = (int) $state['pos'];
         $total = count($run['sample']);
@@ -769,6 +958,60 @@ function cmp_run_step(array $site, float $budget): array
     }
 }
 
+/** Weight info shown with a run (no keyword lists). */
+function cmp_weights_public(array $w): array
+{
+    return array_intersect_key($w, array_flip(['mode', 'source', 'label', 'reason', 'requested', 'known', 'imputed', 'fallback', 'pending', 'pendingLookups', 'error']));
+}
+
+/**
+ * Volume phase of a run: look up search volumes for the sample (Bing answers about one a second, so this can take
+ * several steps), then set the keyword weights and move on to the searches. A failed lookup falls back to Search
+ * Console impressions (projects) or equal weights, and says so.
+ */
+function cmp_run_volumes(array &$run, array $site, float $budget): void
+{
+    $pending = array_values((array) ($run['volPending'] ?? []));
+    $vols = is_array($run['volumes'] ?? null) ? $run['volumes'] : [];
+    $error = null;
+    if ($pending) {
+        $r = cmp_volume_lookup($pending, (string) $run['market']['country'], (string) $run['market']['language'], max(2.0, $budget - 3));
+        foreach ($r['volumes'] as $k => $v) {
+            $vols[$k] = $v;
+        }
+        $error = $r['error'];
+        $pending = $error !== null && !$r['volumes'] ? [] : array_values(array_intersect($pending, $r['pending']));
+        if ($r['fallbackFrom']) {
+            $run['weights']['note'] = 'Google Ads did not answer, so Bing volumes were used.';
+        }
+    }
+    $run['volumes'] = $vols ?: (object) [];
+    $run['volPending'] = $pending;
+    if ($pending) {
+        return;
+    }
+    $items = $run['sample'];
+    $gsc = [];
+    foreach ($items as $it) {
+        if (($it['impressions'] ?? null) !== null && $it['impressions'] > 0) {
+            $gsc[] = (float) $it['impressions'];
+        }
+    }
+    sort($gsc);
+    $median = $gsc ? $gsc[intdiv(count($gsc), 2)] : null;
+    $plan = array_intersect_key($run['weights'], array_flip(['mode', 'source', 'label', 'reason', 'requested']));
+    $applied = cmp_apply_weights($items, $plan, $vols, $median);
+    if ($error !== null) {
+        $applied['error'] = $error;
+        if ($applied['mode'] !== 'volume') {
+            $applied['fallback'] = 'Search volumes could not be read (' . $error . '), so ' . ($applied['mode'] === 'gsc' ? 'Search Console impressions were used.' : 'every keyword counts the same.');
+        }
+    }
+    $run['sample'] = $items;
+    $run['weights'] = $applied;
+    $run['phase'] = 'serp';
+}
+
 /** Record a completed run in the index and drop the oldest run files. */
 function cmp_run_finish(string $sid, array $state, array $run): void
 {
@@ -843,6 +1086,17 @@ function cmp_history(array $site, array $s): array
     return $out;
 }
 
+/** Weight info of a run; runs from before volume weighting used Search Console impressions or equal weights. */
+function cmp_run_weights(array $run): array
+{
+    if (is_array($run['weights'] ?? null)) {
+        return cmp_weights_public($run['weights']);
+    }
+    return ($run['weightMode'] ?? 'auto') === 'equal'
+        ? ['mode' => 'equal', 'source' => null, 'label' => 'Equal weights', 'reason' => 'Weighting was off for this run.']
+        : ['mode' => 'gsc', 'source' => 'gsc', 'label' => 'Measured: Search Console impressions', 'reason' => 'Keywords were weighted by Search Console impressions.'];
+}
+
 function cmp_analysis(array $site, array $s, ?array $run): ?array
 {
     if (!$run) {
@@ -873,6 +1127,7 @@ function cmp_analysis(array $site, array $s, ?array $run): ?array
         'id' => $run['id'], 'startedAt' => $run['startedAt'], 'finishedAt' => $run['finishedAt'] ?? null, 'trigger' => $run['trigger'], 'provider' => $run['provider'],
         'providerLabel' => $run['providerLabel'] ?? $run['provider'], 'market' => $run['market'], 'depth' => $run['depth'], 'aioDetection' => (bool) ($run['aioDetection'] ?? false),
         'sampleSize' => count($run['sample']), 'sampleCounts' => $run['sampleCounts'] ?? null, 'weightMode' => $run['weightMode'] ?? 'auto', 'credits' => $run['credits'] ?? 0,
+        'weights' => cmp_run_weights($run),
         'previous' => $prev ? ['id' => $prev['id'], 'date' => $prev['date'], 'market' => $prev['market'], 'depth' => $prev['depth'], 'sampleSimilarity' => $hist[count($hist) - 1]['sampleSimilarity'] ?? null] : null,
     ];
     $a['ctrSource'] = $s['ctrSource'] === 'calibrated' && ($s['calibration']['status'] ?? '') !== 'ok' ? 'default' : $s['ctrSource'];
@@ -952,12 +1207,57 @@ function cmp_profile_refresh(array $site, array $s, string $domain, float $budge
     $p = cmp_build_profile($domain, $s['device'], microtime(true) + $budget);
     return with_lock('cmp-prof-' . $sid, function () use ($sid, $domain, $p) {
         $old = cmp_load($sid, cmp_profile_name($domain), []);
-        if (isset($old['authority'])) {
-            $p['authority'] = $old['authority'];
+        foreach (['authority', 'facts'] as $k) {
+            if (isset($old[$k])) {
+                $p[$k] = $old[$k];
+            }
         }
         cmp_save($sid, cmp_profile_name($domain), $p);
         return $p;
     });
+}
+
+/**
+ * Domain facts for a profile: registration and expiry (RDAP), first Wayback capture, TLS certificate, IPv6 and
+ * DNSSEC, Tranco rank, Wikidata entity and, when switched on, Google Web Risk. Stored in the profile as 'facts'.
+ */
+function cmp_facts_refresh(array $site, string $domain): array
+{
+    $sid = (string) $site['id'];
+    $p = cmp_load($sid, cmp_profile_name($domain), ['domain' => $domain]);
+    $homeUrl = (string) ($p['home']['url'] ?? '');
+    $host = $homeUrl !== '' ? strtolower((string) parse_url($homeUrl, PHP_URL_HOST)) : $domain;
+    if ($host === '' || filter_var($host, FILTER_VALIDATE_IP)) {
+        $host = $domain;
+    }
+    $root = cmp_root_domain($domain);
+    $facts = [
+        'fetchedAt' => gmdate('c'), 'host' => $host,
+        'domain' => cmp_domain_facts($host),
+        'tranco' => cmp_tranco($root),
+        'wikidata' => cmp_wikidata($root),
+        'webrisk' => cmp_webrisk_ready() ? cmp_webrisk($homeUrl !== '' ? $homeUrl : 'https://' . $host . '/', $root) : null,
+    ];
+    return with_lock('cmp-prof-' . $sid, function () use ($sid, $domain, $facts) {
+        $p = cmp_load($sid, cmp_profile_name($domain), ['domain' => $domain]);
+        $p['facts'] = $facts;
+        cmp_save($sid, cmp_profile_name($domain), $p);
+        return $p;
+    });
+}
+
+/** A domain that ranks in the latest run (for keyword ideas of a discovered competitor). */
+function cmp_domain_in_run(string $sid, string $d): bool
+{
+    $run = cmp_latest_run($sid);
+    foreach ((array) ($run['results'] ?? []) as $r) {
+        foreach ((array) ($r['o'] ?? []) as $o) {
+            if (cmp_host_matches(cmp_host((string) ($o[1] ?? '')), $d)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 /* ------------------------------ Page vs page ------------------------------ */
@@ -1063,6 +1363,11 @@ function cmp_report(array $site): array
     if (!$a) {
         return ['available' => false];
     }
+    $profiles = cmp_profiles((string) $site['id'], array_column($a['domains'], 'domain'));
+    $dr = function (string $d) use ($profiles) {
+        $v = $profiles[$d]['authority']['ahrefs']['value'] ?? null;
+        return is_numeric($v) ? (float) $v : null;
+    };
     $topWins = [];
     foreach ($a['headToHead'] as $h) {
         foreach (array_slice($h['winList'], 0, 20) as $w) {
@@ -1089,7 +1394,9 @@ function cmp_report(array $site): array
         'sampleSize' => $a['run']['sampleSize'], 'keywordsCounted' => $a['keywordsCounted'],
         'market' => $a['run']['market'], 'provider' => $a['run']['providerLabel'], 'depth' => $a['run']['depth'],
         'ctrSource' => $a['ctrSource'], 'aioFactor' => $a['aioFactor'], 'aioCount' => $a['aioCount'],
-        'domains' => array_map(fn($d) => ['domain' => $d['domain'], 'label' => $d['label'], 'isSite' => $d['isSite'], 'sov' => $d['sov'], 'sovDelta' => $d['sovDelta'], 'top3' => $d['top3'], 'top10' => $d['top10'], 'avgPos' => $d['avgPos']], $a['domains']),
+        'domains' => array_map(fn($d) => ['domain' => $d['domain'], 'label' => $d['label'], 'isSite' => $d['isSite'], 'sov' => $d['sov'], 'sovDelta' => $d['sovDelta'], 'top3' => $d['top3'], 'top10' => $d['top10'], 'avgPos' => $d['avgPos'], 'dr' => $dr($d['domain'])], $a['domains']),
+        'scope' => cmp_is_ext($site) ? 'external' : 'project',
+        'weights' => $a['run']['weights'],
         'topGaps' => array_map(fn($g) => ['keyword' => $g['keyword'], 'competitor' => $g['competitors'][0]['domain'], 'competitorPos' => $g['competitors'][0]['pos'], 'sitePos' => $g['sitePos'], 'competitorsInTop10' => count($g['competitors']), 'weight' => $g['weight']], array_slice($a['gaps'], 0, 10)),
         'gapCount' => $a['gapCount'],
         'topWins' => $wins,
@@ -1113,7 +1420,29 @@ function cmp_overview(array $me, array $site): array
     $run = cmp_latest_run($sid);
     $mk = (int) ($run ? count($run['sample']) : $s['sampleSize']);
     $domains = array_values(array_unique(array_merge(cmp_tracked_domains($site, $s), array_values(array_filter(array_map(fn($c) => cmp_clean_domain((string) $c), (array) ($site['business']['competitors'] ?? [])))))));
+    $ext = cmp_is_ext($site);
+    $ideas = [];
+    foreach (glob(module_dir('competitors', $sid) . '/ideas/*.json') ?: [] as $f) {
+        $ideas[basename($f, '.json')] = gmdate('c', (int) filemtime($f));
+    }
+    $sug = $ext ? cmp_load($sid, 'suggest') : null;
+    $target = null;
+    if ($ext) {
+        $t = function_exists('target_get') ? target_get($sid) : null;
+        $target = [
+            'id' => $sid, 'url' => (string) ($site['url'] ?? ''), 'domain' => (string) ($site['domain'] ?? ''), 'name' => (string) ($site['name'] ?? ''),
+            'country' => (string) ($site['country'] ?? ''), 'language' => (string) ($site['language'] ?? ''), 'keywords' => count((array) ($site['keywords'] ?? [])),
+            'competitors' => count((array) ($site['competitors'] ?? [])), 'canEdit' => $t ? target_editable($me, $t) : false,
+        ];
+    }
     return [
+        'scope' => $ext ? 'external' : 'project',
+        'target' => $target,
+        'integrations' => ['volume' => cmp_volume_label(cmp_volume_source()), 'ads' => cmp_ads_connected(), 'webrisk' => cmp_webrisk_ready()],
+        'weights' => cmp_weight_plan($site, $s),
+        'limits' => $ext ? cmp_ext_limits_public($me) : null,
+        'suggest' => is_array($sug) ? ['generatedAt' => $sug['generatedAt'] ?? null, 'method' => $sug['method'] ?? null, 'count' => count((array) ($sug['candidates'] ?? []))] : null,
+        'ideasCached' => (object) $ideas,
         'siteDomain' => cmp_site_domain($site),
         'settings' => cmp_public_settings($s),
         'defaults' => ['ctr' => CMP_DEFAULT_CTR, 'ignore' => CMP_DEFAULT_IGNORE, 'aioFactor' => 0.55],
@@ -1127,7 +1456,7 @@ function cmp_overview(array $me, array $site): array
         'history' => cmp_history($site, $s),
         'profiles' => cmp_profiles($sid, $domains),
         'ai' => (object) cmp_load($sid, 'ai', []),
-        'canRun' => user_can($me, 'sync'),
+        'canRun' => user_can($me, 'sync') && (!$ext || ($target['canEdit'] ?? false)),
         'canKeys' => user_can($me, 'sync') && user_can($me, 'settings'),
         'monthlyEstimate' => [
             'keywords' => $mk,
@@ -1165,7 +1494,8 @@ function competitors_route(array $me, array $site, string $r2, string $r3, strin
     }
     if ($r2 === 'sample' && $method === 'GET') {
         $s = cmp_settings($site);
-        $sample = cmp_build_sample($site, $s);
+        // ?volumes=1 (the preview table) looks up search volumes; the estimate alone does not need them.
+        $sample = !empty($_GET['volumes']) ? cmp_sample_with_volumes($site, $s) : cmp_build_sample($site, $s);
         $prov = cmp_provider();
         $est = $prov['live'] ? cmp_estimate($sample, $s, $prov) : null;
         json_out(['sample' => $sample, 'estimate' => $est, 'live' => $prov['live']]);
@@ -1173,6 +1503,15 @@ function competitors_route(array $me, array $site, string $r2, string $r3, strin
     if ($r2 === 'profile' && $r3 !== '' && $method === 'GET') {
         $p = cmp_load($sid, cmp_profile_name(cmp_clean_domain($r3)));
         is_array($p) ? json_out($p) : json_error(404, 'NO_PROFILE', 'No profile yet.');
+    }
+    if ($r2 === 'suggest' && $method === 'GET') {
+        $c = cmp_load($sid, 'suggest');
+        json_out(['suggest' => is_array($c) ? $c : null]);
+    }
+    if ($r2 === 'ideas' && $r3 !== '' && $method === 'GET') {
+        $d = cmp_clean_domain($r3);
+        $c = $d !== '' ? cmp_load($sid, cmp_ideas_name($d)) : null;
+        json_out(['ideas' => is_array($c) ? cmp_ideas_mark($site, cmp_settings($site), $c) : null, 'adsConnected' => cmp_ads_connected()]);
     }
 
     // Everything below changes data or spends credits.
@@ -1188,9 +1527,21 @@ function competitors_route(array $me, array $site, string $r2, string $r3, strin
     }
     if ($r2 === 'run' && $r3 === 'start') {
         throttle('cmp-run:' . $sid, 10, 3600);
-        $res = cmp_run_start($site, 'browser', isset($b['confirmCredits']) ? (int) $b['confirmCredits'] : null);
+        $res = cmp_is_ext($site)
+            ? with_lock('cmp-ext-start', function () use ($site, $me, $b) {
+                $lim = cmp_ext_limit_check($site, $me);
+                if ($lim) {
+                    return $lim;
+                }
+                $res = cmp_run_start($site, 'browser', isset($b['confirmCredits']) ? (int) $b['confirmCredits'] : null);
+                if (!isset($res['error'])) {
+                    cmp_ext_count_start($me);
+                }
+                return $res;
+            })
+            : cmp_run_start($site, 'browser', isset($b['confirmCredits']) ? (int) $b['confirmCredits'] : null);
         if (isset($res['error'])) {
-            json_error($res['error'] === 'CONFIRM' ? 409 : 422, $res['error'], $res['message'], isset($res['estimate']) ? ['estimate' => $res['estimate']] : []);
+            json_error($res['error'] === 'CONFIRM' ? 409 : ($res['error'] === 'EXTERNAL_LIMIT' ? 429 : 422), $res['error'], $res['message'], isset($res['estimate']) ? ['estimate' => $res['estimate']] : []);
         }
         log_activity('competitors_run_start', 'Started a competitor analysis run (' . $res['total'] . ' keywords, up to ' . $res['estimate']['credits'] . ' SERP credits)', $sid, $me);
         json_out($res);
@@ -1209,6 +1560,9 @@ function competitors_route(array $me, array $site, string $r2, string $r3, strin
         if (!$prov['live']) {
             json_error(422, 'NO_PROVIDER', $prov['message']);
         }
+        if (cmp_is_ext($site) && count(cmp_ext_running($sid)) >= CMP_EXT_MAX_RUNNING) {
+            json_error(429, 'EXTERNAL_LIMIT', 'Two competitor analyses of other websites are already running in this workspace. Resume this one when one of them has finished.');
+        }
         json_out(cmp_run_update($sid, function ($r) {
             if (in_array($r['status'] ?? '', ['failed', 'cancelled'], true) && isset($r['id']) && (int) $r['pos'] < (int) $r['total']) {
                 $r['status'] = 'running';
@@ -1219,6 +1573,9 @@ function competitors_route(array $me, array $site, string $r2, string $r3, strin
         }));
     }
     if ($r2 === 'calibrate') {
+        if (cmp_is_ext($site)) {
+            json_error(422, 'NO_GSC', 'Research websites have no Search Console data to calibrate from.');
+        }
         throttle('cmp-cal:' . $sid, 20, 3600);
         @ini_set('memory_limit', '1024M');
         $fit = cmp_calibration_run($site, cmp_settings($site));
@@ -1246,6 +1603,33 @@ function competitors_route(array $me, array $site, string $r2, string $r3, strin
         }
         @set_time_limit(120);
         json_out(cmp_profile_refresh($site, $s, $d, 25));
+    }
+    if ($r2 === 'facts' && $r3 !== '') {
+        throttle('cmp-facts:' . ($me['id'] ?? ''), 60, 3600);
+        $d = cmp_clean_domain($r3);
+        if ($d === '' || !cmp_allowed_profile_domain($site, cmp_settings($site), $d)) {
+            json_error(422, 'BAD_DOMAIN', 'Add this domain to the competitor set first.');
+        }
+        @set_time_limit(150);
+        json_out(cmp_facts_refresh($site, $d));
+    }
+    if ($r2 === 'suggest') {
+        throttle('cmp-suggest:' . ($me['id'] ?? ''), 20, 3600);
+        @set_time_limit(120);
+        json_out(['suggest' => cmp_suggest($site, cmp_settings($site), !empty($b['refresh']), microtime(true) + 50)]);
+    }
+    if ($r2 === 'ideas' && $r3 !== '') {
+        $d = cmp_clean_domain($r3);
+        $s = cmp_settings($site);
+        if ($d === '' || (!cmp_allowed_profile_domain($site, $s, $d) && !cmp_domain_in_run($sid, $d))) {
+            json_error(422, 'BAD_DOMAIN', 'Pick a competitor from the set or from the domains found in the search results.');
+        }
+        if (!cmp_ads_connected()) {
+            json_error(422, 'NOT_CONNECTED', 'Keyword ideas need Google Ads. Connect it in Settings > Integrations.');
+        }
+        throttle('cmp-ideas:' . ($me['id'] ?? ''), 30, 3600);
+        @set_time_limit(90);
+        json_out(['ideas' => cmp_competitor_ideas($site, $s, $d, !empty($b['refresh'])), 'adsConnected' => true]);
     }
     if ($r2 === 'authority') {
         throttle('cmp-auth:' . $sid, 20, 3600);
@@ -1324,6 +1708,9 @@ function competitors_route(array $me, array $site, string $r2, string $r3, strin
  */
 function competitors_cron_task(array $site, array &$b, array &$ctx): void
 {
+    if (cmp_is_ext($site)) {
+        return; // research websites never run on a schedule (docs/RESEARCH_TARGETS.md)
+    }
     $sid = (string) $site['id'];
     $name = (string) ($site['name'] ?? $sid);
     $s = cmp_settings($site);
