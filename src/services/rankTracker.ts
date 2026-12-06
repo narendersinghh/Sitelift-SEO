@@ -115,44 +115,54 @@ export async function checkKeywordRanks(website: Website, keywords: Keyword[], o
     if (rank !== null) result.ranked++;
   };
 
-  if (provider === 'built_in' || provider === 'custom') {
-    const gscDates = storage.getGscMetrics(website.id).map(r => r.date);
-    if (!gscDates.length) {
-      result.errors.push('No Search Console data yet. Connect Search Console for this website (or add a SERP API key in Settings) to get positions.');
-    } else {
-      const siteEnd = dataEndDate(gscDates);
-      const seg = storage.getSearchExtras(website.id)?.rankSegments;
-      active.forEach((k, i) => {
-        const m = estimateFromSegments(seg, k, siteEnd);
-        if (m) apply(k, m.rank, m.url, m.asOf, 'estimate', m.scope);
-        else {
-          const e = estimateFromGsc(website.id, k.keyword, siteEnd);
-          apply(k, e.rank, e.url, siteEnd, 'estimate', ALL_MARKETS);
-        }
-        onProgress?.(i + 1, active.length);
-      });
-      if (siteEnd < addDays(todayStr, -5)) {
-        result.errors.push(`Search Console data ends on ${siteEnd}, so these positions are estimates as of that date. Sync Google data for current positions.`);
-      }
-    }
-  } else {
-    let i = 0;
-    for (const k of active) {
+  // Built-in engine (always on): positions estimated from Search Console. It covers every keyword when no live
+  // provider is set up, and fills in when the live provider fails or a keyword ranks deeper than the live results.
+  const gscDates = storage.getGscMetrics(website.id).map(r => r.date);
+  const siteEnd = gscDates.length ? dataEndDate(gscDates) : '';
+  const seg = storage.getSearchExtras(website.id)?.rankSegments;
+  const estimateFor = (k: Keyword): { rank: number | null; url?: string; asOf: string; scope: string } | null => {
+    if (!siteEnd) return null;
+    const m = estimateFromSegments(seg, k, siteEnd);
+    if (m) return { rank: m.rank, url: m.url, asOf: m.asOf, scope: m.scope };
+    const e = estimateFromGsc(website.id, k.keyword, siteEnd);
+    return { rank: e.rank, url: e.url, asOf: siteEnd, scope: ALL_MARKETS };
+  };
+  const applyEstimate = (k: Keyword): boolean => {
+    const e = estimateFor(k);
+    if (!e) return false;
+    apply(k, e.rank, e.url, e.asOf, 'estimate', e.scope);
+    return true;
+  };
+  const live = provider !== 'built_in' && provider !== 'custom';
+  let liveError = '';
+  let i = 0;
+  for (const k of active) {
+    let done = false;
+    if (live && !liveError) {
       try {
-        const r = await api<{ success: boolean; rank: number | null; url: string | null; message?: string }>('serp/rank', {
+        const r = await api<{ success: boolean; rank: number | null; url: string | null; checked?: number; message?: string }>('serp/rank', {
           body: { keyword: k.keyword, domain: website.domain, country: k.country, language: k.language, device: k.device }
         });
-        if (!r.success) {
-          result.errors.push(r.message || 'Rank check failed.');
-          break;
+        if (!r.success) liveError = r.message || 'Rank check failed.';
+        else {
+          const e = r.rank === null ? estimateFor(k) : null;
+          // Not in the live results, but Search Console shows it deeper than the provider looked: keep the estimate.
+          if (e && e.rank !== null && e.rank > (r.checked || 0)) apply(k, e.rank, e.url, e.asOf, 'estimate', e.scope);
+          else apply(k, r.rank, r.url || undefined, todayStr, 'live', marketLabel(k.country, k.device));
+          done = true;
         }
-        apply(k, r.rank, r.url || undefined, todayStr, 'live', marketLabel(k.country, k.device));
       } catch (e: any) {
-        result.errors.push(e?.message || 'Rank check failed.');
-        break;
+        liveError = e?.message || 'Rank check failed.';
       }
-      onProgress?.(++i, active.length);
     }
+    if (!done) applyEstimate(k);
+    onProgress?.(++i, active.length);
+  }
+  if (liveError) result.errors.push(`Live rank provider: ${liveError.replace(/[.\s]+$/, '')}. The built-in engine estimated the remaining keywords from Search Console.`);
+  if (!siteEnd && (!live || liveError)) {
+    result.errors.push('No Search Console data yet. Connect Search Console for this website so the built-in engine can estimate positions.');
+  } else if (siteEnd && siteEnd < addDays(todayStr, -5) && result.checked && (!live || liveError)) {
+    result.errors.push(`Search Console data ends on ${siteEnd}, so estimated positions are as of that date. Sync Google data for current positions.`);
   }
 
   storage.addSyncJob({

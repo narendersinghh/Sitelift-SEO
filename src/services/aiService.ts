@@ -116,7 +116,7 @@ export class AiService {
         keyword: k.keyword,
         currentRank: k.currentRank,
         previousRank: k.previousRank,
-        targetUrl: k.targetUrl
+        page: k.rankedUrl || k.targetUrl || 'any page'
       }));
 
     const activeInsights = insights.slice(0, 3).map(i => ({

@@ -98,6 +98,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
   );
   const [serpApiKey, setSerpApiKey] = useState(settings.serpApiKey || settings.brightDataApiToken || '');
   const [serpApiEndpoint, setSerpApiEndpoint] = useState(settings.serpApiEndpoint || '');
+  const [googleApiKey, setGoogleApiKey] = useState(settings.googleApiKey || '');
+  const [apiKeyTest, setApiKeyTest] = useState<{ ok: boolean; message: string } | null>(null);
+  const [isTestingApiKey, setIsTestingApiKey] = useState(false);
+  const handleTestApiKey = async () => { setIsTestingApiKey(true); setApiKeyTest(null); try { const d = await api<{ success: boolean; message: string }>('pagespeed/test', { body: { key: googleApiKey.trim() } }); setApiKeyTest({ ok: d.success, message: d.message }) } catch (e: any) { setApiKeyTest({ ok: false, message: e?.message || 'Could not reach the server.' }) } finally { setIsTestingApiKey(false) } };
   const [brightDataApiToken, setBrightDataApiToken] = useState(settings.brightDataApiToken || '');
   const [brightDataZone, setBrightDataZone] = useState(settings.brightDataZone || 'serp_google_desktop_zone');
   const [brightDataDepthLimit, setBrightDataDepthLimit] = useState(settings.brightDataDepthLimit || 100);
@@ -224,6 +228,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
       serpProvider,
       serpApiKey: serpApiKey.trim(),
       serpApiEndpoint: serpApiEndpoint.trim(),
+      googleApiKey: googleApiKey.trim(),
       brightDataApiToken: (serpProvider === 'brightdata' ? serpApiKey : brightDataApiToken).trim(),
       brightDataZone: brightDataZone.trim(),
       brightDataDepthLimit: Number(brightDataDepthLimit),
@@ -351,14 +356,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
           
           <GoogleConnectionPanel onChange={onRefresh} />
 
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-2"><Key className="w-4 h-4 text-[#101ec5]" />Google API key (PageSpeed Insights &amp; Chrome UX Report)</div>
+              {canSettings && <button type="button" onClick={handleTestApiKey} disabled={isTestingApiKey || !googleApiKey.trim()} className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-[#101ec5] border border-blue-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs disabled:opacity-50"><RefreshCw className={`w-3.5 h-3.5 ${isTestingApiKey ? 'animate-spin' : ''}`} /><span>{isTestingApiKey ? 'Testing...' : 'Test key'}</span></button>}
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">Used by Site audit and Competitor analysis for page speed (lab tests) and Core Web Vitals from real Chrome users. It is free: in Google Cloud Console enable <strong>PageSpeed Insights API</strong> and <strong>Chrome UX Report API</strong>, then create an API key under APIs &amp; Services &gt; Credentials (restrict it to those two APIs). Without a key, speed checks are skipped.</p>
+            <fieldset disabled={!canSettings} className="min-w-0">
+              <label htmlFor="google-api-key" className="block text-[11px] font-bold text-slate-600 mb-1">API key</label>
+              <input id="google-api-key" type="password" autoComplete="off" value={googleApiKey} onChange={e => { setGoogleApiKey(e.target.value); setApiKeyTest(null) }} placeholder="AIza..." className="w-full max-w-md px-3 py-2 border border-slate-300 rounded-xl text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#101ec5]" />
+            </fieldset>
+            {apiKeyTest && <p role="status" className={`text-xs font-semibold ${apiKeyTest.ok ? 'text-emerald-700' : 'text-rose-700'}`}>{apiKeyTest.message}</p>}
+            <p className="text-[11px] text-slate-500">Save Changes after entering the key.</p>
+          </div>
+
           {/* Section 2: Keyword Rank Tracker API (Provider Agnostic) */}
           <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xs">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-2">
                 <Key className="w-4 h-4 text-emerald-600" />
-                Keyword Rank Tracker API (Provider Agnostic)
+                Keyword rank tracking
               </div>
-              {canSettings && (
+              {canSettings && serpProvider !== 'built_in' && (
               <button
                 type="button"
                 onClick={handleTestSerp}
@@ -371,15 +390,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
               )}
             </div>
 
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Bright Data is <strong>not mandatory</strong>. You can connect any SERP provider (Serper.dev, SerpApi, DataForSEO, any custom REST endpoint, Bright Data) or use the <strong>built-in rank engine</strong> with zero external keys.
-            </p>
+            <div className="p-3.5 bg-emerald-50/80 border border-emerald-200 rounded-xl text-xs text-emerald-950 flex items-start gap-2.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-bold text-emerald-900">Built-in engine</span> <span className="whitespace-nowrap shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-600 text-white">Always on</span>
+                <p className="text-[11px] text-emerald-800 mt-1 leading-relaxed">
+                  Estimates positions for every tracked keyword from your Search Console data (average position for that query, country and device). No key needed. It covers all keywords when no provider is set up, and it stays on as the backup when you add one: if the provider fails or runs out of credits, or a keyword ranks deeper than the provider's results, the built-in estimate is used. Each position shows whether it is Live or Estimated.
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <h4 className="text-xs font-bold text-slate-800">Set up your own live provider <span className="font-normal text-slate-500">(optional)</span></h4>
+              <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">Add a SERP provider for exact live Google positions on the day of the check. It is also used by Competitor and Market analysis. Credits are spent per keyword checked.</p>
+            </div>
 
             <fieldset disabled={!canSettings} className="min-w-0 space-y-4">
             {/* Provider Selector */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs pt-1">
               <div>
-                <label className="block text-slate-700 font-bold mb-1">Select SERP / Rank Tracker Provider</label>
+                <label className="block text-slate-700 font-bold mb-1">Live provider</label>
                 <select
                   value={serpProvider}
                   onChange={e => {
@@ -388,12 +418,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   }}
                   className="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 font-medium focus:bg-white focus:border-blue-500 focus:outline-none"
                 >
-                  <option value="built_in">Built-in Rank Engine (Zero configuration, no API key needed)</option>
-                  <option value="serper">Serper.dev (Fast Google Search API - Recommended)</option>
-                  <option value="serpapi">SerpApi (Live Google SERP Engine)</option>
-                  <option value="brightdata">Bright Data (SERP Scraping Browser & Zones)</option>
-                  <option value="dataforseo">DataForSEO (SEO API Provider)</option>
-                  <option value="custom">Custom / Any REST API or Webhook Proxy</option>
+                  <option value="built_in">None (built-in engine only)</option>
+                  <option value="serper">Serper.dev</option>
+                  <option value="serpapi">SerpApi</option>
+                  <option value="brightdata">Bright Data (SERP zone)</option>
+                  <option value="dataforseo">DataForSEO</option>
+                  {serpProvider === 'custom' && <option value="custom">Custom endpoint (not used for live checks)</option>}
                 </select>
               </div>
 
@@ -432,18 +462,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
             </div>
 
             {/* Provider-Specific Additional Fields */}
-            {serpProvider === 'built_in' && (
-              <div className="p-3.5 bg-emerald-50/80 border border-emerald-200 rounded-xl text-xs text-emerald-950 flex items-start gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold text-emerald-900 block">Built-in Rank Engine Active</span>
-                  <p className="text-[11px] text-emerald-800 mt-0.5 leading-relaxed">
-                    Sitelift tracks keyword rankings, daily fluctuations, and geo-targeted positions out-of-the-box. No external provider subscription or API tokens needed.
-                  </p>
-                </div>
-              </div>
-            )}
-
             {serpProvider === 'brightdata' && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs pt-1 border-t border-slate-100">
                 <div>

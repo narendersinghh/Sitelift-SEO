@@ -63,7 +63,8 @@ export function computeOptimizationPipeline(
     let targetUrl = act.relatedPageUrl;
     if (!targetUrl && act.relatedKeyword) {
       const matchKw = keywords.find(k => k.keyword.toLowerCase() === act.relatedKeyword?.toLowerCase());
-      if (matchKw?.targetUrl) targetUrl = matchKw.targetUrl;
+      const kwUrl = matchKw?.rankedUrl || matchKw?.targetUrl;
+      if (kwUrl) targetUrl = kwUrl;
     }
 
     if (!targetUrl) return;
@@ -218,7 +219,7 @@ export function computeOptimizationPipeline(
       currentCtr
     };
 
-    const primaryKw = acts.find(a => a.relatedKeyword)?.relatedKeyword || keywords.find(k => k.targetUrl.includes(cleanPath))?.keyword;
+    const primaryKw = acts.find(a => a.relatedKeyword)?.relatedKeyword || keywords.find(k => { const u = k.rankedUrl || k.targetUrl; return !!u && u.replace(/^https?:\/\/[^/]+/, '').replace(/\/+$/, '') === cleanPath.replace(/\/+$/, '') })?.keyword;
 
     pipelineItems.push({
       id: `pipe-${cleanPath.replace(/[^a-zA-Z0-9]/g, '-')}`,

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useId } from 'react';
 import { RankSourceBadge } from './ui/RankSourceBadge';
+import { keywordPageUrl, keywordPageLabel, rankingOtherPage, normalizeKeywordTarget } from '../utils/keywordUrl';
 import {
   KeyRound,
   Plus,
@@ -126,7 +127,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
 
   // Add Single Keyword Form State - Mobile & India by default!
   const [newKeyword, setNewKeyword] = useState('');
-  const [newTargetUrl, setNewTargetUrl] = useState(`https://${website.domain}/`);
+  const [newTargetUrl, setNewTargetUrl] = useState('');
   const [newPriority, setNewPriority] = useState<KeywordPriority>('medium');
   const [newCategory, setNewCategory] = useState('Commercial');
   const [newIntent, setNewIntent] = useState<KeywordIntent>('commercial');
@@ -222,6 +223,11 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       setAddError(`"${newKeyword.trim()}" is already tracked for ${newCountry} · ${newDevice}.`);
       return;
     }
+    const target = normalizeKeywordTarget(newTargetUrl, website.domain);
+    if (target.error) {
+      setAddError(target.error);
+      return;
+    }
     setAddError('');
 
     const isBranded = (website.brandTerms || []).some(b => newKeyword.toLowerCase().includes(b.toLowerCase()));
@@ -230,7 +236,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       id: `kw-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
       websiteId: website.id,
       keyword: newKeyword.trim().replace(/\s+/g, ' '),
-      targetUrl: newTargetUrl.trim(),
+      targetUrl: target.url,
       priority: newPriority,
       category: newCategory,
       intent: newIntent,
@@ -249,6 +255,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
 
     storage.saveKeyword(kw);
     setNewKeyword('');
+    setNewTargetUrl('');
     setShowAddModal(false);
     refreshList();
   };
@@ -275,7 +282,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       }
       seen.add(key);
 
-      const targetUrl = parts[1] || `https://${website.domain}/`;
+      const targetUrl = normalizeKeywordTarget(parts[1] || '', website.domain).url;
       const cat = parts[2] || 'Commercial';
       const isBranded = (website.brandTerms || []).some(b => kwText.toLowerCase().includes(b.toLowerCase()));
 
@@ -326,7 +333,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       id: `kw-gsc-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
       websiteId: website.id,
       keyword: query.trim().replace(/\s+/g, ' '),
-      targetUrl: `https://${website.domain}/`,
+      targetUrl: '',
       priority: 'high',
       category: isBranded ? 'Brand' : 'Commercial',
       intent: isBranded ? 'navigational' : 'commercial',
@@ -351,14 +358,14 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
   const settings = storage.getGlobalSettings();
   const serpProvider = settings.serpProvider || (settings.brightDataApiToken ? 'brightdata' : 'built_in');
   const providerNames: Record<string, string> = {
-    built_in: 'Search Console estimate',
-    serper: 'Serper.dev API',
-    serpapi: 'SerpApi',
-    brightdata: 'Bright Data SERP',
-    dataforseo: 'DataForSEO',
-    custom: 'Custom SERP API'
+    built_in: 'Built-in engine (Search Console estimate)',
+    serper: 'Serper.dev + built-in engine',
+    serpapi: 'SerpApi + built-in engine',
+    brightdata: 'Bright Data + built-in engine',
+    dataforseo: 'DataForSEO + built-in engine',
+    custom: 'Built-in engine (Search Console estimate)'
   };
-  const activeProviderName = providerNames[serpProvider] || 'Rank Engine';
+  const activeProviderName = providerNames[serpProvider] || 'Built-in engine';
 
   const [rankCheckMessage, setRankCheckMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const handleRunRankCheck = async () => {
@@ -771,7 +778,8 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                         </div>
                         <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[10px] text-slate-500">
                           <span className="shrink-0">{kw.category}</span>
-                          <span className="font-mono truncate" title={kw.rankedUrl || kw.targetUrl}>{(kw.rankedUrl || kw.targetUrl || '').replace(/^https?:\/\/[^/]+/, '') || '/'}</span>
+                          <span className={`truncate ${keywordPageUrl(kw) ? 'font-mono' : 'italic'}`} title={kw.rankedUrl ? `Ranking page: ${kw.rankedUrl}` : kw.targetUrl ? `Target page: ${kw.targetUrl}` : `Any page on ${website.domain}`}>{keywordPageLabel(kw)}</span>
+                          {rankingOtherPage(kw) && <span className="whitespace-nowrap shrink-0 text-[9px] px-1.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold" title={`Target page: ${kw.targetUrl}`}>not target page</span>}
                         </div>
                       </td>
                       <td className={td}>
@@ -860,14 +868,18 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
               </div>
 
               <div>
-                <label className="block text-slate-700 font-semibold mb-1">Target URL</label>
+                <label htmlFor="kw-target-url" className="block text-slate-700 font-semibold mb-1">Target page <span className="font-normal text-slate-500">(optional)</span></label>
                 <input
-                  type="url"
+                  id="kw-target-url"
+                  type="text"
+                  inputMode="url"
                   value={newTargetUrl}
-                  onChange={e => setNewTargetUrl(e.target.value)}
+                  onChange={e => { setNewTargetUrl(e.target.value); setAddError(''); }}
+                  placeholder={`Any page on ${website.domain}`}
+                  aria-describedby="kw-target-help"
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none font-mono text-[11px]"
-                  required
                 />
+                <p id="kw-target-help" className="mt-1 text-[11px] text-slate-500">Leave empty to track whichever page of {website.domain} ranks. If you set a page, rankings still count any page of the site and the list shows when a different page ranks.</p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -997,7 +1009,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
               Bulk CSV Keyword Import
             </h3>
             <p className="text-xs text-slate-500">
-              Paste rows in format: <code className="text-blue-600 font-mono font-bold bg-blue-50 px-1 py-0.5 rounded">keyword, target_url, category</code>.
+              Paste rows in format: <code className="text-blue-600 font-mono font-bold bg-blue-50 px-1 py-0.5 rounded">keyword, target_url (optional), category</code>.
               A header row is skipped; wrap values containing commas in double quotes. Keywords already tracked for the chosen country and device are skipped.
             </p>
 

@@ -1,5 +1,6 @@
 import React, { useId, useRef, useState } from 'react';
 import { RankSourceBadge } from './ui/RankSourceBadge';
+import { keywordPageUrl, urlPath } from '../utils/keywordUrl';
 import { marketLabel } from '../data/countryIso3';
 import {
   X,
@@ -50,13 +51,13 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
   const [isSaved, setIsSaved] = useState(false);
   const [showCustomTask, setShowCustomTask] = useState(false);
   const [customTaskTitle, setCustomTaskTitle] = useState(
-    keyword ? `Optimize ${keyword.targetUrl.replace(/^https?:\/\/[^/]+/, '') || '/'} for rank recovery on "${keyword.keyword}"` : ''
+    keyword ? (keywordPageUrl(keyword) ? `Optimize ${urlPath(keywordPageUrl(keyword))} for rank recovery on "${keyword.keyword}"` : `Improve rankings for "${keyword.keyword}"`) : ''
   );
   const [customTaskType, setCustomTaskType] = useState<ActivityType>('content_refresh');
   const [customTaskPriority, setCustomTaskPriority] = useState<'critical' | 'high' | 'medium' | 'low'>('high');
   const [customTaskDueDate, setCustomTaskDueDate] = useState(() => addDays(today(), 14));
   const [customTaskNotes, setCustomTaskNotes] = useState(
-    keyword ? `Target ranking for "${keyword.keyword}" on ${keyword.targetUrl}. Priority: ${keyword.priority}.` : ''
+    keyword ? `Target ranking for "${keyword.keyword}" on ${keywordPageUrl(keyword) || 'any page of ' + website.domain}. Priority: ${keyword.priority}.` : ''
   );
   const titleId = useId();
   const tabBase = `kr-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
@@ -113,12 +114,8 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
   const matchingGscQuery = relatedGscQueries.find(q => q.query.toLowerCase().trim() === kwNorm);
 
   // Real GA4 Page Metrics for this keyword's target URL
-  let targetPath = '/';
-  try {
-    targetPath = new URL(keyword.targetUrl).pathname;
-  } catch {
-    targetPath = keyword.targetUrl.replace(/^https?:\/\/[^/]+/, '') || '/';
-  }
+  const pageUrl = keywordPageUrl(keyword);
+  const targetPath = pageUrl ? urlPath(pageUrl) : '';
   const pageMetrics = allPageMetrics.filter(
     m => (m.cleanPath === targetPath || m.pagePath === targetPath) && m.date >= windowStart && m.date <= windowEnd
   );
@@ -165,7 +162,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
   // Rule-based summary (not a confirmed diagnosis)
   let primaryDropReasonLabel = 'Rank tracking summary';
   let diagnosisNarrative = currentRank
-    ? `Tracking Google ranking for "${keyword.keyword}" targeting ${targetPath}. Last checked rank is #${currentRank} on ${keyword.device || 'mobile'}.`
+    ? `Tracking Google ranking for "${keyword.keyword}" ${targetPath ? 'with ' + targetPath + ' ranking' : 'on any page of ' + website.domain}. Last checked rank is #${currentRank} on ${keyword.device || 'mobile'}.`
     : keyword.lastTrackedAt
       ? `"${keyword.keyword}" was not found in the top 100 results at the last rank check (${keyword.device || 'mobile'}).`
       : `"${keyword.keyword}" has not been rank-checked yet.`;
@@ -197,7 +194,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
       type: 'content_refresh' as ActivityType,
       category: 'Content Strategy',
       priority: keyword.priority === 'critical' ? 'critical' : 'high',
-      description: `Expand target URL (${keyword.targetUrl}) with structured comparison tables and step-by-step guidance directly addressing "${keyword.keyword}".`,
+      description: `Expand ${pageUrl ? 'the page ' + pageUrl : 'the best matching page'} with structured comparison tables and step-by-step guidance directly addressing "${keyword.keyword}".`,
       expectedOutcome: 'Aim: better relevance and rankings for this keyword'
     },
     {
@@ -213,7 +210,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
       type: 'internal_linking' as ActivityType,
       category: 'Technical Architecture',
       priority: 'medium',
-      description: `Add 3-5 contextual internal links from high-authority parent articles to ${keyword.targetUrl} using variations of "${keyword.keyword}".`,
+      description: `Add 3-5 contextual internal links from high-authority parent articles to ${pageUrl || 'the best matching page'} using variations of "${keyword.keyword}".`,
       expectedOutcome: 'Aim: stronger internal link signals to the target page'
     }
   ];
@@ -239,7 +236,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
       priority: item.priority as any,
       effort: 'medium' as const,
       impact: (item.priority === 'critical' ? 'critical' : 'high') as any,
-      relatedPageUrl: keyword.targetUrl,
+      relatedPageUrl: pageUrl || undefined,
       relatedKeyword: keyword.keyword,
       month,
       status: 'approved' as const,
@@ -272,7 +269,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
       priority: customTaskPriority,
       effort: 'medium' as const,
       impact: 'high' as const,
-      relatedPageUrl: keyword.targetUrl,
+      relatedPageUrl: pageUrl || undefined,
       relatedKeyword: keyword.keyword,
       month,
       status: 'approved' as const,
@@ -322,15 +319,18 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                   </span>
                 )}
               </div>
+              {pageUrl ? (
               <a
-                href={keyword.targetUrl}
+                href={pageUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="text-xs text-blue-600 hover:underline flex items-center gap-1 mt-0.5 font-mono min-w-0"
+                title={keyword.rankedUrl ? 'Ranking page' : 'Target page'}
               >
-                <span className="truncate">{keyword.targetUrl}</span>
+                <span className="truncate">{pageUrl}</span>
                 <ExternalLink className="w-3 h-3 shrink-0" />
               </a>
+              ) : <p className="text-xs text-slate-500 italic mt-0.5">Any page on {website.domain}</p>}
             </div>
           </div>
         </div>
@@ -394,7 +394,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                   <div className="text-2xl font-bold text-purple-700 mt-1">
                     {totalGa4Sessions.toLocaleString()}
                   </div>
-                  <div className="text-xs text-slate-600 font-medium mt-0.5 truncate" title={targetPath}>Target: {targetPath}</div>
+                  <div className="text-xs text-slate-600 font-medium mt-0.5 truncate" title={targetPath}>Target: {targetPath || 'Any page'}</div>
                   <div className="text-[10px] text-slate-500 mt-1 break-all">GA4 Property: {gaPropertyLabel}</div>
                 </div>
               </div>
@@ -445,7 +445,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                     Target URL & Google Search Console Data
                   </h4>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Live analytics for destination URL: <strong className="text-slate-900 font-mono break-all">{keyword.targetUrl}</strong>
+                    {pageUrl ? <>Live analytics for {keyword.rankedUrl ? 'the ranking page' : 'the target page'}: <strong className="text-slate-900 font-mono break-all">{pageUrl}</strong></> : <>No ranking page yet. Rankings count any page on {website.domain}.</>}
                   </p>
                 </div>
               </div>
@@ -453,16 +453,16 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
               {/* Target Page Summary */}
               <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                  <span className="min-w-0 flex-1 text-xs font-bold text-slate-800 break-all">Target Path: {targetPath}</span>
-                  <a
-                    href={keyword.targetUrl}
+                  <span className="min-w-0 flex-1 text-xs font-bold text-slate-800 break-all">{keyword.rankedUrl ? 'Ranking page' : 'Target page'}: {targetPath || 'n/a'}</span>
+                  {pageUrl && <a
+                    href={pageUrl}
                     target="_blank"
                     rel="noreferrer"
                     className="shrink-0 whitespace-nowrap text-xs text-blue-600 hover:underline inline-flex items-center gap-1 font-mono"
                   >
                     <span>Visit Page</span>
                     <ExternalLink className="w-3 h-3" />
-                  </a>
+                  </a>}
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-1">
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
@@ -494,7 +494,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                 </div>
                 {relatedGscQueries.length === 0 ? (
                   <div className="p-8 text-center text-xs text-slate-500">
-                    No GSC queries matching "{keyword.keyword}" or {targetPath} found in local search analytics yet.
+                    No GSC queries matching "{keyword.keyword}"{targetPath ? ` or ${targetPath}` : ''} found in local search analytics yet.
                     <br />
                     Click <strong>"Fetch Live Data"</strong> in API Connections to synchronize current search queries.
                   </div>

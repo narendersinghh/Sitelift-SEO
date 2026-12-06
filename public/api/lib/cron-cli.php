@@ -30,6 +30,8 @@ require __DIR__ . '/updater.php'; // GitHub token + helpers for the GitHub Actio
 require __DIR__ . '/state.php';
 require __DIR__ . '/cron_google.php';
 require __DIR__ . '/cron.php';
+require __DIR__ . '/sitescan.php';
+require __DIR__ . '/modules.php';
 
 $force = false;
 $site = null;

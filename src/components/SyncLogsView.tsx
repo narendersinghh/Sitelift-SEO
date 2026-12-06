@@ -181,12 +181,12 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
   const aiEnabled = !!(settings.aiSettings?.enabled && settings.aiSettings.apiKey?.trim());
 
   const providerLabels: Record<string, string> = {
-    built_in: 'Built-in Rank Engine',
-    serper: 'Serper.dev API',
-    serpapi: 'SerpApi',
-    brightdata: 'Bright Data SERP',
-    dataforseo: 'DataForSEO',
-    custom: 'Custom SERP'
+    built_in: 'Built-in engine',
+    serper: 'Serper.dev + built-in engine',
+    serpapi: 'SerpApi + built-in engine',
+    brightdata: 'Bright Data + built-in engine',
+    dataforseo: 'DataForSEO + built-in engine',
+    custom: 'Built-in engine'
   };
   const activeSerpProvider = providerLabels[settings.serpProvider || 'built_in'] || 'Built-in Engine';
 
