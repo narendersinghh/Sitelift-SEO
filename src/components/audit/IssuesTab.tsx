@@ -154,7 +154,7 @@ export const IssuesTab: React.FC<{
             {g.label && (
               <div className="px-4 sm:px-5 py-2.5 border-b border-slate-100 bg-slate-50/60 flex items-center gap-2">
                 <h3 className="font-heading text-xs font-bold text-slate-800 uppercase tracking-wide">{g.label}</h3>
-                <span className="text-[11px] text-slate-500">{g.items.length}</span>
+                <span className="text-[12px] text-slate-500">{g.items.length}</span>
               </div>
             )}
             <ul className="divide-y divide-slate-100">
@@ -171,7 +171,7 @@ export const IssuesTab: React.FC<{
                         </Badge>
                         {hasPrev && i.status === 'new' && <ChangeBadge status="new" />}
                         {hasPrev && i.status === 'persisting' && (i.newCount > 0 || i.fixedCount > 0) && (
-                          <span className="text-[10px] text-slate-500 whitespace-nowrap shrink-0">
+                          <span className="text-[11px] text-slate-500 whitespace-nowrap shrink-0">
                             {i.newCount > 0 && <span className="text-rose-700">+{fmtN(i.newCount)} new</span>}
                             {i.newCount > 0 && i.fixedCount > 0 && ', '}
                             {i.fixedCount > 0 && <span className="text-emerald-700">{fmtN(i.fixedCount)} fixed</span>}
@@ -179,7 +179,7 @@ export const IssuesTab: React.FC<{
                         )}
                       </span>
                       {i.samples && i.samples.length > 0 && (
-                        <span className="block text-[11px] text-slate-500 truncate mt-0.5 font-mono">
+                        <span className="block text-[12px] text-slate-500 truncate mt-0.5 font-mono">
                           {i.samples
                             .slice(0, 2)
                             .map(s => shortUrl(s[1], home))
@@ -356,7 +356,7 @@ const IssueDrawer: React.FC<{
           {data && <Pager offset={offset} limit={LIMIT} total={data.total} onChange={setOffset} />}
         </div>
         {item.site && home && (
-          <p className="text-[11px] text-slate-500">
+          <p className="text-[12px] text-slate-500">
             Checked on <ExtLink href={home} />.
           </p>
         )}

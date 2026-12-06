@@ -11,7 +11,7 @@ const SOURCE: Record<SourceKind, { label: string; cls: string; title: string }> 
   third_party: { label: 'Third party', cls: 'bg-violet-50 text-violet-800 border-violet-200', title: 'From a named public data source' }
 };
 const Source: React.FC<{ kind: SourceKind; text: string }> = ({ kind, text }) => (
-  <span title={SOURCE[kind].title} className={`inline-flex items-center whitespace-nowrap shrink-0 rounded-full border px-1.5 py-px text-[10px] font-semibold ${SOURCE[kind].cls}`}>
+  <span title={SOURCE[kind].title} className={`inline-flex items-center whitespace-nowrap shrink-0 rounded-full border px-1.5 py-px text-[11px] font-semibold ${SOURCE[kind].cls}`}>
     {SOURCE[kind].label}: {text}
   </span>
 );
@@ -28,7 +28,7 @@ const YesNo: React.FC<{ v: boolean | null | undefined; good?: boolean }> = ({ v,
 
 const Row: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
   <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-1.5 border-b border-slate-100 last:border-0">
-    <dt className="text-[11px] text-slate-500 shrink-0">{label}</dt>
+    <dt className="text-[12px] text-slate-500 shrink-0">{label}</dt>
     <dd className="text-xs text-slate-800 text-right min-w-0 break-words">{children}</dd>
   </div>
 );
@@ -183,7 +183,7 @@ export const DomainTab: React.FC<{ siteId: string; run?: string; version: number
               <Row label="CAA (allowed certificate issuers)">{dns?.caa === null || dns?.caa === undefined ? NA : dns.caa.length ? dns.caa.slice(0, 3).join(', ') : 'None (any issuer may sign)'}</Row>
               <Row label="Mail servers (MX)">{dns?.mx === null || dns?.mx === undefined ? NA : dns.mx.length ? dns.mx.slice(0, 3).join(', ') : 'None'}</Row>
               <Row label="SPF">
-                {!dns?.spf ? NA : dns.spf.found ? <span className="font-mono text-[11px] break-all">{dns.spf.record}</span> : <YesNo v={false} />}
+                {!dns?.spf ? NA : dns.spf.found ? <span className="font-mono text-[12px] break-all">{dns.spf.record}</span> : <YesNo v={false} />}
               </Row>
               <Row label="DMARC">
                 {!dns?.dmarc ? NA : dns.dmarc.found ? `Policy ${dns.dmarc.policy || NA}` : <YesNo v={false} />}
@@ -241,13 +241,13 @@ export const DomainTab: React.FC<{ siteId: string; run?: string; version: number
           <Note>The Lost URLs check was turned off for this audit.</Note>
         ) : (
           <>
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-slate-600">
               <span>Archived URLs read: {fmtN(lost.archived)}</span>
               <span>Not found by the crawl: {fmtN(lost.candidates)}</span>
               <span>Checked live: {fmtN(lost.checked)}</span>
               <span className="font-semibold text-slate-800">Lost: {fmtN(lost.found)}</span>
             </div>
-            {lost.candidates > lost.checked && <p className="text-[11px] text-slate-500">Only the {fmtN(lost.checked)} most recently archived URLs were checked, to keep the audit polite.</p>}
+            {lost.candidates > lost.checked && <p className="text-[12px] text-slate-500">Only the {fmtN(lost.checked)} most recently archived URLs were checked, to keep the audit polite.</p>}
             {!rows.length ? (
               <Note tone="ok">No lost URLs: every checked archived URL still answers or redirects.</Note>
             ) : (

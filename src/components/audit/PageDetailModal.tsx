@@ -10,7 +10,7 @@ const SEV_ORDER: Record<AuditSeverity, number> = { error: 0, warning: 1, notice:
 
 const Row: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
   <>
-    <dt className="text-slate-500 text-[11px] pt-px">{label}</dt>
+    <dt className="text-slate-500 text-[12px] pt-px">{label}</dt>
     <dd className="text-xs text-slate-800 min-w-0 break-words">{children}</dd>
   </>
 );
@@ -86,7 +86,7 @@ export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: n
           <>
             {d.detailRemoved && <Note>Detailed crawl data is kept for the last 3 audits only. The issues below are still complete.</Note>}
 
-            <Block title="Issues on this page" right={<span className="text-[11px] text-slate-500">{issues.length}</span>}>
+            <Block title="Issues on this page" right={<span className="text-[12px] text-slate-500">{issues.length}</span>}>
               {issues.length === 0 ? (
                 <Note tone="ok">No issues on this page.</Note>
               ) : (
@@ -102,7 +102,7 @@ export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: n
                               <span className="text-xs font-semibold text-slate-800">{i.title}</span>
                               <SevBadge sev={i.sev} info={i.info} />
                             </span>
-                            {i.detail && <span className="block text-[11px] text-slate-600 mt-0.5 break-words">{i.detail}</span>}
+                            {i.detail && <span className="block text-[12px] text-slate-600 mt-0.5 break-words">{i.detail}</span>}
                           </span>
                         </summary>
                         <div className="px-3 pb-3">
@@ -124,7 +124,7 @@ export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: n
                     <Row label="Redirects">
                       <ol className="space-y-0.5">
                         {rec.ch.map(([u, s], i) => (
-                          <li key={i} className="font-mono text-[11px] break-all">
+                          <li key={i} className="font-mono text-[12px] break-all">
                             <span className="text-slate-500">{s ?? (rec.loop ? 'loop' : rec.blocked ? 'blocked' : rec.off ? 'off-site' : NA)}</span> {u}
                           </li>
                         ))}
@@ -174,7 +174,7 @@ export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: n
                         <span className="text-slate-500">none</span>
                       ) : (
                         h.canon.map((c, i) => (
-                          <div key={i} className="font-mono text-[11px] break-all">
+                          <div key={i} className="font-mono text-[12px] break-all">
                             {c.abs || c.href}
                             {c.where === 'body' && <span className="text-rose-700"> (in body)</span>}
                             {c.relative && <span className="text-amber-700"> (relative)</span>}
@@ -213,7 +213,7 @@ export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: n
             {h && ((h.hreflang && h.hreflang.length > 0) || (rec?.lh && rec.lh.length > 0)) && (
               <Block title="hreflang">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-[11px]">
+                  <table className="w-full text-[12px]">
                     <tbody className="divide-y divide-slate-100">
                       {[...(h.hreflang || []), ...(rec?.lh || [])].map(([code, url, src], i) => (
                         <tr key={i}>
@@ -249,7 +249,7 @@ export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: n
                     ))}
                   </ul>
                 )}
-                {h.sd.retired.length > 0 && <p className="text-[11px] text-slate-500">Crossed out: Google no longer shows rich results for these types.</p>}
+                {h.sd.retired.length > 0 && <p className="text-[12px] text-slate-500">Crossed out: Google no longer shows rich results for these types.</p>}
               </Block>
             )}
 
@@ -300,10 +300,10 @@ export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: n
 
             {(d.inlinks.length > 0 || d.outlinks.length > 0) && (
               <div className="grid md:grid-cols-2 gap-6">
-                <Block title="Linked from" right={<span className="text-[11px] text-slate-500">{d.inlinks.length >= 50 ? 'first 50' : d.inlinks.length}</span>}>
+                <Block title="Linked from" right={<span className="text-[12px] text-slate-500">{d.inlinks.length >= 50 ? 'first 50' : d.inlinks.length}</span>}>
                   <LinkList urls={d.inlinks} />
                 </Block>
-                <Block title="Links to (internal)" right={<span className="text-[11px] text-slate-500">{d.outlinks.length >= 150 ? 'first 150' : d.outlinks.length}</span>}>
+                <Block title="Links to (internal)" right={<span className="text-[12px] text-slate-500">{d.outlinks.length >= 150 ? 'first 150' : d.outlinks.length}</span>}>
                   <LinkList urls={d.outlinks} />
                 </Block>
               </div>
@@ -321,7 +321,7 @@ const LinkList: React.FC<{ urls: string[] }> = ({ urls }) =>
   ) : (
     <ul className="max-h-56 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
       {urls.map(u => (
-        <li key={u} className="px-2.5 py-1.5 text-[11px] font-mono break-all">
+        <li key={u} className="px-2.5 py-1.5 text-[12px] font-mono break-all">
           <ExtLink href={u} />
         </li>
       ))}
@@ -345,7 +345,7 @@ export const PsiCard: React.FC<{ label: string; r: AuditPsiResult | undefined }>
         <Badge className={psiTone(perf)}>Performance {perf ?? NA}</Badge>
         <Badge className={psiTone(r.scores?.seo ?? null)}>SEO {r.scores?.seo ?? NA}</Badge>
       </div>
-      <dl className="grid grid-cols-3 gap-1 text-[11px]">
+      <dl className="grid grid-cols-3 gap-1 text-[12px]">
         <div>
           <dt className="text-slate-500">LCP (lab)</dt>
           <dd className="font-semibold">{fmtMs(r.lab?.lcpMs)}</dd>
@@ -360,7 +360,7 @@ export const PsiCard: React.FC<{ label: string; r: AuditPsiResult | undefined }>
         </div>
       </dl>
       {r.field && (
-        <div className="text-[11px] text-slate-600 flex flex-wrap items-center gap-1.5">
+        <div className="text-[12px] text-slate-600 flex flex-wrap items-center gap-1.5">
           <span>Field ({r.field.scope === 'origin' ? 'whole site' : 'this URL'}):</span>
           <span>LCP {fmtMs(r.field.lcpMs)}</span>
           <RatingBadge r={r.field.lcpCategory} />
@@ -371,7 +371,7 @@ export const PsiCard: React.FC<{ label: string; r: AuditPsiResult | undefined }>
         </div>
       )}
       {r.opportunities && r.opportunities.length > 0 && (
-        <ul className="text-[11px] space-y-0.5">
+        <ul className="text-[12px] space-y-0.5">
           {r.opportunities.slice(0, 5).map(o => (
             <li key={o.id} className="flex gap-2">
               <span className="text-slate-700 min-w-0">{o.title}</span>
@@ -380,7 +380,7 @@ export const PsiCard: React.FC<{ label: string; r: AuditPsiResult | undefined }>
           ))}
         </ul>
       )}
-      {r.seoFailed && r.seoFailed.length > 0 && <p className="text-[11px] text-amber-800">Lighthouse SEO: {r.seoFailed.join('; ')}</p>}
+      {r.seoFailed && r.seoFailed.length > 0 && <p className="text-[12px] text-amber-800">Lighthouse SEO: {r.seoFailed.join('; ')}</p>}
     </div>
   );
 };

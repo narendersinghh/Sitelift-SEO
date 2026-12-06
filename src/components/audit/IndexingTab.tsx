@@ -237,7 +237,7 @@ export const IndexingTab: React.FC<{ siteId: string; run?: string; version: numb
                   </td>
                   <td className={tdCls + ' whitespace-nowrap'}>
                     {r.lastCrawlTime ? fmtDate(r.lastCrawlTime, false) : NA}
-                    {r.crawledAs && <div className="text-[10px] text-slate-500">{r.crawledAs === 'MOBILE' ? 'smartphone' : r.crawledAs.toLowerCase()}</div>}
+                    {r.crawledAs && <div className="text-[11px] text-slate-500">{r.crawledAs === 'MOBILE' ? 'smartphone' : r.crawledAs.toLowerCase()}</div>}
                   </td>
                   <td className={tdCls}>
                     {r.rich ? (
@@ -245,9 +245,9 @@ export const IndexingTab: React.FC<{ siteId: string; run?: string; version: numb
                         <Badge className={r.rich.verdict === 'PASS' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : r.rich.verdict === 'FAIL' ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-amber-50 text-amber-900 border-amber-200'}>
                           {r.rich.verdict === 'PASS' ? 'Valid' : r.rich.verdict === 'FAIL' ? 'Errors' : 'Warnings'}
                         </Badge>
-                        <div className="text-[10px] text-slate-500 mt-0.5">{r.rich.items.map(i => i.type).join(', ')}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">{r.rich.items.map(i => i.type).join(', ')}</div>
                         {r.rich.items.some(i => i.issues.length) && (
-                          <div className="text-[10px] text-rose-700 mt-0.5">
+                          <div className="text-[11px] text-rose-700 mt-0.5">
                             {r.rich.items
                               .flatMap(i => i.issues.map(x => x.message))
                               .slice(0, 3)
@@ -266,7 +266,7 @@ export const IndexingTab: React.FC<{ siteId: string; run?: string; version: numb
           </table>
         </div>
       </div>
-      <p className="text-[10px] text-slate-400">
+      <p className="text-[11px] text-slate-400">
         URL Inspection shows Google's indexed version, not a live test. Google allows 2,000 inspections per property per day; the sample size is set in Settings.
       </p>
     </div>

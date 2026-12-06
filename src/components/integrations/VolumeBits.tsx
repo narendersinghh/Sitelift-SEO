@@ -17,5 +17,5 @@ export const MiniTrend: React.FC<{ values: (number | null)[]; width?: number; he
 
 /** "Third party: Google Ads (rounded)" pill with whitespace-nowrap, placed right after the number. */
 export const SourcePill: React.FC<{ label: string }> = ({ label }) => (
-  <span title={label} className="whitespace-nowrap shrink-0 px-1.5 py-0.5 rounded-md border border-slate-200 bg-slate-50 text-slate-600 text-[10px] font-semibold">{label}</span>
+  <span title={label} className="whitespace-nowrap shrink-0 px-1.5 py-0.5 rounded-md border border-slate-200 bg-slate-50 text-slate-600 text-[11px] font-semibold">{label}</span>
 );

@@ -236,7 +236,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
   const handleBulkDeleteKeywords = () => {
     const ids: string[] = Array.from(selectedKeywordIds);
     if (ids.length === 0) return;
-    if (!window.confirm(`Are you sure you want to remove ${ids.length} selected keywords from tracking?`)) return;
+    if (!window.confirm(`Are you sure you want to remove ${ids.length} selected keyword${ids.length === 1 ? '' : 's'} from tracking?`)) return;
     storage.bulkDeleteKeywords(website.id, ids);
     setSelectedKeywordIds(new Set());
     refreshList();
@@ -549,10 +549,10 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
           )}
         </div>
         ) : (
-          <p className="text-[11px] text-slate-500">View only: your access level cannot change keywords.</p>
+          <p className="text-[12px] text-slate-500">View only: your access level cannot change keywords.</p>
         )}
-        {canEdit && integ && !volumeConnected && <p className="text-[11px] text-slate-500">Search volume: {NOT_CONNECTED_HINT}.</p>}
-        {volMsg && <p role="status" className={`text-[11px] font-semibold break-words ${volMsg.ok ? 'text-emerald-700' : 'text-rose-700'}`}>{volMsg.text}</p>}
+        {canEdit && integ && !volumeConnected && <p className="text-[12px] text-slate-500">Search volume: {NOT_CONNECTED_HINT}.</p>}
+        {volMsg && <p role="status" className={`text-[12px] font-semibold break-words ${volMsg.ok ? 'text-emerald-700' : 'text-rose-700'}`}>{volMsg.text}</p>}
       </div>
 
       {rankCheckMessage && (
@@ -594,7 +594,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
         >
           <div className="text-xs text-emerald-800 font-bold uppercase tracking-wider flex items-center justify-between flex-wrap gap-x-2 gap-y-1">
             <span className="whitespace-nowrap">Improved (↑)</span>
-            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded bg-emerald-200 text-emerald-900 font-bold">Gains</span>
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded bg-emerald-200 text-emerald-900 font-bold">Gains</span>
           </div>
           <div className="text-2xl font-extrabold text-emerald-900 mt-1">{rankGains ? `+${rankGains}` : '0'}</div>
           <div className="text-xs text-emerald-700 mt-0.5 font-semibold">Gained higher rank</div>
@@ -610,7 +610,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
         >
           <div className="text-xs text-rose-800 font-bold uppercase tracking-wider flex items-center justify-between flex-wrap gap-x-2 gap-y-1">
             <span className="whitespace-nowrap">Declined (↓)</span>
-            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded bg-rose-200 text-rose-900 font-bold">Drops</span>
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded bg-rose-200 text-rose-900 font-bold">Drops</span>
           </div>
           <div className="text-2xl font-extrabold text-rose-900 mt-1">{rankDrops ? `−${rankDrops}` : '0'}</div>
           <div className="text-xs text-rose-700 mt-0.5 font-semibold">Dropped in SERP</div>
@@ -626,7 +626,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
         >
           <div className="text-xs text-cyan-800 font-bold uppercase tracking-wider flex items-center justify-between flex-wrap gap-x-2 gap-y-1">
             <span className="whitespace-nowrap">Stable (=)</span>
-            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded bg-cyan-200 text-cyan-900 font-bold">Neutral</span>
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded bg-cyan-200 text-cyan-900 font-bold">Neutral</span>
           </div>
           <div className="text-2xl font-extrabold text-cyan-950 mt-1">{rankStable}</div>
           <div className="text-xs text-cyan-700 mt-0.5 font-semibold">Position unchanged</div>
@@ -754,7 +754,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       {canEdit && selectedKeywordIds.size > 0 && (
         <div className="flex items-center justify-between p-3.5 bg-blue-50 border border-blue-200 rounded-2xl shadow-xs text-xs">
           <div className="flex items-center gap-2 text-blue-900 font-bold">
-            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-md bg-blue-600 text-white font-mono text-[11px]">
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-md bg-blue-600 text-white font-mono text-[12px]">
               {selectedKeywordIds.size}
             </span>
             <span>keyword{selectedKeywordIds.size > 1 ? 's' : ''} selected</span>
@@ -848,15 +848,15 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                       <td className={td + ' max-w-0 w-full'}>
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="font-semibold text-slate-900 truncate" title={kw.keyword}>{kw.keyword}</span>
-                          {kw.isBranded && <span className="shrink-0 text-[9px] px-1.5 rounded bg-purple-100 text-purple-800 border border-purple-200 font-bold">Brand</span>}
+                          {kw.isBranded && <span className="shrink-0 text-[10px] px-1.5 rounded bg-purple-100 text-purple-800 border border-purple-200 font-bold">Brand</span>}
                           {(kw.priority === 'critical' || kw.priority === 'high') && (
-                            <span className={`shrink-0 text-[9px] px-1.5 rounded capitalize font-semibold border ${kw.priority === 'critical' ? 'bg-rose-100 text-rose-800 border-rose-200' : 'bg-amber-100 text-amber-800 border-amber-200'}`}>{kw.priority}</span>
+                            <span className={`shrink-0 text-[10px] px-1.5 rounded capitalize font-semibold border ${kw.priority === 'critical' ? 'bg-rose-100 text-rose-800 border-rose-200' : 'bg-amber-100 text-amber-800 border-amber-200'}`}>{kw.priority}</span>
                           )}
                         </div>
-                        <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[10px] text-slate-500">
+                        <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[11px] text-slate-500">
                           <span className="shrink-0">{kw.category}</span>
                           <span className={`truncate ${keywordPageUrl(kw) ? 'font-mono' : 'italic'}`} title={kw.rankedUrl ? `Ranking page: ${kw.rankedUrl}` : kw.targetUrl ? `Target page: ${kw.targetUrl}` : `Any page on ${website.domain}`}>{keywordPageLabel(kw)}</span>
-                          {rankingOtherPage(kw) && <span className="whitespace-nowrap shrink-0 text-[9px] px-1.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold" title={`Target page: ${kw.targetUrl}`}>not target page</span>}
+                          {rankingOtherPage(kw) && <span className="whitespace-nowrap shrink-0 text-[10px] px-1.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold" title={`Target page: ${kw.targetUrl}`}>not target page</span>}
                           {showVolume && kw.volume && <span className="sm:hidden whitespace-nowrap shrink-0 font-semibold text-slate-600" title={kw.volume.label}>{fmtVolume(kw.volume.value)}/mo</span>}
                         </div>
                       </td>
@@ -867,13 +867,13 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                               <RankSourceBadge source={kw.rankSource} scope={kw.rankScope} asOf={kw.lastTrackedAt} />
                               <span className={`font-mono font-extrabold text-sm ${kw.currentRank <= 3 ? 'text-emerald-700' : kw.currentRank <= 10 ? 'text-blue-700' : 'text-slate-800'}`}>#{kw.currentRank}</span>
                             </div>
-                            <div className="text-[10px] font-mono mt-0.5">
+                            <div className="text-[11px] font-mono mt-0.5">
                               {rankChange !== 0 && <span className={`font-semibold ${isGain ? 'text-emerald-700' : 'text-rose-700'}`}>{isGain ? '▲' : '▼'}{Math.abs(rankChange)} </span>}
                               <span className="text-slate-400">{kw.bestRank ? `best #${kw.bestRank}` : ''}</span>
                             </div>
                           </div>
                         ) : (
-                          <div className="text-right text-[11px] text-slate-400 whitespace-nowrap" title={kw.rankSource === 'estimate' ? `No Search Console impressions for ${kw.rankScope || 'this keyword'} in the last 28 days` : undefined}>
+                          <div className="text-right text-[12px] text-slate-400 whitespace-nowrap" title={kw.rankSource === 'estimate' ? `No Search Console impressions for ${kw.rankScope || 'this keyword'} in the last 28 days` : undefined}>
                             {!kw.lastTrackedAt ? 'Not checked yet' : kw.rankSource === 'estimate' ? 'No GSC data' : 'Not in top 100'}
                           </div>
                         )}
@@ -884,7 +884,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                         </td>
                       )}
                       <td className={td + ' hidden md:table-cell whitespace-nowrap'}>
-                        <span className="inline-flex items-center gap-1 text-[11px] text-slate-600" title={`${kw.device === 'desktop' ? 'Desktop' : 'Mobile'} · ${getCountryName(kw.country)}`}>
+                        <span className="inline-flex items-center gap-1 text-[12px] text-slate-600" title={`${kw.device === 'desktop' ? 'Desktop' : 'Mobile'} · ${getCountryName(kw.country)}`}>
                           {kw.device === 'desktop' ? <Monitor className="w-3.5 h-3.5 text-slate-400" /> : <Smartphone className="w-3.5 h-3.5 text-slate-400" />}
                           <span className="font-bold uppercase">{kw.country || 'IN'}</span>
                         </span>
@@ -960,9 +960,9 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                   onChange={e => { setNewTargetUrl(e.target.value); setAddError(''); }}
                   placeholder={`Any page on ${website.domain}`}
                   aria-describedby="kw-target-help"
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none font-mono text-[11px]"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none font-mono text-[12px]"
                 />
-                <p id="kw-target-help" className="mt-1 text-[11px] text-slate-500">Leave empty to track whichever page of {website.domain} ranks. If you set a page, rankings still count any page of the site and the list shows when a different page ranks.</p>
+                <p id="kw-target-help" className="mt-1 text-[12px] text-slate-500">Leave empty to track whichever page of {website.domain} ranks. If you set a page, rankings still count any page of the site and the list shows when a different page ranks.</p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -1192,11 +1192,11 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                   >
                     <span className="font-semibold text-slate-800 truncate">{query}</span>
                     {isTracked ? (
-                      <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] text-blue-600 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">✓ Tracked</span>
+                      <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] text-blue-600 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">✓ Tracked</span>
                     ) : (
                       <button
                         onClick={() => handleImportGscQuery(query)}
-                        className="px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold shrink-0 shadow-xs transition-all"
+                        className="px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[12px] font-bold shrink-0 shadow-xs transition-all"
                       >
                         + Track
                       </button>

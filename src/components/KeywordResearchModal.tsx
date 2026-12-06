@@ -308,14 +308,14 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap min-w-0">
                 <h3 id={titleId} className="text-base font-bold text-slate-900 truncate max-w-full sm:max-w-md">{keyword.keyword}</h3>
-                <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-bold uppercase">
+                <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-bold uppercase">
                   {keyword.category || 'General'}
                 </span>
-                <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 font-bold capitalize">
+                <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 font-bold capitalize">
                   {keyword.intent} Intent
                 </span>
                 {keyword.isBranded && (
-                  <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-bold">
+                  <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-bold">
                     Branded
                   </span>
                 )}
@@ -362,41 +362,41 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
               {/* Core Metric Cards */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Current Google Rank</div>
+                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Current Google Rank</div>
                   <div className="text-2xl font-bold text-slate-900 mt-1 flex items-center gap-2">{rankLabel}<RankSourceBadge source={keyword.rankSource} scope={keyword.rankScope} asOf={keyword.lastTrackedAt} /></div>
                   <div className={`text-xs font-bold mt-0.5 flex items-center gap-1 ${
                     rankDiff > 0 ? 'text-emerald-600' : rankDiff < 0 ? 'text-rose-600' : 'text-slate-500'
                   }`}>
                     {rankDiff > 0 ? `▲${rankDiff} positions up` : rankDiff < 0 ? `▼${Math.abs(rankDiff)} positions down` : currentRank && previousRank ? 'Stable position' : 'No previous rank'}
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-1">{keyword.rankScope ? `${keyword.rankSource === 'live' ? 'Live check' : 'Estimate'}: ${keyword.rankScope}` : `Market: ${marketLabel(keyword.country, keyword.device)}`}</div>
+                  <div className="text-[11px] text-slate-500 mt-1">{keyword.rankScope ? `${keyword.rankSource === 'live' ? 'Live check' : 'Estimate'}: ${keyword.rankScope}` : `Market: ${marketLabel(keyword.country, keyword.device)}`}</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">GSC Impressions (28d)</div>
+                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">GSC Impressions (28d)</div>
                   <div className="text-2xl font-bold text-blue-700 mt-1">
                     {gscRows.length ? realImpressions.toLocaleString() : '—'}
                   </div>
                   <div className="text-xs text-blue-800 font-bold mt-0.5">
                     {matchingGscQuery ? 'Exact query match in GSC' : relatedGscQueries.length > 0 ? 'Aggregated related queries' : gscRows.length ? 'No matching queries' : 'Awaiting GSC sync'}
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-1 break-all">{gscRows.length ? `${windowStart} to ${windowEnd}` : `GSC Site: ${gscSiteLabel}`}</div>
+                  <div className="text-[11px] text-slate-500 mt-1 break-all">{gscRows.length ? `${windowStart} to ${windowEnd}` : `GSC Site: ${gscSiteLabel}`}</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">GSC Organic Clicks (28d)</div>
+                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">GSC Organic Clicks (28d)</div>
                   <div className="text-2xl font-bold text-emerald-700 mt-1">{realClicks.toLocaleString()}</div>
                   <div className="text-xs text-slate-700 font-semibold mt-0.5">CTR: {realCtr !== null ? `${fmt(realCtr, 2)}%` : '—'}</div>
-                  <div className="text-[10px] text-slate-500 mt-1">GSC Avg Pos: {realGscPosition ? fmt(realGscPosition, 1) : '—'}</div>
+                  <div className="text-[11px] text-slate-500 mt-1">GSC Avg Pos: {realGscPosition ? fmt(realGscPosition, 1) : '—'}</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">GA4 Page Sessions (28d)</div>
+                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">GA4 Page Sessions (28d)</div>
                   <div className="text-2xl font-bold text-purple-700 mt-1">
                     {totalGa4Sessions.toLocaleString()}
                   </div>
                   <div className="text-xs text-slate-600 font-medium mt-0.5 truncate" title={targetPath}>Target: {targetPath || 'Any page'}</div>
-                  <div className="text-[10px] text-slate-500 mt-1 break-all">GA4 Property: {gaPropertyLabel}</div>
+                  <div className="text-[11px] text-slate-500 mt-1 break-all">GA4 Property: {gaPropertyLabel}</div>
                 </div>
               </div>
 
@@ -448,7 +448,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                     <Globe className="w-4 h-4 text-emerald-600" />
                     Target URL & Google Search Console Data
                   </h4>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
+                  <p className="text-[12px] text-slate-500 mt-0.5">
                     {pageUrl ? <>Live analytics for {keyword.rankedUrl ? 'the ranking page' : 'the target page'}: <strong className="text-slate-900 font-mono break-all">{pageUrl}</strong></> : <>No ranking page yet. Rankings count any page on {website.domain}.</>}
                   </p>
                 </div>
@@ -470,19 +470,19 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs pt-1">
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                    <div className="text-[10px] text-slate-500 font-bold uppercase">GA4 Sessions (28d)</div>
+                    <div className="text-[11px] text-slate-500 font-bold uppercase">GA4 Sessions (28d)</div>
                     <div className="text-lg font-bold text-slate-900 mt-1">{totalGa4Sessions.toLocaleString()}</div>
                   </div>
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                    <div className="text-[10px] text-slate-500 font-bold uppercase">GSC Clicks (28d)</div>
+                    <div className="text-[11px] text-slate-500 font-bold uppercase">GSC Clicks (28d)</div>
                     <div className="text-lg font-bold text-emerald-700 mt-1">{realClicks.toLocaleString()}</div>
                   </div>
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                    <div className="text-[10px] text-slate-500 font-bold uppercase">GSC Impressions (28d)</div>
+                    <div className="text-[11px] text-slate-500 font-bold uppercase">GSC Impressions (28d)</div>
                     <div className="text-lg font-bold text-blue-700 mt-1">{realImpressions.toLocaleString()}</div>
                   </div>
                   <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                    <div className="text-[10px] text-slate-500 font-bold uppercase">Target Rank</div>
+                    <div className="text-[11px] text-slate-500 font-bold uppercase">Target Rank</div>
                     <div className="text-lg font-bold text-amber-700 mt-1">{rankLabel}</div>
                   </div>
                 </div>
@@ -494,7 +494,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                   <h5 className="min-w-0 flex-1 text-xs font-bold text-slate-800 uppercase tracking-wider">
                     GSC Queries Related to this Keyword, last 28 days ({relatedGscQueries.length})
                   </h5>
-                  <span className="shrink-0 whitespace-nowrap text-[10px] text-slate-500">Source: Google Search Console</span>
+                  <span className="shrink-0 whitespace-nowrap text-[11px] text-slate-500">Source: Google Search Console</span>
                 </div>
                 {relatedGscQueries.length === 0 ? (
                   <div className="p-8 text-center text-xs text-slate-500">
@@ -518,7 +518,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                           <td className={`${td} max-w-0 w-full`}>
                             <div className="flex items-center gap-1.5 min-w-0">
                               <span className="font-bold text-slate-900 truncate" title={q.query}>{q.query}</span>
-                              {q.isBranded && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[9px] px-1.5 bg-amber-100 text-amber-800 rounded font-bold border border-amber-200">Brand</span>}
+                              {q.isBranded && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-1.5 bg-amber-100 text-amber-800 rounded font-bold border border-amber-200">Brand</span>}
                             </div>
                           </td>
                           <td className={td}><StackCell main={fmt(q.clicks)} sub={`${fmt(Number(q.ctr), 1)}% CTR`} /></td>
@@ -542,7 +542,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                     <Clock className="w-4 h-4 text-purple-600" />
                     Date-Wise Keyword Ranking Snapshots
                   </h4>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
+                  <p className="text-[12px] text-slate-500 mt-0.5">
                     One row per day. Est. = Search Console estimate, Live = rank provider check.
                   </p>
                 </div>
@@ -571,10 +571,10 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                       <tr key={idx} className="hover:bg-slate-50 transition-colors">
                         <td className={`${td} font-mono text-slate-800 font-bold w-full`}>
                           {snap.snapshotDate}
-                          {snap.device && snap.device !== (keyword.device || 'desktop') && <span className="ml-2 text-[10px] text-slate-400 capitalize font-sans font-normal">{snap.device}</span>}
+                          {snap.device && snap.device !== (keyword.device || 'desktop') && <span className="ml-2 text-[11px] text-slate-400 capitalize font-sans font-normal">{snap.device}</span>}
                         </td>
                         <td className={`${td} whitespace-nowrap`}>
-                          {snap.source ? <span className="inline-flex items-center gap-1.5"><RankSourceBadge source={snap.source} scope={snap.scope} asOf={snap.snapshotDate} /><span className="text-[10px] text-slate-500">{snap.scope}</span></span> : <span className="text-[10px] text-slate-400">n/a</span>}
+                          {snap.source ? <span className="inline-flex items-center gap-1.5"><RankSourceBadge source={snap.source} scope={snap.scope} asOf={snap.snapshotDate} /><span className="text-[11px] text-slate-500">{snap.scope}</span></span> : <span className="text-[11px] text-slate-400">n/a</span>}
                         </td>
                         <td className={`${td} text-right font-mono font-bold text-slate-900`}>{snap.rank ? `#${snap.rank}` : <span className="text-slate-400 font-normal">{snap.source === 'estimate' ? 'No GSC data' : 'Not in top 100'}</span>}</td>
                         <td className={`${td} text-right font-mono font-bold whitespace-nowrap ${snap.rankChange > 0 ? 'text-emerald-700' : snap.rankChange < 0 ? 'text-rose-700' : 'text-slate-400'}`}>
@@ -597,11 +597,11 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                     Data-Driven Activity Recommendations
                   </h4>
                   {canPlan ? (
-                  <p className="text-[11px] text-slate-500 mt-0.5">
+                  <p className="text-[12px] text-slate-500 mt-0.5">
                     Planned activities will immediately populate your Monthly SEO Activity Planner upon approval.
                   </p>
                   ) : (
-                  <p className="text-[11px] text-slate-500 mt-0.5">View only: your access level cannot add activities.</p>
+                  <p className="text-[12px] text-slate-500 mt-0.5">View only: your access level cannot add activities.</p>
                   )}
                 </div>
                 {canPlan && (
@@ -625,10 +625,10 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <h5 className="text-xs font-bold text-slate-900 leading-snug break-words">{act.title}</h5>
                       <div className="flex flex-wrap gap-1.5">
-                        <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold">
+                        <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold">
                           {act.category}
                         </span>
-                        <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded-full uppercase font-bold tracking-wide border ${
+                        <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full uppercase font-bold tracking-wide border ${
                           act.priority === 'critical'
                             ? 'bg-rose-50 text-rose-700 border-rose-200'
                             : 'bg-amber-50 text-amber-700 border-amber-200'
@@ -637,7 +637,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                         </span>
                       </div>
                       <p className="text-xs text-slate-600 leading-relaxed">{act.description}</p>
-                      <div className="text-[11px] text-blue-700 font-bold pt-0.5">
+                      <div className="text-[12px] text-blue-700 font-bold pt-0.5">
                         {act.expectedOutcome}
                       </div>
                     </div>
@@ -647,7 +647,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                       const planned = !saving && isAlreadyPlanned(act.title);
                       if (!canPlan)
                         return planned ? (
-                          <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 self-start text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+                          <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 self-start text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
                             <CheckCircle2 className="w-3 h-3" /> Planned
                           </span>
                         ) : null;
@@ -772,7 +772,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
 
         {/* Modal Footer */}
         <div className="px-4 sm:px-6 py-3.5 border-t border-slate-200 bg-slate-50 rounded-b-3xl flex items-center justify-between gap-3 shrink-0">
-          <div className="min-w-0 truncate text-[11px] text-slate-500">
+          <div className="min-w-0 truncate text-[12px] text-slate-500">
             Keyword: <span className="font-mono text-slate-800 font-bold">"{keyword.keyword}"</span>
           </div>
           <button
