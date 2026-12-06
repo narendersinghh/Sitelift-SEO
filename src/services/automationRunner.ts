@@ -1,6 +1,6 @@
 import { storage } from './storage';
 import { api, ApiError } from './api';
-import { runCronBatch, CronExecutionResult } from './cronEngine';
+import type { CronExecutionResult } from './cronEngine';
 
 let automationTimer: NodeJS.Timeout | null = null;
 let isAutomationRunning = false;
@@ -228,6 +228,8 @@ export async function triggerAutomatedRun(forced: boolean = false): Promise<Cron
       if (forced) notes.push('Data syncs and rank checks run on the server automatically; this run prepared insights, activity plans and reports.');
     }
 
+    // The browser engine (sync, insights, activity plans, monthly report snapshot) loads only when a run is due.
+    const { runCronBatch } = await import('./cronEngine');
     const result = await runCronBatch(undefined, forced, { skipServerTasks });
     if (serverResult && serverResult.status !== 'already_running') {
       const s = serverLines(serverResult);
