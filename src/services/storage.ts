@@ -139,6 +139,19 @@ const STORAGE_KEYS = {
 const LOCAL_KEYS = new Set([STORAGE_KEYS.ACTIVE_WEBSITE_ID]);
 const MEMORY_KEYS = new Set([STORAGE_KEYS.AUTH_USER, STORAGE_KEYS.USERS]);
 
+type Snapshot = { kind: 'list' | 'map'; h: Map<string, number> };
+const shapeOf = (v: any): Snapshot['kind'] | null => Array.isArray(v) ? (v.every(x => x && typeof x === 'object' && 'id' in x) ? 'list' : null) : v && typeof v === 'object' ? 'map' : null;
+/** 53-bit fingerprint (two 32-bit FNV-1a variants) of a record's JSON. */
+const fingerprint = (s: string): number => {
+  let a = 0x811c9dc5, b = 0x9747b28c;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    a = Math.imul(a ^ c, 16777619);
+    b = Math.imul(b ^ c, 2246822507);
+  }
+  return (a >>> 0) * 2097152 + ((b >>> 0) & 2097151);
+};
+
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 type SaveListener = (status: SaveStatus, message?: string) => void;
 
@@ -147,27 +160,72 @@ class StorageService {
   private pending = new Map<string, ReturnType<typeof setTimeout>>();
   private inflight = 0;
   private listeners = new Set<SaveListener>();
-  // Record ids (or map keys) as last agreed with the server, so a save can say what was deleted.
-  private synced = new Map<string, Set<string> | null>();
+  // A fingerprint of every record (list id or map key) as last agreed with the server. Saves send only the
+  // records whose fingerprint changed, plus the removed ids, so big collections never travel whole.
+  private synced = new Map<string, Snapshot | null>();
   private versions = new Map<string, number>();
   private failed = new Set<string>();
   public lastSaveError = '';
 
-  private idsOf(v: any): Set<string> | null {
-    if (Array.isArray(v)) return v.every(x => x && typeof x === 'object' && 'id' in x) ? new Set(v.map(x => String(x.id))) : null;
-    if (v && typeof v === 'object') return new Set(Object.keys(v));
-    return null;
+  private snapshot(v: any): Snapshot | null {
+    const kind = shapeOf(v);
+    if (!kind) return null;
+    const h = new Map<string, number>();
+    if (kind === 'list') for (const x of v) h.set(String(x.id), fingerprint(JSON.stringify(x)));
+    else for (const k of Object.keys(v)) h.set(k, fingerprint(JSON.stringify(v[k]) ?? 'u'));
+    return { kind, h };
   }
 
-  private envelope(key: string) {
+  private envelope(key: string): { body: string; snap: Snapshot | null } {
     const value = this.cache[key] ?? null;
     const prev = this.synced.get(key);
-    const cur = this.idsOf(value);
-    let deleted = prev && cur ? Array.from(prev).filter(id => !cur.has(id)) : [];
-    // Bulk replacements (e.g. a Google re-sync) are sent as a replace instead of a huge delete list.
-    const replace = !!prev && deleted.length > 2000 && deleted.length > prev.size / 2;
-    if (replace) deleted = [];
-    return { __sl: 2, value, deleted, replace };
+    const snap = this.snapshot(value);
+    if (prev && snap && (prev.kind === snap.kind || prev.h.size === 0)) {
+      const deleted = Array.from(prev.h.keys()).filter(id => !snap.h.has(id));
+      if (snap.kind === 'list') {
+        const changed: any[] = [];
+        const front: string[] = [];
+        const kept: string[] = [];
+        for (const x of value) {
+          const id = String(x.id);
+          const old = prev.h.get(id);
+          if (old === undefined && !kept.length) front.push(id);
+          if (old !== undefined) kept.push(id);
+          if (old !== snap.h.get(id)) changed.push(x);
+        }
+        // Records that were moved (e.g. a list re-sorted by the user) also send the new order of ids.
+        const was = Array.from(prev.h.keys()).filter(id => snap.h.has(id));
+        const moved = was.some((id, i) => id !== kept[i]);
+        if (!changed.length && !deleted.length && !moved) return { body: '', snap };
+        return { body: JSON.stringify({ __sl: 2, patch: 'list', value: changed, deleted, front, ...(moved ? { order: Array.from(snap.h.keys()) } : {}) }), snap };
+      }
+      const changed: Record<string, any> = {};
+      snap.h.forEach((f, k) => { if (prev.h.get(k) !== f) changed[k] = value[k]; });
+      if (!deleted.length && !Object.keys(changed).length) return { body: '', snap };
+      return { body: JSON.stringify({ __sl: 2, patch: 'map', value: changed, deleted }), snap };
+    }
+    // First save of a collection the server does not have yet (or a plain value): send it whole.
+    return { body: JSON.stringify({ __sl: 2, value, deleted: [], replace: false }), snap };
+  }
+
+  /** Send a save, in parts when it is large (each request stays well below the server's upload limits). */
+  private async put(key: string, body: string): Promise<{ value?: any }> {
+    const size = 4_000_000;
+    if (body.length <= size) return api<{ value?: any }>('state/' + key, { method: 'PUT', raw: body });
+    const parts: string[] = [];
+    for (let i = 0; i < body.length;) {
+      let end = Math.min(i + size, body.length);
+      const c = body.charCodeAt(end - 1);
+      if (end < body.length && c >= 0xd800 && c <= 0xdbff) end--; // never split a surrogate pair
+      parts.push(body.slice(i, end));
+      i = end;
+    }
+    const upload = randomToken().slice(0, 24);
+    let res: any = null;
+    for (let i = 0; i < parts.length; i++) {
+      res = await api<{ value?: any }>(`state/${key}?part=${i + 1}&parts=${parts.length}&upload=${upload}`, { method: 'PUT', raw: parts[i] });
+    }
+    return res || {};
   }
 
   private unsavedKey(key: string) {
@@ -189,9 +247,10 @@ class StorageService {
     for (const lk of Object.keys(localStorage).filter(k => k.startsWith(prefix))) {
       const key = lk.slice(prefix.length);
       try {
-        const res = await api<{ value: any }>('state/' + key, { method: 'PUT', raw: localStorage.getItem(lk) || 'null' });
-        this.cache[key] = res.value;
-        this.synced.set(key, this.idsOf(res.value));
+        const res = await this.put(key, localStorage.getItem(lk) || 'null');
+        const value = res && 'value' in res ? res.value : (await api<{ value: any }>('state/' + key)).value;
+        this.cache[key] = value;
+        this.synced.set(key, this.snapshot(value));
         localStorage.removeItem(lk);
         n++;
       } catch {
@@ -252,14 +311,15 @@ class StorageService {
   private async flushKey(key: string) {
     this.pending.delete(key);
     this.inflight++;
-    const body = JSON.stringify(this.envelope(key));
+    const { body, snap } = this.envelope(key);
     const version = this.versions.get(key) || 0;
     try {
-      const res = await api<{ value?: any }>('state/' + key, { method: 'PUT', raw: body });
+      const res = body ? await this.put(key, body) : null; // nothing changed: no request
       // Adopt the merged result (it includes records saved meanwhile from other tabs or people),
       // unless the user changed this collection again while the save was in flight.
-      if (res && 'value' in res && (this.versions.get(key) || 0) === version && !this.pending.has(key)) this.cache[key] = res.value;
-      this.synced.set(key, this.idsOf(res && 'value' in res ? res.value : this.cache[key]));
+      const adopt = !!res && 'value' in res;
+      if (adopt && (this.versions.get(key) || 0) === version && !this.pending.has(key)) this.cache[key] = res.value;
+      this.synced.set(key, adopt ? this.snapshot(res.value) : snap);
       this.failed.delete(key);
       try { localStorage.removeItem(this.unsavedKey(key)); } catch { /* ignore */ }
       this.lastSaveError = this.failed.size ? this.lastSaveError : '';
@@ -284,7 +344,8 @@ class StorageService {
     this.pending.forEach((t, key) => {
       clearTimeout(t);
       try {
-        const body = JSON.stringify(this.envelope(key));
+        const { body } = this.envelope(key);
+        if (!body) return;
         // Beacons are capped at ~64 KB; anything larger is kept locally and saved on the next visit.
         if (body.length > 60000 || !navigator.sendBeacon('api/state/' + key, new Blob([body], { type: 'application/json' }))) this.keepUnsaved(key, body);
       } catch {
@@ -312,7 +373,7 @@ class StorageService {
     const res = await api<{ state: Record<string, any> }>('state');
     this.cache = { ...(res.state || {}), [STORAGE_KEYS.AUTH_USER]: this.cache[STORAGE_KEYS.AUTH_USER], [STORAGE_KEYS.USERS]: this.cache[STORAGE_KEYS.USERS] };
     this.synced.clear();
-    Object.entries(res.state || {}).forEach(([k, v]) => this.synced.set(k, this.idsOf(v)));
+    Object.entries(res.state || {}).forEach(([k, v]) => this.synced.set(k, this.snapshot(v)));
     this.failed.clear();
     await this.replayUnsaved();
     if (!this.cache[STORAGE_KEYS.GLOBAL_SETTINGS]) {

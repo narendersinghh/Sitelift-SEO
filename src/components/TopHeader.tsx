@@ -3,7 +3,8 @@ import {
   Menu,
   Globe,
   ChevronDown,
-  Plus
+  Plus,
+  Pencil
 } from 'lucide-react';
 import { Website } from '../types';
 import { storage } from '../services/storage';
@@ -247,7 +248,21 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                       </button>
                     ))}
                   </div>
-                  <div className="border-t border-slate-100 pt-2 px-1">
+                  <div className="border-t border-slate-100 pt-2 px-1 space-y-0.5">
+                    {activeWebsite && (
+                      <button
+                        onClick={() => {
+                          sessionStorage.setItem('sl_edit_site', activeWebsite.id);
+                          onNavigateToTab('websites');
+                          setShowSiteMenu(false);
+                          setTimeout(() => window.dispatchEvent(new Event('sl-edit-site')), 0);
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 text-xs text-slate-700 hover:text-blue-700 hover:bg-blue-50 rounded-lg font-semibold transition-colors flex items-center gap-1.5"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Edit project details (name, domain)</span>
+                      </button>
+                    )}
                     <button
                       onClick={() => {
                         onNavigateToTab('websites');

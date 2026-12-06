@@ -394,7 +394,7 @@ function ga4_match_by_stream(array $props, string $domain): ?string
     $fresh = fn($pid) => isset($hosts[$pid]) && ($hosts[$pid]['at'] ?? 0) > time() - 86400;
     foreach ($props as $p) {
         if ($fresh($p['propertyId']) && in_array($domain, $hosts[$p['propertyId']]['hosts'], true)) {
-            return $p['propertyId'];
+            return (string) $p['propertyId'];
         }
     }
     $todo = array_values(array_filter(array_slice($props, 0, 40), fn($p) => !$fresh($p['propertyId'])));
@@ -438,7 +438,7 @@ function ga4_match_by_stream(array $props, string $domain): ?string
         }
         $hosts[$pid] = ['at' => time(), 'hosts' => $list];
         if (!$match && in_array($domain, $list, true)) {
-            $match = $pid;
+            $match = (string) $pid;
         }
     }
     curl_multi_close($mh);

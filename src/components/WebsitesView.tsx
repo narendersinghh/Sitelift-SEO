@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Globe,
   Plus,
@@ -158,6 +158,20 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
     setDomainError('');
     setNameError('');
   };
+
+  // The project switcher in the header asks for "Edit project details" through sessionStorage + an event.
+  useEffect(() => {
+    const open = () => {
+      const id = sessionStorage.getItem('sl_edit_site');
+      if (!id) return;
+      sessionStorage.removeItem('sl_edit_site');
+      const site = websites.find(w => w.id === id);
+      if (site) handleOpenEdit(site);
+    };
+    open();
+    window.addEventListener('sl-edit-site', open);
+    return () => window.removeEventListener('sl-edit-site', open);
+  }, [websites]);
 
   const [siteToDelete, setSiteToDelete] = useState<Website | null>(null);
 
@@ -372,10 +386,11 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   <div className="flex items-center gap-1">
                     <button
                       onClick={() => handleOpenEdit(site)}
-                      className="p-2 text-slate-400 hover:text-blue-600 hover:bg-slate-100 rounded-xl transition-colors"
-                      title="Edit project details"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:text-blue-700 hover:bg-blue-50 border border-slate-200 rounded-xl transition-colors"
+                      title="Change the project name, domain, time zone or brand terms"
                     >
                       <Edit2 className="w-3.5 h-3.5" />
+                      Edit
                     </button>
                     <button
                       onClick={() => setSiteToDelete(site)}
