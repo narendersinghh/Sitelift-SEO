@@ -201,6 +201,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
     setIsTestingAi(false);
   };
 
+  // The AI switch saves at once, so what it shows is always what the AI features use.
+  const toggleAi = (on: boolean) => {
+    setAiEnabled(on);
+    if (!canSettings) return;
+    const cur = storage.getSettings();
+    const next: AppSettings = { ...cur, aiSettings: { ...(cur.aiSettings || existingAi), enabled: on } as AiSettings };
+    storage.saveSettings(next);
+    setSettings(next);
+    setSavedMessage(on ? 'AI switched on and saved.' : 'AI switched off and saved.');
+    setTimeout(() => setSavedMessage(''), 3500);
+    onRefresh();
+  };
+
   const handleSave = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!canSettings) return;
@@ -550,7 +563,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                 <input
                   type="checkbox"
                   checked={aiEnabled}
-                  onChange={e => setAiEnabled(e.target.checked)}
+                  onChange={e => toggleAi(e.target.checked)}
                   className="w-4 h-4 rounded text-purple-600 focus:ring-purple-500 border-slate-300"
                 />
               </label>

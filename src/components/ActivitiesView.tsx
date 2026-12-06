@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { Website, Activity, ActivityStatus, ActivityType, EffortLevel, ImpactLevel } from '../types';
 import { storage } from '../services/storage';
+import { aiConfigured } from '../services/aiService';
 import { generateMonthlyActivities, hasGeneratedActivitiesForMonth } from '../services/activityGenerator';
 import { today, addDays, monthStart, monthEnd, currentMonth } from '../utils/dates';
 import { th, td } from './ui/metrics';
@@ -208,7 +209,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
   };
 
   const aiSettings = storage.getSettings().aiSettings;
-  const aiEnabled = !!(aiSettings?.enabled && aiSettings.apiKey?.trim());
+  const aiEnabled = aiConfigured(aiSettings);
   const monthLabel = (m: string) => new Date(m + '-01T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 
   /** The month "Generate" plans for: the current month if it is inside the selected range, else the range's first month. */
