@@ -247,6 +247,41 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
           ))}
         </div>
 
+        <details className="group rounded-xl border border-slate-200 bg-slate-50/60">
+          <summary className="cursor-pointer select-none px-4 py-2.5 text-xs font-bold text-slate-700 flex items-center gap-2">
+            <span className="text-[#101ec5] group-open:rotate-90 transition-transform">▸</span>
+            Which one should I choose? (simple comparison)
+          </summary>
+          <div className="px-4 pb-4 overflow-x-auto">
+            <table className="w-full text-xs text-left border-separate border-spacing-0">
+              <thead>
+                <tr className="text-slate-500">
+                  <th className="py-2 pr-3 font-semibold w-[26%]"></th>
+                  <th className="py-2 pr-3 font-bold text-slate-900">Service account</th>
+                  <th className="py-2 font-bold text-slate-900">Sign in with Google (OAuth)</th>
+                </tr>
+              </thead>
+              <tbody className="text-slate-700 align-top">
+                {[
+                  ['What it is', 'A separate "robot" Google account that Sitelift owns, with a key file.', 'You sign in with your own Google account and Sitelift reads as you.'],
+                  ['Which sites it sees', 'Only the sites where you add the robot\'s email as a user.', 'Every Search Console and GA4 property your Google account can already open.'],
+                  ['Work per client site', 'Add one email to the site in Search Console and in GA4 (about a minute).', 'None, if your account already has access.'],
+                  ['Does it stop working?', 'Never expires.', 'Stops every 7 days while your Google Cloud app is in "Testing". Never expires once the app is "In production" or "Internal".'],
+                  ['If a person leaves', 'Keeps working. It is not tied to anyone.', 'Stops if that person\'s Google account is removed or their access is taken away.'],
+                  ['Best for', 'Agencies with many client sites; set and forget.', 'Quick start when one account already has access to every site.']
+                ].map(([k, a, b]) => (
+                  <tr key={k}>
+                    <td className="py-2 pr-3 font-semibold text-slate-900 border-t border-slate-200">{k}</td>
+                    <td className="py-2 pr-3 border-t border-slate-200">{a}</td>
+                    <td className="py-2 border-t border-slate-200">{b}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="text-[11px] text-slate-500 mt-2">Both read the same data (read-only) and both work with the nightly scheduler.</p>
+          </div>
+        </details>
+
         {notice && (
           <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
@@ -390,7 +425,7 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
           <ol className="space-y-5">
             <Step n={1} title="Create an OAuth client in Google Cloud" done={o.hasClientSecret && !!o.clientId}>
               <p>
-                Configure the <strong>OAuth consent screen</strong> (External, add your email as a test user), then create credentials → <strong>OAuth client ID</strong> → type <strong>Web application</strong>, and add this <strong>Authorized redirect URI</strong>:
+                Configure the <strong>OAuth consent screen</strong> (with a Google Workspace account choose <strong>Internal</strong>; otherwise <strong>External</strong> and then <strong>Publish app</strong> under Audience, because in "Testing" Google signs you out every 7 days), then create credentials → <strong>OAuth client ID</strong> → type <strong>Web application</strong>, and add this <strong>Authorized redirect URI</strong>:
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <code className="text-xs bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1.5 break-all text-slate-900">{o.redirectUri}</code>
