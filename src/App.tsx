@@ -30,6 +30,7 @@ const UpdatesView = lazy(() => import('./components/UpdatesView').then(m => ({ d
 const AuditView = lazy(() => import('./components/audit/AuditView').then(m => ({ default: m.AuditView })));
 const CompetitorsView = lazy(() => import('./components/competitors/CompetitorsView').then(m => ({ default: m.CompetitorsView })));
 const MarketView = lazy(() => import('./components/market/MarketView').then(m => ({ default: m.MarketView })));
+const ResearchScope = lazy(() => import('./components/research/ResearchScope').then(m => ({ default: m.ResearchScope })));
 const PageDetailModal = lazy(() => import('./components/PageDetailModal').then(m => ({ default: m.PageDetailModal })));
 
 
@@ -204,7 +205,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
           )}
 
           {/* If no website exists yet and user is on a website-specific tab */}
-          {viewTab && !activeWebsite && !['websites', 'settings', 'users', 'deployment', 'sync_logs'].includes(viewTab as string) && (
+          {viewTab && !activeWebsite && !['websites', 'settings', 'users', 'deployment', 'sync_logs', 'audit'].includes(viewTab as string) && (
             <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs max-w-2xl mx-auto space-y-6">
               <div className="text-center space-y-1.5">
                 <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
@@ -345,7 +346,8 @@ export function App({ onLogout }: { onLogout: () => void }) {
           )}
 
           {viewTab === 'deployment' && <UpdatesView />}
-          {viewTab === 'audit' && activeWebsite && <AuditView website={activeWebsite} />}
+          {/* Research modules: "This project" or "Any website" (research websites, see docs/RESEARCH_TARGETS.md). */}
+          {viewTab === 'audit' && <ResearchScope module="audit" title="Site audit" project={activeWebsite}>{w => <AuditView website={w} />}</ResearchScope>}
           {viewTab === 'competitors' && activeWebsite && <CompetitorsView website={activeWebsite} />}
           {viewTab === 'market' && activeWebsite && <MarketView website={activeWebsite} />}
           </Suspense>

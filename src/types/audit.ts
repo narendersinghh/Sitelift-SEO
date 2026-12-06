@@ -19,6 +19,8 @@ export interface AuditSettings {
   psiLimit: number;
   inspectLimit: number;
   schedule: AuditSchedule;
+  /** Check historic URLs from the Wayback Machine (Lost URLs). Default true. */
+  lostUrls?: boolean;
 }
 
 export interface AuditRunListItem {
@@ -209,9 +211,115 @@ export interface AuditSummary {
   indexing: AuditIndexingSummary | null;
   notes: string[];
   settings: AuditSettings;
+  /** The audit was of a research website ("Any website"), not a project. */
+  external?: boolean;
+  /** Lost URLs check (Wayback Machine). Missing in audits made before the check existed. */
+  lost?: AuditLostSummary;
+  /** Compact domain health facts; full data at GET /api/audit/<id>/domain. */
+  domainHealth?: AuditDomainHealthSummary | null;
+}
+
+export interface AuditLostSummary {
+  /** Historic URLs read from the archive. */
+  archived: number;
+  /** Of those, not crawled in this audit (could be lost). */
+  candidates: number;
+  /** Checked live (at most 200). */
+  checked: number;
+  /** Lost: 404/410 or unreachable without a redirect. */
+  found: number;
+  skipped: 'off' | 'unavailable' | 'stopped' | null;
+  error: string | null;
+  source: string | null;
+  fetchedAt: string | null;
+}
+
+export interface AuditDomainHealthSummary {
+  tlsDaysLeft: number | null;
+  tlsIssuer: string | null;
+  domainExpiresAt: string | null;
+  registeredAt: string | null;
+  dnssec: boolean | null;
+  ipv6: boolean | null;
+  spf: boolean | null;
+  dmarc: boolean | null;
+}
+
+/** One part of the domain facts (public/api/lib/domaininfo.php domain_facts). ok = false: show "n/a" with the error. */
+export interface DomainFactPart {
+  ok: boolean;
+  source: string;
+  fetchedAt: string;
+  error: string;
+}
+
+export interface DomainFacts {
+  host: string;
+  apex: string;
+  fetchedAt: string;
+  cached?: boolean;
+  registration?: DomainFactPart & {
+    registeredAt?: string | null;
+    expiresAt?: string | null;
+    updatedAt?: string | null;
+    ageYears?: number | null;
+    daysToExpiry?: number | null;
+    registrar?: string | null;
+    status?: string[];
+    nameservers?: string[];
+  };
+  dns?: DomainFactPart & {
+    a?: string[];
+    aaaa?: string[] | null;
+    ipv6?: boolean | null;
+    caa?: string[] | null;
+    mx?: string[] | null;
+    spf?: { found: boolean; record: string | null; count: number; lookups: number | null; all: string | null } | null;
+    dmarc?: { found: boolean; record: string | null; policy: string | null } | null;
+    dnssec?: boolean;
+    partialErrors?: string[];
+  };
+  tls?: DomainFactPart & {
+    valid?: boolean;
+    verifyError?: string;
+    issuer?: string | null;
+    subject?: string | null;
+    names?: string[];
+    hostMatch?: boolean;
+    validFrom?: string | null;
+    validTo?: string | null;
+    daysLeft?: number | null;
+    expired?: boolean;
+  };
+  headers?: DomainFactPart & {
+    url?: string;
+    status?: number;
+    https?: boolean;
+    server?: string | null;
+    checks?: { id: string; label: string; ok: boolean | null; present: boolean; value: string | null; note: string; optional?: boolean }[];
+  };
+  archive?: DomainFactPart & { firstCapture?: string | null };
+}
+
+export interface AuditDomainResponse {
+  data: DomainFacts | null;
+  lost: AuditLostSummary | null;
+  external: boolean;
+}
+
+export interface AuditLostRow {
+  url: string;
+  status: number;
+  error: string;
+  final: string | null;
+  archived: string | null;
+  suggest: string | null;
 }
 
 export interface AuditStatus {
+  /** A research website ("Any website"): no schedule, no URL Inspection, start limits apply. */
+  external?: boolean;
+  externalLimits?: { maxRunning: number; dailyPerUser: number; usedToday: number } | null;
   settings: AuditSettings;
   canRun: boolean;
   hasApiKey: boolean;
@@ -480,6 +588,7 @@ export interface AuditIndexingResponse {
   summary: AuditIndexingSummary | null;
   gsc: AuditSummary['gsc'] | null;
   connectedNow: boolean;
+  external?: boolean;
 }
 
 /** Data for the report builder's Site audit section. */

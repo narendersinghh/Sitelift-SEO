@@ -13,6 +13,8 @@ declare(strict_types=1);
  *   current.json         {runId} of the newest run (running or finished)
  *   runs.json            the last 10 finished runs (summary rows, newest first)
  *   inspect_quota.json   URL Inspection calls used today (Pacific day)
+ *   (research websites, ids "ext-...": no schedule, robots.txt always respected, no URL Inspection,
+ *   start limits in audit_extra.php; lost.json and domain.json are written for every run)
  *   <runId>/             run files (see audit_crawl.php), plus issues.json, summary.json,
  *                        pages_index.json, speed.json, inspect.json, gsc_pages.json after analysis
  */
@@ -23,16 +25,19 @@ require_once __DIR__ . '/audit_checks.php';
 require_once __DIR__ . '/audit_crawl.php';
 require_once __DIR__ . '/audit_analyze.php';
 require_once __DIR__ . '/audit_google.php';
+require_once __DIR__ . '/audit_extra.php';
 
 const AUDIT_KEEP_RUNS = 10;
 const AUDIT_KEEP_DETAIL_RUNS = 3; // older runs keep their summary, issues and page table only
 const AUDIT_PHASES = [
     'init' => ['Checking the homepage, robots.txt and HTTPS', 2],
     'sitemaps' => ['Reading sitemaps', 4],
-    'crawl' => ['Crawling pages', 70],
+    'crawl' => ['Crawling pages', 66],
     'images' => ['Checking image sizes', 3],
     'gsc' => ['Reading Search Console pages', 1],
     'analyze' => ['Analysing pages', 3],
+    'history' => ['Checking lost URLs in the Wayback Machine', 3],
+    'domain' => ['Checking domain health', 1],
     'speed' => ['Running PageSpeed and CrUX', 11],
     'inspect' => ['Running URL Inspection', 5],
     'finalize' => ['Scoring', 1],
@@ -43,7 +48,7 @@ const AUDIT_PHASES = [
 function audit_default_settings(): array
 {
     return ['maxPages' => 500, 'maxDepth' => 10, 'include' => [], 'exclude' => [], 'crawlDelay' => 0, 'respectRobots' => true, 'concurrency' => 3,
-        'psiLimit' => 10, 'inspectLimit' => 100, 'schedule' => 'off'];
+        'psiLimit' => 10, 'inspectLimit' => 100, 'schedule' => 'off', 'lostUrls' => true];
 }
 
 function audit_clean_settings(array $in, array $base): array
@@ -59,6 +64,9 @@ function audit_clean_settings(array $in, array $base): array
     if (array_key_exists('respectRobots', $in)) {
         $s['respectRobots'] = (bool) $in['respectRobots'];
     }
+    if (array_key_exists('lostUrls', $in)) {
+        $s['lostUrls'] = (bool) $in['lostUrls'];
+    }
     if (in_array($in['schedule'] ?? null, ['off', 'weekly', 'monthly'], true)) {
         $s['schedule'] = $in['schedule'];
     }
@@ -73,7 +81,15 @@ function audit_clean_settings(array $in, array $base): array
 
 function audit_settings(string $siteId): array
 {
-    return audit_clean_settings((array) module_read('audit', $siteId, 'settings', []), audit_default_settings());
+    $s = audit_clean_settings((array) module_read('audit', $siteId, 'settings', []), audit_default_settings());
+    if (is_target_id($siteId)) {
+        // Research websites (not owned by the workspace): on demand only, always polite, no Search Console.
+        $s['schedule'] = 'off';
+        $s['respectRobots'] = true;
+        $s['concurrency'] = min(2, (int) $s['concurrency']);
+        $s['inspectLimit'] = 0;
+    }
+    return $s;
 }
 
 /* --------------------------------- Runs --------------------------------- */
@@ -208,6 +224,17 @@ function audit_step(array $site, float $budget): array
                     case 'analyze':
                         audit_phase_analyze($state, $deadline);
                         break;
+                    case 'history':
+                        if (!empty($state['partial'])) {
+                            $state['history'] = ['skipped' => 'stopped'];
+                            $state['phase'] = 'domain';
+                        } else {
+                            audit_phase_history($state, $site, $deadline);
+                        }
+                        break;
+                    case 'domain':
+                        audit_phase_domain($state, $site, $deadline);
+                        break;
                     case 'speed':
                         if (!empty($state['partial'])) {
                             $state['speed']['skipped'] = 'stopped';
@@ -217,7 +244,10 @@ function audit_step(array $site, float $budget): array
                         }
                         break;
                     case 'inspect':
-                        if (!empty($state['partial'])) {
+                        if (module_is_external($site)) {
+                            $state['inspect']['skipped'] = 'external';
+                            $state['phase'] = 'finalize';
+                        } elseif (!empty($state['partial'])) {
                             $state['inspect']['skipped'] = 'stopped';
                             $state['phase'] = 'finalize';
                         } else {
@@ -291,6 +321,9 @@ function audit_phase_finalize(array &$state): void
     }
     $all = audit_read_file($dir . '/issues_base.json', []);
     foreach (audit_google_issues($state, $byUrl, $states) as $k => $inst) {
+        $all[$k] = array_merge($all[$k] ?? [], $inst);
+    }
+    foreach (audit_extra_issues($state) as $k => $inst) {
         $all[$k] = array_merge($all[$k] ?? [], $inst);
     }
     $n = count($rows);
@@ -410,7 +443,8 @@ function audit_phase_finalize(array &$state): void
         'indexing' => audit_indexing_summary($dir, $state),
         'notes' => array_values(array_unique($state['notes'] ?? [])),
         'settings' => $state['settings'],
-    ];
+        'external' => is_target_id($siteId),
+    ] + audit_extra_summary($state);
     audit_write_file($dir . '/summary.json', $summary);
 
     $state['status'] = 'done';
@@ -610,7 +644,10 @@ function audit_status(array $me, array $site): array
     } catch (Throwable $e) {
         $prop = null;
     }
+    $external = module_is_external($site);
     return [
+        'external' => $external,
+        'externalLimits' => $external ? ['maxRunning' => AUDIT_EXT_MAX_RUNNING, 'dailyPerUser' => AUDIT_EXT_DAILY_PER_USER, 'usedToday' => audit_ext_used_today((string) ($me['id'] ?? ''))] : null,
         'settings' => $settings, 'canRun' => user_can($me, 'sync'), 'hasApiKey' => google_api_key() !== '',
         'gsc' => ['connected' => $prop !== null, 'property' => $prop],
         'run' => $cur && $cur['status'] !== 'done' ? audit_run_public($cur) : null,
@@ -665,7 +702,7 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
             $s = with_lock('audit-settings-' . $siteId, function () use ($siteId) {
                 $s = audit_clean_settings(body(), audit_settings($siteId));
                 module_write('audit', $siteId, 'settings', $s);
-                return $s;
+                return audit_settings($siteId); // with the research-website overrides applied
             });
             json_out(['success' => true, 'settings' => $s]);
         }
@@ -673,7 +710,7 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
     if ($r2 === 'start' && $method === 'POST') {
         $needSync();
         throttle('audit-start:' . $siteId, 20, 3600);
-        $s = audit_start($site, 'manual', $me);
+        $s = module_is_external($site) ? audit_ext_start($site, $me) : audit_start($site, 'manual', $me);
         if (is_string($s)) {
             json_error(409, 'ALREADY_RUNNING', $s);
         }
@@ -776,6 +813,16 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
         json_out(['data' => audit_read_file($d . '/speed.json', null), 'summary' => $sum['cwv'] ?? null, 'status' => $sum['speed'] ?? null, 'sample' => $st['speed']['sample'] ?? [],
             'templates' => $st['speed']['templates'] ?? [], 'hasApiKey' => google_api_key() !== '', 'avgTtfb' => $sum['stats']['avgTtfb'] ?? null]);
     }
+    if ($r2 === 'domain') {
+        $d = audit_require_run($siteId);
+        $sum = audit_read_file($d . '/summary.json', []);
+        json_out(['data' => audit_read_file($d . '/domain.json', null), 'lost' => $sum['lost'] ?? null, 'external' => module_is_external($site)]);
+    }
+    if ($r2 === 'lost') {
+        $d = audit_require_run($siteId);
+        $sum = audit_read_file($d . '/summary.json', []);
+        json_out(['rows' => (array) (audit_read_file($d . '/lost.json', [])['rows'] ?? []), 'summary' => $sum['lost'] ?? null]);
+    }
     if ($r2 === 'indexing') {
         $d = audit_require_run($siteId);
         $sum = audit_read_file($d . '/summary.json', []);
@@ -784,7 +831,7 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
         foreach ($res as $u => $r) {
             $rows[] = ['url' => $u] + $r;
         }
-        json_out(['rows' => $rows, 'summary' => $sum['indexing'] ?? null, 'gsc' => $sum['gsc'] ?? null, 'connectedNow' => audit_gsc_property($site) !== null]);
+        json_out(['rows' => $rows, 'summary' => $sum['indexing'] ?? null, 'gsc' => $sum['gsc'] ?? null, 'connectedNow' => audit_gsc_property($site) !== null, 'external' => module_is_external($site)]);
     }
     if ($r2 === 'export') {
         $d = audit_require_run($siteId);
@@ -950,6 +997,9 @@ function audit_export(string $dir, string $type, array $site): void
 /** Hourly scheduler hook: continue a running audit, or start one when the weekly/monthly schedule is due. */
 function audit_cron_task(array $site, array &$b, array &$ctx): void
 {
+    if (module_is_external($site)) {
+        return; // research websites are audited on demand only
+    }
     $siteId = (string) $site['id'];
     $name = (string) ($site['name'] ?? $siteId);
     $settings = audit_settings($siteId);

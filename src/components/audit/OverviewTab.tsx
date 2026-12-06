@@ -244,6 +244,11 @@ export const OverviewTab: React.FC<{
               <Stat label="Not indexed" value={fmtN(idx.notIndexed)} tone={idx.notIndexed ? 'text-rose-700' : 'text-slate-900'} />
               <Stat label="Other canonical" value={fmtN(idx.canonicalMismatch)} title="Google chose a different canonical than the page declares" />
             </div>
+          ) : s.external || idx?.skipped === 'external' ? (
+            <Note>
+              Google only shares indexing data (URL Inspection) with the verified owner of a website, so it is not available when auditing another website. The crawl still shows
+              which pages are indexable.
+            </Note>
           ) : (
             <Note tone={gscConnected ? 'info' : 'warn'}>
               {!idx || idx.skipped === 'not_connected'

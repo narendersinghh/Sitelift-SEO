@@ -10,7 +10,7 @@ type SortKey = 'url' | 'verdict' | 'coverage' | 'crawl' | 'why';
 
 const canonMismatch = (r: AuditIndexingRow) => !!r.googleCanonical && r.googleCanonical !== (r.userCanonical || r.url);
 
-export const IndexingTab: React.FC<{ siteId: string; run?: string; version: number; gscConnected: boolean; home?: string }> = ({ siteId, run, version, gscConnected, home }) => {
+export const IndexingTab: React.FC<{ siteId: string; run?: string; version: number; gscConnected: boolean; home?: string; external?: boolean }> = ({ siteId, run, version, gscConnected, home, external }) => {
   const [d, setD] = useState<AuditIndexingResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
@@ -76,6 +76,20 @@ export const IndexingTab: React.FC<{ siteId: string; run?: string; version: numb
     );
 
   const s = d.summary;
+  if (!d.rows.length && (external || d.external || s?.skipped === 'external')) {
+    return (
+      <Empty icon={ScanSearch} title="Indexing data is only available for your own websites">
+        <p>
+          Google reports whether pages are indexed, which canonical it chose and when Googlebot last crawled them (URL Inspection) only to the verified owner of the website in Search
+          Console. That is not possible for a website you are researching, so this audit skips it.
+        </p>
+        <p>
+          What the audit still shows: which pages are indexable (status, noindex, canonical, robots.txt) on the Pages and Issues tabs. If this website becomes a client, add it as a project
+          and connect Search Console to see Google's own view.
+        </p>
+      </Empty>
+    );
+  }
   if (!d.rows.length) {
     const notConnected = !s || s.skipped === 'not_connected';
     return (

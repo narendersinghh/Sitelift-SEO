@@ -132,3 +132,38 @@ export function navigateToRoute(tab: AppTab, siteId?: string, replace = false): 
     }
   }
 }
+
+/* ---------------- Research scope ("This project" / "Any website") ---------------- */
+
+/** Query parameters of the current hash route (`#/site-audit?site=...&scope=any&target=ext-...`). */
+function hashQuery(): URLSearchParams {
+  if (typeof window === 'undefined') return new URLSearchParams();
+  const hash = window.location.hash || '';
+  const q = hash.indexOf('?');
+  return new URLSearchParams(q >= 0 ? hash.slice(q + 1) : '');
+}
+
+/**
+ * Scope of a research module page from the hash: `scope=project|any` and `target=<research website id>`.
+ * Missing values are undefined (the page then uses its remembered or default scope).
+ */
+export function getResearchScope(): { scope?: 'project' | 'any'; target?: string } {
+  const q = hashQuery();
+  const s = q.get('scope');
+  const t = q.get('target');
+  return { scope: s === 'any' || s === 'project' ? s : undefined, target: t && /^ext-[0-9a-f]{16}$/.test(t) ? t : undefined };
+}
+
+/** Write the research scope into the hash without adding a history entry (keeps the path and other parameters such as `site`). */
+export function setResearchScope(scope: 'project' | 'any', target?: string): void {
+  if (typeof window === 'undefined') return;
+  const hash = window.location.hash || '#/dashboard';
+  const q = hash.indexOf('?');
+  const path = q >= 0 ? hash.slice(0, q) : hash;
+  const params = hashQuery();
+  params.set('scope', scope);
+  if (scope === 'any' && target) params.set('target', target);
+  else params.delete('target');
+  const next = `${path}?${params.toString()}`;
+  if (next !== window.location.hash) window.history.replaceState(null, '', next);
+}

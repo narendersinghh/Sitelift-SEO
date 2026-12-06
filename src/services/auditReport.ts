@@ -37,7 +37,9 @@ export function auditReportFromSummary(s: AuditSummary, history: { runDate: stri
       : speedSkip === 'off'
         ? 'Speed checks were turned off for this audit.'
         : speedSkip === 'stopped' || s.partial ? 'The audit was stopped before speed checks ran.' : 'No speed data in this audit.';
-  const idxNote = !idx || idx.skipped === 'not_connected'
+  const idxNote = s.external || idx?.skipped === 'external'
+    ? 'Google shares indexing data only with the website owner, so indexing was not checked for this website.'
+    : !idx || idx.skipped === 'not_connected'
     ? 'Search Console was not connected, so indexing was not checked.'
     : idx.skipped === 'off'
       ? 'URL Inspection was turned off for this audit.'
