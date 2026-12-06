@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Globe,
   Plus,
@@ -160,20 +160,6 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
     setDomainError('');
     setNameError('');
   };
-
-  // The project switcher in the header asks for "Edit project details" through sessionStorage + an event.
-  useEffect(() => {
-    const open = () => {
-      const id = sessionStorage.getItem('sl_edit_site');
-      if (!id) return;
-      sessionStorage.removeItem('sl_edit_site');
-      const site = websites.find(w => w.id === id);
-      if (site) handleOpenEdit(site);
-    };
-    open();
-    window.addEventListener('sl-edit-site', open);
-    return () => window.removeEventListener('sl-edit-site', open);
-  }, [websites]);
 
   const [siteToDelete, setSiteToDelete] = useState<Website | null>(null);
 
