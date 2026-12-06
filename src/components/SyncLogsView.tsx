@@ -5,6 +5,7 @@ import { storage } from '../services/storage';
 import { fmt, StackCell, th, td } from './ui/metrics';
 import { triggerAutomatedRun, fetchServerCronStatus, serverCron, ServerCronStatus as BaseCronStatus, ServerCronRun, ServerCronTrigger } from '../services/automationRunner';
 import { api } from '../services/api';
+import { can, isFullAdmin } from '../services/permissions';
 
 /** Scheduling layers reported by the server (GET /api/cron/status → scheduling). */
 interface SchedulingLayer { active: boolean; state: string; method?: string; message: string }
@@ -265,6 +266,9 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
   };
 
   const pill = cron ? schedulerPill(cron) : null;
+  // Scheduler settings are for full administrators (the server reports the same in canManage).
+  const canManage = !!cron?.canManage && isFullAdmin();
+  const canRun = can('sync');
   const runs = cron?.runs || [];
   const visibleRuns = showAllRuns ? runs : runs.slice(0, 6);
   const last = cron?.lastResult || null;
@@ -284,6 +288,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
             </p>
           </div>
 
+          {canRun && (
           <button
             onClick={handleRunInstantCycle}
             disabled={isTriggeringSync || cron?.running}
@@ -293,6 +298,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
             <Zap className={`w-3.5 h-3.5 ${isTriggeringSync ? 'animate-spin' : ''}`} />
             <span>{isTriggeringSync ? 'Running...' : cron?.running ? 'Server run in progress' : 'Run now'}</span>
           </button>
+          )}
         </div>
 
         {syncFeedback && (
@@ -396,7 +402,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <h3 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Scheduling</h3>
-                    {cron.canManage && (
+                    {canManage && (
                       <button
                         type="button"
                         onClick={autoSetup}
@@ -417,7 +423,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
                     <LayerRow icon={Github} title="GitHub Actions" pill={githubPill(cron.scheduling.github)}>
                       <p>
                         {cron.scheduling.github.message}
-                        {cron.canManage && cron.scheduling.github.state !== 'active' && (
+                        {canManage && cron.scheduling.github.state !== 'active' && (
                           <>
                             {' '}
                             <a href="#/updates" className="inline-flex items-center font-bold text-[#101ec5] hover:underline whitespace-nowrap">
@@ -479,7 +485,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
               </div>
 
               {/* Admin settings */}
-              {cron.canManage && (
+              {canManage && (
                 <div className="pt-4 border-t border-slate-100 space-y-4">
                   <h3 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Scheduler settings</h3>
                   <div className="flex flex-wrap items-end gap-x-6 gap-y-3">

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Copy, Check, ExternalLink, Upload, KeyRound, LogIn, ShieldCheck, AlertCircle, Loader2, RefreshCw, Trash2, ChevronDown, Search } from 'lucide-react';
 import { googleApi, GoogleStatus, GoogleApiError, GooglePropertiesResult, startGoogleOAuthPopup } from '../services/google';
+import { isFullAdmin } from '../services/permissions';
 
 export const CopyButton: React.FC<{ value: string; label?: string; className?: string }> = ({ value, label = 'Copy', className = '' }) => {
   const [copied, setCopied] = useState(false);
@@ -133,6 +134,8 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
   const [clientId, setClientId] = useState('');
   const [clientSecret, setClientSecret] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  // Workspace Google credentials and the auth mode are for full administrators only (the API enforces the same).
+  const admin = isFullAdmin();
 
   useEffect(() => {
     googleApi
@@ -184,7 +187,7 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
     setError('');
     setNotice('');
     const ready = m === 'service_account' ? !!status?.serviceAccount : !!status?.oauth.connected;
-    if (status && status.mode !== m && ready) run(async () => update(await googleApi.setMode(m), `Sitelift now uses ${m === 'oauth' ? 'your Google sign-in' : 'the service account'} for all websites.`));
+    if (admin && status && status.mode !== m && ready) run(async () => update(await googleApi.setMode(m), `Sitelift now uses ${m === 'oauth' ? 'your Google sign-in' : 'the service account'} for all websites.`));
   };
 
   const sa = status?.serviceAccount;
@@ -205,6 +208,7 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
             Google connection (GA4 & Search Console)
           </h2>
           <p className="text-xs text-slate-500 mt-1">One connection for all your websites. Credentials are stored on your server only and never shown in the browser.</p>
+          {!admin && <p className="text-[11px] text-slate-500 mt-1">View only: only an administrator can change the workspace Google connection.</p>}
         </div>
         {status && (
           <span className={`whitespace-nowrap shrink-0 self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold ${status.connected ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>
@@ -278,6 +282,7 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
                     <CopyButton value={sa.email} label="Copy email" />
                   </div>
                   <div className="text-[11px] text-slate-500">Project: {sa.projectId || '—'} {sa.savedAt ? `· added ${new Date(sa.savedAt).toLocaleDateString()}` : ''}</div>
+                  {admin && (
                   <div className="flex gap-2 pt-1">
                     <button type="button" onClick={() => setReplacing(true)} className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-blue-700">
                       <RefreshCw className="w-3.5 h-3.5" /> Replace key
@@ -291,7 +296,10 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
                       <Trash2 className="w-3.5 h-3.5" /> Remove
                     </button>
                   </div>
+                  )}
                 </div>
+              ) : !admin ? (
+                <p>No service account key has been uploaded yet.</p>
               ) : (
                 <>
                   <div
@@ -405,6 +413,7 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
                 className="grid sm:grid-cols-2 gap-2.5"
                 onSubmit={e => {
                   e.preventDefault();
+                  if (!admin) return;
                   run(async () => {
                     const saved = await googleApi.saveOAuthClient(clientId, clientSecret);
                     // Only clear the secret once the server accepted it, so a failed save can be retried.
@@ -415,17 +424,19 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
               >
                 <label className="text-[11px] font-semibold text-slate-700">
                   Client ID
-                  <input value={clientId} onChange={e => setClientId(e.target.value)} placeholder="123-abc.apps.googleusercontent.com" className="mt-1 w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500 font-mono" />
+                  <input value={clientId} onChange={e => setClientId(e.target.value)} disabled={!admin} placeholder="123-abc.apps.googleusercontent.com" className="mt-1 w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500 font-mono" />
                 </label>
                 <label className="text-[11px] font-semibold text-slate-700">
                   Client secret
-                  <input type="password" value={clientSecret} onChange={e => setClientSecret(e.target.value)} placeholder={o.hasClientSecret ? '•••••••• (saved — leave blank to keep)' : 'GOCSPX-…'} className="mt-1 w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500 font-mono" />
+                  <input type="password" value={clientSecret} onChange={e => setClientSecret(e.target.value)} disabled={!admin} placeholder={o.hasClientSecret ? '•••••••• (saved — leave blank to keep)' : 'GOCSPX-…'} className="mt-1 w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500 font-mono" />
                 </label>
+                {admin && (
                 <div>
                   <button type="submit" disabled={busy || !clientId.trim()} className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold disabled:opacity-50">
                     Save client
                   </button>
                 </div>
+                )}
               </form>
             </Step>
             <Step n={4} title="Sign in with the Google account that owns your properties" done={o.connected}>
@@ -434,11 +445,16 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
                   <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
                     <ShieldCheck className="w-4 h-4" /> Signed in as {o.email || 'Google account'}
                   </span>
+                  {admin && (
                   <button type="button" disabled={busy} onClick={() => run(async () => update(await googleApi.disconnectOAuth(), 'Signed out of Google.'))} className="text-xs font-semibold text-rose-600">
                     Disconnect
                   </button>
+                  )}
                 </div>
+              ) : !admin ? (
+                <p>No Google account is signed in yet.</p>
               ) : null}
+              {admin && (
               <button
                 type="button"
                 disabled={busy || !o.hasClientSecret || !o.clientId}
@@ -458,6 +474,7 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
                 <LogIn className="w-4 h-4 text-blue-600" />
                 {o.connected ? 'Sign in again / switch account' : 'Sign in with Google'}
               </button>
+              )}
             </Step>
             {o.connected && (
               <Step n={5} title="Confirm access">

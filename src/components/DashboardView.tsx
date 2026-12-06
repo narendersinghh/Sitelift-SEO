@@ -18,6 +18,7 @@ import { computeDecliningPages } from '../services/decliningPagesEngine';
 import { getEffectiveTimezone } from '../data/geoConstants';
 import { dataEndDate, rollingWindow } from '../utils/dates';
 import { fmt, signed, StackCell, th, td } from './ui/metrics';
+import { can } from '../services/permissions';
 
 const sumWindow = <T extends { date: string },>(rows: T[], pick: (r: T) => number, from: string, to: string) => rows.reduce((s, r) => (r.date >= from && r.date <= to ? s + pick(r) : s), 0);
 const pctChange = (cur: number, prev: number) => (prev > 0 ? ((cur - prev) / prev) * 100 : null);
@@ -77,8 +78,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
         <h2 className="text-lg font-bold text-slate-900">Welcome to Sitelift Dashboard</h2>
         <p className="text-xs text-slate-600 max-w-md mx-auto">
-          Your self-hosted instance is active. Connect your first website domain to begin tracking keyword rankings, detecting traffic drops, and planning SEO actions.
+          {can('projects')
+            ? 'Your self-hosted instance is active. Connect your first website domain to begin tracking keyword rankings, detecting traffic drops, and planning SEO actions.'
+            : 'No projects are available to you yet. Ask an administrator to add a project or give you access to one.'}
         </p>
+        {can('projects') && (
         <div className="pt-2">
           <button
             onClick={onNavigateToWebsites}
@@ -87,6 +91,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             Add Your First Website &rarr;
           </button>
         </div>
+        )}
       </div>
     );
   }
@@ -302,7 +307,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <Globe className="w-4 h-4 text-blue-600" />
             All Tracked Projects ({allWebsites.length})
           </div>
-          {onNavigateToWebsites && (
+          {onNavigateToWebsites && can('projects') && (
             <button
               onClick={onNavigateToWebsites}
               className="flex items-center gap-1 px-3 py-1 bg-blue-600 hover:bg-blue-700 rounded-lg text-xs font-semibold text-white transition shadow-xs"

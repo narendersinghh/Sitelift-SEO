@@ -22,6 +22,7 @@ import { today, addDays, currentMonth } from '../utils/dates';
 import { fmt, signed, ChangeCell, PositionCell, th, td } from './ui/metrics';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs, capsuleTabPanelProps } from './ui/CapsuleTabs';
+import { can } from '../services/permissions';
 
 interface PageDetailModalProps {
   item: DecliningPageItem | null;
@@ -36,6 +37,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
   onClose,
   onActivityCreated
 }) => {
+  const canPlan = can('keywords');
   const [activeTab, setActiveTab] = useState<'comparison' | 'branded' | 'non_branded' | 'action_plan'>('comparison');
   const [showTaskForm, setShowTaskForm] = useState(false);
   const [taskTitle, setTaskTitle] = useState(() => {
@@ -577,7 +579,9 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                     <p className="text-[11px] text-slate-500 mt-0.5">
                       Suggestions from rule-based checks on this page's GA4 and Search Console data.
                     </p>
+                    {!canPlan && <p className="text-[11px] text-slate-500">View only: your access level cannot add activities.</p>}
                   </div>
+                  {canPlan && (
                   <button
                     onClick={() => setShowTaskForm(true)}
                     className="shrink-0 self-start sm:self-auto whitespace-nowrap px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-all"
@@ -585,6 +589,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                     <PlusCircle className="w-3.5 h-3.5" />
                     <span>Create Custom Task</span>
                   </button>
+                  )}
                 </div>
 
                 {research?.actionPlan && (
@@ -615,6 +620,12 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                           const title = planTitle(plan);
                           const saving = savingTitles.current.has(normTitle(title));
                           const scheduled = !saving && isAlreadyScheduled(title);
+                          if (!canPlan)
+                            return scheduled ? (
+                              <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 self-start text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+                                <CheckCircle2 className="w-3 h-3" /> Scheduled
+                              </span>
+                            ) : null;
                           return (
                             <button
                               type="button"
@@ -635,7 +646,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
               </div>
 
               {/* Custom Task Creation Form Drawer */}
-              {showTaskForm && (
+              {canPlan && showTaskForm && (
                 <form onSubmit={handleCreateActivity} className="p-5 bg-white border border-blue-300 rounded-2xl space-y-3 shadow-xl animate-in fade-in duration-150">
                   <div className="flex items-start justify-between gap-3">
                     <h4 className="min-w-0 text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">

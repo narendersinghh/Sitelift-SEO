@@ -30,6 +30,7 @@ import { KeywordResearchModal } from './KeywordResearchModal';
 import { ALL_COUNTRIES, ALL_TIMEZONES } from '../data/geoConstants';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs } from './ui/CapsuleTabs';
+import { can } from '../services/permissions';
 
 /** Case- and whitespace-insensitive keyword text. */
 const normKeyword = (k: string) => k.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -100,6 +101,9 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
   useEffect(() => {
     setKeywords(storage.getKeywords(website.id));
   }, [website.id]);
+
+  const canEdit = can('keywords');
+  const canSync = can('sync');
 
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -412,7 +416,9 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
         </div>
 
         {/* Action Buttons Row directly below Description */}
+        {(canSync || canEdit) ? (
         <div className="flex items-center gap-2 flex-wrap pt-1">
+          {canSync && (
           <button
             onClick={handleRunRankCheck}
             disabled={isTracking || keywords.length === 0}
@@ -422,7 +428,10 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
             <Play className={`w-3.5 h-3.5 ${isTracking ? 'animate-spin' : ''}`} />
             <span>{isTracking ? `Checking SERP (${trackingProgress}%)...` : 'Run SERP Check'}</span>
           </button>
+          )}
 
+          {canEdit && (
+          <>
           <button
             onClick={() => setShowGscImportModal(true)}
             className="flex items-center gap-1.5 px-4 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xl text-xs font-bold shadow-xs transition-all"
@@ -455,7 +464,12 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
             <Plus className="w-3.5 h-3.5" />
             <span>Add Keyword</span>
           </button>
+          </>
+          )}
         </div>
+        ) : (
+          <p className="text-[11px] text-slate-500">View only: your access level cannot change keywords.</p>
+        )}
       </div>
 
       {rankCheckMessage && (
@@ -654,7 +668,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       )}
 
       {/* Bulk Action Toolbar */}
-      {selectedKeywordIds.size > 0 && (
+      {canEdit && selectedKeywordIds.size > 0 && (
         <div className="flex items-center justify-between p-3.5 bg-blue-50 border border-blue-200 rounded-2xl shadow-xs text-xs">
           <div className="flex items-center gap-2 text-blue-900 font-bold">
             <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-md bg-blue-600 text-white font-mono text-[11px]">
@@ -686,15 +700,18 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
           <div className="p-12 text-center text-slate-400">
             <KeyRound className="w-10 h-10 mx-auto text-slate-300 mb-3" />
             <div className="text-sm font-semibold text-slate-800">No Keywords Match Filters</div>
+            {canEdit && (
             <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
               Add keywords manually, import from GSC queries, or upload a CSV file to monitor mobile/desktop SERP ranks.
             </p>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200">
                 <tr>
+                  {canEdit && (
                   <th className="w-10 py-2.5 px-3 text-center">
                     <input
                       type="checkbox"
@@ -718,6 +735,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                       aria-label="Select all listed keywords"
                     />
                   </th>
+                  )}
                   <th className={th}>Keyword</th>
                   <th className={th + ' text-right'} title="Current Google position, change since the last check and best position">Rank</th>
                   <th className={th + ' hidden md:table-cell'}>Market</th>
@@ -732,6 +750,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
 
                   return (
                     <tr key={kw.id} onClick={() => setSelectedKeywordForResearch(kw)} className={`hover:bg-blue-50/40 transition-colors cursor-pointer ${selectedKeywordIds.has(kw.id) ? 'bg-blue-50/60' : ''}`}>
+                      {canEdit && (
                       <td className="w-10 py-2.5 px-3 text-center" onClick={e => e.stopPropagation()}>
                         <input
                           type="checkbox"
@@ -741,6 +760,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                           aria-label={`Select ${kw.keyword}`}
                         />
                       </td>
+                      )}
                       <td className={td + ' max-w-0 w-full'}>
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="font-semibold text-slate-900 truncate" title={kw.keyword}>{kw.keyword}</span>
@@ -787,6 +807,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                         >
                           <BarChart3 className="w-4 h-4" />
                         </button>
+                        {canEdit && (
                         <button
                           onClick={() => handleDeleteKeyword(kw.id)}
                           className="p-1.5 ml-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
@@ -795,6 +816,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -806,7 +828,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       </div>
 
       {/* Add Keyword Modal */}
-      {showAddModal && (
+      {canEdit && showAddModal && (
         <Modal
           onClose={() => setShowAddModal(false)}
           labelledBy={addTitleId}

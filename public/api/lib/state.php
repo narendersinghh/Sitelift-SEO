@@ -61,6 +61,8 @@ const STATE_KEY_PERMS = [
     'sitelift_hidden_pages' => ['keywords'],
     'sitelift_submitted_pages' => ['keywords'],
     'sitelift_activities' => ['keywords'],
+    'sitelift_insights' => ['keywords', 'sync'],
+    'sitelift_search_extras' => ['sync'],
 ];
 
 function user_level(array $u): string

@@ -37,6 +37,7 @@ import { addDays, today } from '../utils/dates';
 import { ChangeCell, PositionCell, fmt, signed, th, td } from './ui/metrics';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs } from './ui/CapsuleTabs';
+import { can } from '../services/permissions';
 
 /** Host without scheme, port, path or a leading "www.", lower-cased. */
 const bareHost = (s: string) =>
@@ -97,6 +98,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
   onNavigateToCategoryRules,
   onNavigateToActivities
 }) => {
+  const canEdit = can('keywords');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedBucket, setSelectedBucket] = useState('all');
   const [selectedOutcome, setSelectedOutcome] = useState('all');
@@ -332,6 +334,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
             Export CSV
           </button>
 
+          {canEdit && (
           <button
             onClick={() => handleOpenAddModal()}
             className="px-4 py-1.5 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 shadow-sm transition flex items-center gap-1.5"
@@ -339,6 +342,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
             <Plus className="w-3.5 h-3.5" />
             Plan New Optimization
           </button>
+          )}
         </div>
       </div>
 
@@ -484,8 +488,9 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
             <Layers className="w-8 h-8 mx-auto text-slate-300" />
             <div className="text-sm font-semibold text-slate-800">No pages match current filters</div>
             <p className="text-xs text-slate-500 max-w-sm mx-auto">
-              Plan an optimization sprint on any URL or adjust your search filter criteria.
+              {canEdit ? 'Plan an optimization sprint on any URL or adjust your search filter criteria.' : 'Adjust your search filter criteria.'}
             </p>
+            {canEdit && (
             <button
               onClick={() => handleOpenAddModal()}
               className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 shadow-sm"
@@ -493,6 +498,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
               <Plus className="w-3.5 h-3.5" />
               Plan New Optimization
             </button>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -551,6 +557,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                         >
                           <Sparkles className="w-4 h-4" />
                         </button>
+                        {canEdit && (
                         <button
                           onClick={() => handleOpenAddModal(item.pageUrl)}
                           className="p-1.5 ml-1 rounded-lg text-emerald-700 bg-emerald-50 hover:bg-emerald-600 hover:text-white transition"
@@ -559,6 +566,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                         >
                           <Plus className="w-4 h-4" />
                         </button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -671,6 +679,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                   <Calendar className="w-4 h-4 text-blue-600" />
                   Optimization Sprints & Milestone Dates ({selectedDetailItem.timeline.length})
                 </div>
+                {canEdit && (
                 <button
                   onClick={() => {
                     handleOpenAddModal(selectedDetailItem.pageUrl);
@@ -679,6 +688,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                 >
                   <Plus className="w-3 h-3" /> Add Next Sprint
                 </button>
+                )}
               </div>
 
               <div className="space-y-2.5">
@@ -715,6 +725,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
 
                     {/* Status Changer */}
                     <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                      {canEdit ? (
                       <select
                         value={event.status}
                         onChange={e => handleQuickStatusChange(event.activityId, e.target.value as any)}
@@ -726,6 +737,11 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                         <option value="in_progress">In Progress</option>
                         <option value="completed">Completed</option>
                       </select>
+                      ) : (
+                        <span className="inline-flex items-center whitespace-nowrap shrink-0 bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-700">
+                          {({ suggested: 'Suggested', approved: 'Approved / Planned', in_progress: 'In Progress', completed: 'Completed', ignored: 'Ignored' } as Record<string, string>)[event.status] || event.status}
+                        </span>
+                      )}
                     </div>
                   </div>
                 ))}
