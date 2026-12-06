@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Copy, Pencil, Plus, Trash2 } from 'lucide-react';
-import { ReportBranding, ReportDesign } from '../../types';
+import { ReportBranding, ReportDesign, ReportLook } from '../../types';
 import { storage } from '../../services/storage';
 import { closestBuiltInDesign, designFrom } from './themes';
 import { inputCls, labelCls, smallBtn } from './brandingControls';
@@ -9,7 +9,11 @@ import { ConfirmDialog, btn } from './reportUi';
 type Mode = null | 'save' | 'duplicate' | 'rename';
 
 const MODE_TEXT: Record<Exclude<Mode, null>, { label: string; submit: string; intro: string }> = {
-  save: { label: 'Name of the new design', submit: 'Save design', intro: 'Saves the fonts, colours and layout shown now as a design you can pick for any report.' },
+  save: {
+    label: 'Name of the new design',
+    submit: 'Save design',
+    intro: 'Saves the fonts, colours, layout, theme, header and footer, logo size and text size shown now as a design you can pick for any report.'
+  },
   duplicate: { label: 'Name of the copy', submit: 'Duplicate', intro: 'Copies the design with its own colours and fonts, as a starting point.' },
   rename: { label: 'Design name', submit: 'Rename', intro: '' }
 };
@@ -25,6 +29,8 @@ export const DesignActions: React.FC<{
   design: ReportDesign;
   /** Fonts and colours shown with it now (saved by "Save as new design"). */
   branding: ReportBranding;
+  /** Theme, header / footer, logo size and text size shown with it now (saved with the design). */
+  look?: ReportLook;
   /** Saved custom designs. */
   custom: ReportDesign[];
   /** Adding, renaming and deleting designs is allowed. */
@@ -35,7 +41,7 @@ export const DesignActions: React.FC<{
   onRenamed: (d: ReportDesign) => void;
   /** A design was deleted; `fallback` is the closest built-in design. */
   onDeleted: (d: ReportDesign, fallback: ReportDesign) => void;
-}> = ({ idBase, design, branding, custom, canManage, onCreated, onRenamed, onDeleted }) => {
+}> = ({ idBase, design, branding, look, custom, canManage, onCreated, onRenamed, onDeleted }) => {
   const [mode, setMode] = useState<Mode>(null);
   const [name, setName] = useState('');
   const [error, setError] = useState('');
@@ -71,7 +77,7 @@ export const DesignActions: React.FC<{
       storage.saveReportDesign(next);
       onRenamed(next);
     } else {
-      const d = mode === 'save' ? designFrom(design, branding, n) : designFrom(design, { ...design.defaults, logoUrl: '' }, n);
+      const d = mode === 'save' ? designFrom(design, branding, n, undefined, look) : designFrom(design, { ...design.defaults, logoUrl: '' }, n, undefined, design.look);
       storage.saveReportDesign(d);
       onCreated(d);
     }

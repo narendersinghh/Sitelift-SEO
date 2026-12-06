@@ -620,6 +620,28 @@ export interface ReportDesign {
   basedOn?: string;
   /** Custom designs: when it was created (ISO), to list them in a stable order. */
   createdAt?: string;
+  /** Custom designs: theme, header / footer, logo size and text size saved with the design (applied when it is picked). */
+  look?: ReportLook;
+}
+
+/** Page colour scheme of a report: 'mix' = cover, intro, highlight and closing pages dark, content pages light. */
+export type ReportTheme = 'mix' | 'light' | 'dark';
+/** Logo size on the cover, closing page and page header. */
+export type ReportLogoSize = 's' | 'm' | 'l' | 'xl';
+/**
+ * Display settings of a report, separate from the design (see themes.resolveLook for defaults).
+ * A missing theme draws the report as it looked before themes existed (light, or dark for a dark design).
+ */
+export interface ReportLook {
+  theme?: ReportTheme;
+  /** Running page header (logo, report title, period). Default true. */
+  showHeader?: boolean;
+  /** Page footer (agency, confidentiality line, page numbers in print). Default true. */
+  showFooter?: boolean;
+  /** Default 'm'. */
+  logoSize?: ReportLogoSize;
+  /** Base text size in percent (90 to 125, steps of 5). Default 100. */
+  fontScale?: number;
 }
 
 export type ReportPdfOrientation = 'portrait' | 'landscape';
@@ -714,6 +736,8 @@ export interface ReportConfig {
   exclusions?: ReportExclusions;
   /** Default PDF layout for this report. */
   pdf?: ReportPdfOptions;
+  /** Theme, header / footer, logo size and text size (see ReportLook). */
+  look?: ReportLook;
   /** 'positive' leaves out negative points (see ReportPositiveOptions). Default 'standard'. */
   tone?: ReportTone;
   /** What 'positive' tone leaves out. Missing = all true. */

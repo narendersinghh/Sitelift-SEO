@@ -22,6 +22,7 @@ import {
   ReportExclusions,
   ReportPdfOptions,
   ReportDesign,
+  ReportLook,
   BusinessProfile,
   ReportBusinessSnapshot
 } from '../types';
@@ -232,6 +233,22 @@ export const normalizeExclusions = (e: unknown): ReportExclusions => {
   return { metrics: cleanList('metrics', src.metrics), keywords: cleanList('keywords', src.keywords), pages: cleanList('pages', src.pages), queries: cleanList('queries', src.queries) };
 };
 
+/** Theme given to reports created from now on (reports saved before themes keep their old look; see themes.resolveLook). */
+export const NEW_REPORT_THEME = 'mix' as const;
+const LOGO_SIZES = ['s', 'm', 'l', 'xl'];
+/** A report look with only valid fields (unknown values dropped, text size rounded to 5 % steps within 90 to 125). */
+export const normalizeReportLook = (v: unknown): ReportLook => {
+  const src = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  const out: ReportLook = {};
+  if (src.theme === 'mix' || src.theme === 'light' || src.theme === 'dark') out.theme = src.theme;
+  if (typeof src.showHeader === 'boolean') out.showHeader = src.showHeader;
+  if (typeof src.showFooter === 'boolean') out.showFooter = src.showFooter;
+  if (typeof src.logoSize === 'string' && LOGO_SIZES.includes(src.logoSize)) out.logoSize = src.logoSize as ReportLook['logoSize'];
+  const f = Number(src.fontScale);
+  if (src.fontScale !== undefined && src.fontScale !== null && Number.isFinite(f)) out.fontScale = Math.max(90, Math.min(125, Math.round(f / 5) * 5));
+  return out;
+};
+
 export const normalizePdfOptions = (p: unknown): ReportPdfOptions => {
   const src = (p && typeof p === 'object' ? p : {}) as Record<string, unknown>;
   return { orientation: src.orientation === 'landscape' ? 'landscape' : 'portrait', pageBreaks: src.pageBreaks !== false };
@@ -281,6 +298,7 @@ export function normalizeReportConfig(c?: Partial<ReportConfig> | null): ReportC
     branding: cleanBranding(src.branding),
     exclusions: normalizeExclusions(src.exclusions),
     pdf: normalizePdfOptions(src.pdf),
+    ...(src.look && typeof src.look === 'object' ? { look: normalizeReportLook(src.look) } : {}),
     tone: src.tone === 'positive' ? 'positive' : 'standard',
     ...(src.positive && typeof src.positive === 'object'
       ? { positive: { hideDeclines: src.positive.hideDeclines !== false, hideNegativeChanges: src.positive.hideNegativeChanges !== false, hideNegativeHighlights: src.positive.hideNegativeHighlights !== false } }
@@ -307,9 +325,11 @@ export const normalizeEdits = (v: unknown): Record<string, string> => textMap(v,
 export const withReportDefaults = (r: MonthlyReport): MonthlyReport => (isCurrentReport(r) ? { ...r, config: normalizeReportConfig(r.config) } : r);
 
 /** Company profile and design a report should use: the report's own choice, else the default profile and its default design. */
-export const reportProfileAndDesign = (config: Partial<ReportConfig>): { companyProfileId: string; designId: string } => {
+export const reportProfileAndDesign = (config: Partial<ReportConfig>): { companyProfileId: string; designId: string; look?: ReportLook } => {
   const profile = storage.getCompanyProfile(config.companyProfileId);
-  return { companyProfileId: profile.id, designId: config.designId || profile.defaultDesignId || DEFAULT_REPORT_DESIGN_ID };
+  // A new report (the report builder passes an empty config, or the settings carried over from last month)
+  // gets the default theme when it has none of its own.
+  return { companyProfileId: profile.id, designId: config.designId || profile.defaultDesignId || DEFAULT_REPORT_DESIGN_ID, ...(config.look?.theme ? {} : { look: { ...(config.look || {}), theme: NEW_REPORT_THEME } }) };
 };
 
 /**
@@ -612,7 +632,13 @@ export async function generateReportSnapshot(
     notes: { ...(existingCfg.notes || {}), ...(customConfig?.notes || {}) }
   });
   // New reports (and older ones being regenerated) get the default company profile and its default design.
-  if (!config.companyProfileId || !config.designId) Object.assign(config, reportProfileAndDesign(config));
+  if (!config.companyProfileId || !config.designId) {
+    const pd = reportProfileAndDesign(config);
+    config.companyProfileId = pd.companyProfileId;
+    config.designId = pd.designId;
+  }
+  // New reports get the default theme; existing ones keep theirs (none = their look from before themes).
+  if (!existing && !config.look?.theme) config.look = { ...(config.look || {}), theme: NEW_REPORT_THEME };
   const snap = withDesignSnapshot(config).designSnapshot;
   if (snap) config.designSnapshot = snap;
   else delete config.designSnapshot;

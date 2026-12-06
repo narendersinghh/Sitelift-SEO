@@ -110,6 +110,7 @@ const carryOver = (last: MonthlyReport): Partial<ReportConfig> => {
     designId: c.designId,
     designSnapshot: c.designSnapshot,
     branding: c.branding ? { ...c.branding } : undefined,
+    look: c.look ? { ...c.look } : undefined,
     companyProfileId: c.companyProfileId,
     pdf: c.pdf,
     useBusiness: c.useBusiness,

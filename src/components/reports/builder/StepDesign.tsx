@@ -1,8 +1,8 @@
 import React, { useMemo } from 'react';
 import { RotateCcw } from 'lucide-react';
-import { ReportBranding, ReportDesign } from '../../../types';
+import { ReportBranding, ReportDesign, ReportLogoSize, ReportLook } from '../../../types';
 import { DEFAULT_REPORT_PDF } from '../../../services/reportGenerator';
-import { BUILT_IN_DESIGNS, customDesignList, resolveBranding, resolveDesign } from '../themes';
+import { BUILT_IN_DESIGNS, FONT_SCALES, LOGO_SIZES, REPORT_THEMES, customDesignList, legacyTheme, resolveBranding, resolveDesign, resolveLook } from '../themes';
 import { ColorField, DesignPicker, FontSelect, LOGO_KEY, LogoSet, logoSwatchColors, smallBtn } from '../brandingControls';
 import { DesignActions } from '../DesignLibrary';
 import { can } from '../../../services/permissions';
@@ -31,9 +31,29 @@ const choice = (on: boolean) =>
     on ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
   }`;
 
+/** On / off switch (a checkbox with role="switch"). */
+const Switch: React.FC<{ id: string; label: string; hint: string; checked: boolean; onChange: (v: boolean) => void }> = ({ id, label, hint, checked, onChange }) => (
+  <label htmlFor={id} className="relative flex items-start gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5 cursor-pointer hover:bg-slate-50 min-w-0">
+    <input id={id} type="checkbox" role="switch" checked={checked} onChange={e => onChange(e.target.checked)} className="sr-only peer" />
+    <span
+      aria-hidden="true"
+      className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 peer-focus-visible:ring-offset-1 ${
+        checked ? 'bg-blue-600' : 'bg-slate-300'
+      }`}
+    >
+      <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-4' : 'translate-x-0.5'}`} />
+    </span>
+    <span className="min-w-0">
+      <span className="block text-xs font-semibold text-slate-800">{label}</span>
+      <span className="block text-[11px] text-slate-500">{hint}</span>
+    </span>
+  </label>
+);
+
 /**
- * Step 5: design (with saving, duplicating, renaming and deleting custom designs), fonts, colours, the three
- * logos (per-report overrides of the company profile) and the default PDF layout.
+ * Step 5: design (with saving, duplicating, renaming and deleting custom designs), theme (Mix, Light, Dark), page
+ * header and footer switches, logo and text size, fonts, colours, the three logos (per-report overrides of the
+ * company profile) and the default PDF layout. Theme and display settings are kept in config.look.
  */
 export const StepDesign: React.FC<{ draft: ReportDraft; customDesigns: ReportDesign[]; onDesignsChanged: () => void }> = ({ draft, customDesigns, onDesignsChanged }) => {
   const cfg = draft.state.config;
@@ -46,12 +66,16 @@ export const StepDesign: React.FC<{ draft: ReportDraft; customDesigns: ReportDes
     return all.some(d => d.id === design.id) ? all : [...all, design];
   }, [custom, design]);
   /** Choose a design; a custom one is also copied into the config (kept if the design is deleted later). */
-  const choose = (d: ReportDesign) => draft.patch({ designId: d.id, designSnapshot: d.builtIn ? undefined : { ...d } });
+  const choose = (d: ReportDesign) =>
+    draft.patch({ designId: d.id, designSnapshot: d.builtIn ? undefined : { ...d }, ...(d.look ? { look: { ...(cfg.look || {}), ...d.look } } : {}) });
   const override = cfg.branding || {};
   const nOverrides = Object.keys(override).length;
   const base = resolveBranding(design, company);
   const effective = resolveBranding(design, company, override);
   const pdf = cfg.pdf || DEFAULT_REPORT_PDF;
+  // theme, header / footer, logo and text size: the report's own settings over the custom design's saved ones
+  const look = resolveLook(cfg.look, design, legacyTheme(cfg.designId || company?.defaultDesignId, effective));
+  const setLook = (p: ReportLook) => draft.patch({ look: { ...(cfg.look || {}), theme: look.theme, ...p } });
 
   const setOverride = <K extends keyof ReportBranding>(k: K, v: ReportBranding[K] | undefined) => {
     const next: Partial<ReportBranding> = { ...override };
@@ -73,11 +97,13 @@ export const StepDesign: React.FC<{ draft: ReportDraft; customDesigns: ReportDes
           }}
           brandingFor={d => resolveBranding(d, company, override)}
           columnsClassName="grid-cols-2 sm:grid-cols-3"
+          theme={look.theme}
         />
         <DesignActions
           idBase="rb-design"
           design={design}
           branding={effective}
+          look={look}
           custom={custom}
           canManage={can('reports', 'settings')}
           onCreated={d => {
@@ -93,6 +119,90 @@ export const StepDesign: React.FC<{ draft: ReportDraft; customDesigns: ReportDes
             choose(fallback);
           }}
         />
+      </Group>
+
+      <Group title="Theme">
+        <div className="grid grid-cols-1 gap-2" role="radiogroup" aria-label="Theme">
+          {REPORT_THEMES.map(t => {
+            const on = look.theme === t.id;
+            return (
+              <label key={t.id} className={`flex items-start gap-2 rounded-xl border px-3 py-2 cursor-pointer min-w-0 ${on ? 'border-blue-600 bg-blue-50' : 'border-slate-200 bg-white hover:bg-slate-50'}`} data-theme-option={t.id}>
+                <input type="radio" name="rb-theme" value={t.id} checked={on} onChange={() => setLook({ theme: t.id })} className="accent-blue-600 mt-0.5" />
+                <span className="min-w-0">
+                  <span className={`block text-xs font-semibold ${on ? 'text-blue-700' : 'text-slate-800'}`}>
+                    {t.label}
+                    {t.id === 'mix' && <span className="ml-1.5 text-[10px] font-bold uppercase text-slate-500">Default</span>}
+                  </span>
+                  <span className="block text-[11px] text-slate-500">{t.description}</span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      </Group>
+
+      <Group title="Header and footer">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <Switch id="rb-show-header" label="Page header" hint="Logo, report title and period at the top of each page." checked={look.showHeader} onChange={v => setLook({ showHeader: v })} />
+          <Switch
+            id="rb-show-footer"
+            label="Page footer"
+            hint="Agency name, confidentiality line and page numbers (in print)."
+            checked={look.showFooter}
+            onChange={v => setLook({ showFooter: v })}
+          />
+        </div>
+      </Group>
+
+      <Group title="Sizes">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1.5 min-w-0">
+            <div className="text-[11px] font-semibold text-slate-600" id="rb-logo-size-label">
+              Logo size
+            </div>
+            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-labelledby="rb-logo-size-label">
+              {(Object.keys(LOGO_SIZES) as ReportLogoSize[]).map(k => {
+                const z = LOGO_SIZES[k];
+                const on = look.logoSize === k;
+                return (
+                  <label key={k} className={choice(on)} title={`Cover ${z.cover} px, page header ${z.header} px`}>
+                    <input type="radio" name="rb-logo-size" value={k} checked={on} onChange={() => setLook({ logoSize: k })} className="accent-blue-600" />
+                    {z.label}
+                    <span className="font-normal text-slate-500">{z.cover} px</span>
+                  </label>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Cover and closing page {LOGO_SIZES[look.logoSize].cover} px high; page header {LOGO_SIZES[look.logoSize].header} px.
+            </p>
+          </div>
+          <div className="space-y-1.5 min-w-0">
+            <label htmlFor="rb-font-scale" className="block text-[11px] font-semibold text-slate-600">
+              Text size
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="rb-font-scale"
+                type="range"
+                min={FONT_SCALES[0]}
+                max={FONT_SCALES[FONT_SCALES.length - 1]}
+                step={5}
+                value={look.fontScale}
+                onChange={e => setLook({ fontScale: Number(e.target.value) })}
+                className="flex-1 min-w-0 accent-blue-600"
+                aria-valuetext={`${look.fontScale}%`}
+              />
+              <span className="text-xs font-bold text-slate-800 tabular-nums w-11 text-right" data-testid="rb-font-scale-value">
+                {look.fontScale}%
+              </span>
+              <button type="button" onClick={() => setLook({ fontScale: 100 })} disabled={look.fontScale === 100} className={smallBtn}>
+                Reset
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500">Scales every text in the report, on screen and in the PDF (90% to 125%).</p>
+          </div>
+        </div>
       </Group>
 
       <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 border border-slate-200 px-3 py-2">

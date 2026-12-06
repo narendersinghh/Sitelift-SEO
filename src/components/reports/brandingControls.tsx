@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Upload, X, AlertCircle, AlertTriangle, Check, Image as ImageIcon, RotateCcw } from 'lucide-react';
-import { CompanyProfile, ReportBranding, ReportDesign, ReportFont } from '../../types';
+import { CompanyProfile, ReportBranding, ReportDesign, ReportFont, ReportTheme } from '../../types';
 import { safeLogoUrl } from './reportShared';
-import { REPORT_FONTS, SurfaceLogo, SurfaceTone, coverDarkStart, coverLogoSurface, designPreviewSvg, isDarkHex, logoOnSurface, readableOn, reportPalette } from './themes';
+import { REPORT_FONTS, SurfaceLogo, SurfaceTone, designPreviewSvg, isDarkHex, logoOnSurface, pageTone, reportPalettes } from './themes';
 
 /* ------------------------------------------------------------------ */
 /* Shared form styles                                                  */
@@ -75,10 +75,8 @@ export interface LogoSwatchColors {
   text: string;
 }
 export const logoSwatchColors = (design: ReportDesign, branding: ReportBranding): LogoSwatchColors => {
-  const p = reportPalette(design, branding);
-  const cover = coverLogoSurface(design.coverLayout, p);
-  const dark = [cover, p.dark ? coverDarkStart(p) : '', p.primary].find(c => c && isDarkHex(c)) || '#0b0b0f';
-  return { light: p.dark ? '#ffffff' : p.bg, dark, accent: p.accent, text: p.dark ? '#0b0b0f' : p.heading };
+  const p = reportPalettes(design, branding);
+  return { light: p.light.bg, dark: p.dark.bg, accent: p.light.accent, text: p.light.heading };
 };
 
 /* ------------------------------------------------------------------ */
@@ -506,13 +504,15 @@ export const DesignPicker: React.FC<{
   name: string;
   /** Grid columns (default: 2, 3 from the sm breakpoint). */
   columnsClassName?: string;
-}> = ({ designs, value, onChange, brandingFor, name, columnsClassName = 'grid-cols-2 sm:grid-cols-3' }) => (
+  /** Theme the thumbnails are drawn in (default Mix: dark cover, light content). */
+  theme?: ReportTheme;
+}> = ({ designs, value, onChange, brandingFor, name, columnsClassName = 'grid-cols-2 sm:grid-cols-3', theme = 'mix' as ReportTheme }) => (
   <div role="radiogroup" aria-label={name} className={`grid gap-2 ${columnsClassName}`}>
     {designs.map(d => {
       const on = d.id === value;
       let thumb = '';
       try {
-        thumb = svgDataUrl(designPreviewSvg(d, brandingFor(d)));
+        thumb = svgDataUrl(designPreviewSvg(d, brandingFor(d), theme));
       } catch {
         thumb = '';
       }
@@ -548,9 +548,11 @@ export const DesignPicker: React.FC<{
 /* ------------------------------------------------------------------ */
 /* Mini cover preview                                                  */
 /* ------------------------------------------------------------------ */
-const isDarkColor = (hex: string) => HEX.test(hex) && isDarkHex(hex);
 
-/** A small sample of a report cover with the resolved design and branding (fonts, colours, logo variations). */
+/**
+ * A small sample of a report cover and the first content page with the resolved design, branding and theme
+ * (fonts, colours, logo variations). The cover is dark in the Mix and Dark themes, like the report.
+ */
 export const CoverPreview: React.FC<{
   design: ReportDesign;
   branding: ReportBranding;
@@ -558,92 +560,104 @@ export const CoverPreview: React.FC<{
   clientName?: string;
   title?: string;
   period?: string;
-}> = ({ design, branding, company, clientName = 'Client website', title = 'SEO Performance Report', period = 'Monthly report' }) => {
+  theme?: ReportTheme;
+}> = ({ design, branding, company, clientName = 'Client website', title = 'SEO Performance Report', period = 'Monthly report', theme = 'mix' as ReportTheme }) => {
   useReportFonts([branding.headingFont, branding.bodyFont]);
   const logos = { logoUrl: safeLogoUrl(branding.logoUrl) || safeLogoUrl(company.logoUrl), logoDarkUrl: branding.logoDarkUrl, logoIconUrl: branding.logoIconUrl };
-  const icon = safeLogoUrl(branding.logoIconUrl) || logos.logoUrl;
-  const banded = design.coverLayout === 'band' || design.coverLayout === 'full-bleed';
-  const split = design.coverLayout === 'split';
-  const centered = design.coverLayout === 'centered';
-  const bandDark = isDarkColor(branding.primaryColor);
-  const pageDark = !!design.dark || isDarkColor(branding.backgroundColor);
+  const pals = reportPalettes(design, branding);
+  const coverTone = pageTone(theme, 'cover');
+  const bodyTone = pageTone(theme, 'section');
+  const c = pals[coverTone];
+  const b = pals[bodyTone];
+  const layout = design.coverLayout;
+  const fullDark = layout === 'full-bleed' && coverTone === 'dark' && c.primaryDark;
+  const coverBg = fullDark ? c.primary : c.bg;
   const radius = Math.min(16, Math.max(0, design.radius || 0));
   const heading: React.CSSProperties = { fontFamily: fontCss(branding.headingFont) };
   const contact = [company.website, company.email, company.phone].map(s => (s || '').trim()).filter(Boolean);
   const logoEl = (tone: SurfaceTone) => {
     const l = logoOnSurface(logos, tone);
-    if (!l.src) return <span className="text-[11px] font-bold" style={heading}>{company.name || 'Company name'}</span>;
+    if (!l.src) return <span className="text-[11px] font-bold" style={{ ...heading, color: pals[tone].heading }}>{company.name || 'Company name'}</span>;
     const img = <img src={l.src} alt="" className={`${l.chip ? 'max-h-5 max-w-[100px]' : 'max-h-7 max-w-[120px]'} object-contain`} />;
     return l.chip ? <span className="inline-flex items-center bg-white rounded-md px-1.5 py-1 shadow-sm" data-logo-chip="">{img}</span> : img;
   };
+  const centered = layout === 'centered';
+  const split = layout === 'split';
+  const headInk = fullDark ? c.onPrimary : c.heading;
+  const subInk = fullDark ? c.onPrimary : c.muted;
 
   return (
     <div
       className="overflow-hidden border border-slate-200 shadow-xs text-left"
-      style={{ background: branding.backgroundColor, color: branding.textColor, fontFamily: fontCss(branding.bodyFont), borderRadius: radius + 4 }}
+      style={{ background: b.bg, color: b.text, fontFamily: fontCss(branding.bodyFont), borderRadius: radius + 4 }}
       data-testid="cover-preview"
+      data-theme={theme}
     >
-      <div className={split ? 'grid grid-cols-[38%_1fr]' : ''}>
-        {(banded || split) && (
-          <div
-            className={`${split ? 'p-3 flex flex-col justify-between min-h-[170px]' : design.coverLayout === 'full-bleed' ? 'p-4 pb-8' : 'px-4 py-3'}`}
-            style={{ background: branding.primaryColor, color: readableOn(branding.primaryColor) }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              {logoEl(bandDark ? 'dark' : 'light')}
-              {!split && (
-                <span className="text-[9px] font-bold rounded-full px-2 py-0.5 whitespace-nowrap shrink-0" style={{ background: branding.accentColor, color: readableOn(branding.accentColor) }}>
-                  {period}
-                </span>
-              )}
+      <div className={split ? 'grid grid-cols-[36%_1fr]' : ''} style={{ background: coverBg, color: c.text }} data-cover-tone={coverTone}>
+        {split && (
+          <div className="p-3 flex flex-col justify-between min-h-[150px]" style={{ background: c.primary, color: c.onPrimary }}>
+            <div className="text-[9px] font-bold uppercase tracking-widest opacity-80">Period</div>
+            <div className="text-[13px] font-bold leading-tight" style={heading}>
+              {period}
             </div>
-            {split && <div className="text-[9px] opacity-80 break-words">{contact[0] || ''}</div>}
+            <div className="text-[9px] opacity-80 break-words">{contact[0] || ''}</div>
           </div>
         )}
         <div className={`p-4 space-y-3 ${centered ? 'text-center' : ''}`}>
-          {!banded && !split && (
-            <div className={`flex items-center gap-2 ${centered ? 'justify-center' : 'justify-between'}`}>
-              {logoEl(pageDark ? 'dark' : 'light')}
-              {!centered && icon && <img src={icon} alt="" className="w-6 h-6 object-contain rounded" />}
+          <div className={`flex items-center gap-2 ${centered ? 'justify-center' : 'justify-between'}`}>
+            {logoEl(coverTone)}
+            {!centered && !split && (
+              <span className="text-[9px] font-bold rounded-full px-2 py-0.5 whitespace-nowrap shrink-0" style={{ background: c.accent, color: c.onAccent }}>
+                {period}
+              </span>
+            )}
+          </div>
+          <div className="pt-3">
+            <div className="text-[9px] font-bold uppercase tracking-widest" style={{ color: fullDark ? c.onPrimary : c.accentInk }}>
+              Monthly SEO report
             </div>
-          )}
-          <div>
-            <div className="text-[9px] font-bold uppercase tracking-widest" style={{ color: branding.accentColor }}>
-              {design.headingStyle === 'numbered' ? '01 ' : ''}Monthly SEO report
-            </div>
-            <div
-              className={`text-base font-bold leading-tight mt-1 ${design.headingStyle === 'caps' ? 'uppercase tracking-wide' : ''}`}
-              style={{ ...heading, color: pageDark ? branding.textColor : branding.primaryColor }}
-            >
+            <div className={`text-base font-bold leading-tight mt-1 ${design.headingStyle === 'caps' ? 'uppercase tracking-wide' : ''}`} style={{ ...heading, color: headInk }}>
               {title}
             </div>
-            {design.headingStyle === 'underline' && <div className={`h-0.5 w-10 mt-1 ${centered ? 'mx-auto' : ''}`} style={{ background: branding.accentColor }} />}
-            {design.headingStyle === 'bar' && <div className={`h-1 w-full mt-1.5 rounded-full`} style={{ background: branding.primaryColor, opacity: 0.25 }} />}
-            <div className="text-[11px] font-semibold mt-1 opacity-80">{clientName}</div>
+            <div className="text-[11px] font-semibold mt-1" style={{ color: subInk }}>
+              {clientName}
+            </div>
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
-            {['Sessions', 'Clicks', 'CTR'].map((k, i) => (
-              <div
-                key={k}
-                className="p-1.5"
-                style={{
-                  background: design.cardStyle === 'flat' ? 'transparent' : branding.surfaceColor,
-                  border: design.cardStyle === 'outline' ? `1px solid ${branding.primaryColor}33` : 'none',
-                  boxShadow: design.cardStyle === 'shadow' ? '0 1px 4px rgba(15,23,42,0.15)' : 'none',
-                  borderRadius: radius
-                }}
-              >
-                <div className="text-[8px] uppercase tracking-wider opacity-70 truncate">{k}</div>
-                <div className="text-[12px] font-bold" style={{ ...heading, color: i === 0 ? branding.primaryColor : branding.textColor }}>
-                  {['12.4k', '3,210', '2.8%'][i]}
-                </div>
+        </div>
+        {layout === 'band' && <div className="h-3" style={{ background: c.primary }} />}
+      </div>
+      <div className="p-3 space-y-2">
+        <div className="flex items-center gap-1.5">
+          <span className="text-[9px] font-bold" style={{ color: b.primaryInk }}>
+            01
+          </span>
+          <span className="text-[12px] font-bold" style={{ ...heading, color: b.heading }}>
+            Executive summary
+          </span>
+        </div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {['Sessions', 'Clicks', 'CTR'].map((k, i) => (
+            <div
+              key={k}
+              className="p-1.5"
+              style={{
+                background: design.cardStyle === 'filled' ? (i === 0 ? b.accent : b.primary) : design.cardStyle === 'flat' ? b.surface2 : b.surface,
+                color: design.cardStyle === 'filled' ? (i === 0 ? b.onAccent : b.onPrimary) : b.text,
+                border: design.cardStyle === 'outline' ? `1px solid ${b.border}` : 'none',
+                boxShadow: design.cardStyle === 'shadow' ? '0 1px 4px rgba(15,23,42,0.15)' : 'none',
+                borderRadius: radius
+              }}
+            >
+              <div className="text-[8px] uppercase tracking-wider opacity-80 truncate">{k}</div>
+              <div className="text-[12px] font-bold" style={heading}>
+                {['12.4k', '3,210', '2.8%'][i]}
               </div>
-            ))}
-          </div>
-          <div className={`text-[9px] opacity-70 pt-2 border-t ${centered ? '' : 'flex justify-between gap-2'}`} style={{ borderColor: `${branding.textColor}22` }}>
-            <span className="truncate block">Prepared by {[company.preparedBy, company.name].filter(Boolean).join(', ') || 'n/a'}</span>
-            {!centered && <span className="whitespace-nowrap shrink-0">{design.name}</span>}
-          </div>
+            </div>
+          ))}
+        </div>
+        <div className={`text-[9px] pt-2 border-t ${centered ? '' : 'flex justify-between gap-2'}`} style={{ borderColor: b.border, color: b.muted }}>
+          <span className="truncate block">Prepared by {[company.preparedBy, company.name].filter(Boolean).join(', ') || 'n/a'}</span>
+          {!centered && <span className="whitespace-nowrap shrink-0">{design.name}</span>}
         </div>
       </div>
     </div>
