@@ -22,6 +22,9 @@ export const TAB_TO_SLUG: Record<AppTab, string> = {
   settings: 'settings',
   code_package: 'code-package',
   installer: 'installer',
+  audit: 'site-audit',
+  competitors: 'competitors',
+  market: 'market',
 };
 
 export const SLUG_TO_TAB: Record<string, AppTab> = {
@@ -54,6 +57,10 @@ export const SLUG_TO_TAB: Record<string, AppTab> = {
   'code-package': 'settings',
   'code_package': 'settings',
   installer: 'settings',
+  'site-audit': 'audit',
+  audit: 'audit',
+  competitors: 'competitors',
+  market: 'market',
 };
 
 /**

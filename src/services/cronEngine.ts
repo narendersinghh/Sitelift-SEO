@@ -7,6 +7,7 @@ import { currentMonth, prevMonth, today } from '../utils/dates';
 import { generateReportSnapshot } from './reportGenerator';
 import { syncWebsiteGoogleData, googleApi, GoogleStatus } from './google';
 import { checkKeywordRanks } from './rankTracker';
+import { isModuleEnabled } from './modules';
 
 export interface CronExecutionResult {
   success: boolean;
@@ -158,7 +159,7 @@ export async function runCronJobs(
         }
       }
 
-      if (!serverHandlesData && (taskType === 'all' || taskType === 'keyword_tracking')) {
+      if (!serverHandlesData && isModuleEnabled('keywords') && (taskType === 'all' || taskType === 'keyword_tracking')) {
         const cadence = site.rankTrackingCadence || 'weekly';
         const keywords = storage.getKeywords(site.id).filter(k => k.status === 'active');
         const lastTracked = keywords.map(k => k.lastTrackedAt).filter(Boolean).sort()[0] as string | undefined;
@@ -175,12 +176,12 @@ export async function runCronJobs(
 
       if (taskType === 'all' || taskType === 'activity_gen') {
         // Insights dedupe by a stable key (type + page/query + month), so re-running is safe.
-        runInsightEngine(site.id);
+        if (isModuleEnabled('insights') || isModuleEnabled('activities')) runInsightEngine(site.id);
         // Activity planning (may call a paid AI model) runs at most once per site per month,
         // unless the activity_gen task is requested explicitly.
         const month = currentMonth();
         const explicit = taskType === 'activity_gen';
-        if (explicit || !hasGeneratedActivitiesForMonth(site.id, month)) {
+        if (isModuleEnabled('activities') && (explicit || !hasGeneratedActivitiesForMonth(site.id, month))) {
           try {
             await generateMonthlyActivities(site.id, month, { oncePerMonth: !explicit });
             tasksRun.push(`Insights & activity planning ${month} (${site.name})`);
@@ -192,7 +193,7 @@ export async function runCronJobs(
         }
       }
 
-      if (taskType === 'all' || taskType === 'report_gen') {
+      if (isModuleEnabled('reports') && (taskType === 'all' || taskType === 'report_gen')) {
         const month = prevMonth();
         if (!storage.getMonthlyReports(site.id).some(r => r.month === month)) {
           // Don't create an empty report for a site without any GA4 / Search Console data that month.

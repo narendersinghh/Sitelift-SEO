@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { ModulesSettings } from './settings/ModulesSettings';
 import {
   Settings,
   Shield,
@@ -35,7 +36,8 @@ import {
   X,
   Play,
   Zap,
-  Building2
+  Building2,
+  Blocks
 } from 'lucide-react';
 import { AppSettings, AiSettings, SerpProvider, CompanyProfile } from '../types';
 import { storage } from '../services/storage';
@@ -52,13 +54,13 @@ interface SettingsViewProps {
   onRefresh: () => void;
 }
 
-type TabType = 'google' | 'company' | 'ai' | 'automation' | 'retention' | 'maintenance';
+type TabType = 'google' | 'modules' | 'company' | 'ai' | 'automation' | 'retention' | 'maintenance';
 
 /** `#/settings?section=company` (or `ai`, `retention`) opens that tab directly (used by the Reports page). */
 const initialSettingsTab = (): TabType => {
   const q = new URLSearchParams((window.location.hash.split('?')[1] || '') as string);
   const s = q.get('section');
-  return s === 'company' || s === 'ai' || s === 'retention' ? s : 'google';
+  return s === 'company' || s === 'ai' || s === 'retention' || s === 'modules' ? s : 'google';
 };
 
 /** Allowed retention window for every data type (days). */
@@ -231,7 +233,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
       defaultRetentionDaysRankSnapshots: Number(rankSnapshotDays),
       defaultRetentionDaysSyncLogs: Number(syncLogsDays),
       storeRawApiResponses,
-      aiSettings: updatedAiSettings
+      aiSettings: updatedAiSettings,
+      modules: storage.getSettings().modules
     };
 
     storage.saveSettings(updated);
@@ -333,6 +336,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
         onChange={setActiveTab}
         tabs={[
           { id: 'google', label: 'Google & Search APIs', icon: Globe },
+          { id: 'modules', label: 'Modules', icon: Blocks },
           { id: 'company', label: 'Company', icon: Building2 },
           { id: 'ai', label: 'AI Intelligence', icon: Bot },
           { id: 'automation', label: 'Cron & Automation', icon: Clock },
@@ -790,6 +794,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
       )}
 
       {/* COMPANY / AGENCY PROFILE (used on reports) */}
+      {activeTab === 'modules' && <ModulesSettings />}
+
       {activeTab === 'company' && <CompanyProfileSettings value={company} onChange={setCompany} />}
 
       {/* TAB 4: STORAGE & RETENTION */}

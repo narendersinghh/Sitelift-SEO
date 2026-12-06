@@ -31,7 +31,9 @@ function norm_host(string $u): string
 
 /**
  * Run one Google search with the configured provider.
- * Returns ['organic' => [[position, url, title], ...]] or ['error' => message].
+ * Returns ['organic' => [[position, url, title], ...], 'paa' => [question, ...], 'related' => [query, ...],
+ * 'features' => [name, ...], 'snippetUrl' => ?string] or ['error' => message].
+ * Feature names: featured_snippet, people_also_ask, local_pack, top_stories, videos, images, knowledge_graph, ai_overview, shopping.
  */
 function serp_search(array $cfg, string $q, string $country, string $lang, string $device): array
 {
@@ -44,6 +46,7 @@ function serp_search(array $cfg, string $q, string $country, string $lang, strin
         return ['error' => 'No API key saved for this rank tracking provider. Add it in Settings → Rank Tracking.'];
     }
     $organic = [];
+    $j = [];
     if ($p === 'serper') {
         [$st, $j] = http_request('POST', 'https://google.serper.dev/search', ['X-API-KEY' => $cfg['apiKey'], 'Content-Type' => 'application/json'], ['q' => $q, 'gl' => $country, 'hl' => $lang, 'num' => $num], 60);
         if ($st !== 200) {
@@ -91,7 +94,51 @@ function serp_search(array $cfg, string $q, string $country, string $lang, strin
     } else {
         return ['error' => 'Choose a live rank tracking provider (Serper, SerpApi, DataForSEO or Bright Data) in Settings → Rank Tracking.'];
     }
-    return ['organic' => $organic];
+    return ['organic' => $organic] + serp_extras($p, is_array($j) ? $j : []);
+}
+
+/** People-also-ask questions, related searches and SERP features from a provider's raw JSON. */
+function serp_extras(string $p, array $j): array
+{
+    $paa = [];
+    $related = [];
+    $f = [];
+    $snippet = null;
+    $txt = fn($v) => is_string($v) ? trim($v) : '';
+    if ($p === 'serper') {
+        foreach (($j['peopleAlsoAsk'] ?? []) as $x) { $paa[] = $txt($x['question'] ?? ''); }
+        foreach (($j['relatedSearches'] ?? []) as $x) { $related[] = $txt($x['query'] ?? ''); }
+        if (!empty($j['answerBox'])) { $f[] = 'featured_snippet'; $snippet = $j['answerBox']['link'] ?? null; }
+        $map = ['places' => 'local_pack', 'topStories' => 'top_stories', 'videos' => 'videos', 'images' => 'images', 'knowledgeGraph' => 'knowledge_graph', 'shopping' => 'shopping'];
+    } elseif ($p === 'serpapi') {
+        foreach (($j['related_questions'] ?? []) as $x) { $paa[] = $txt($x['question'] ?? ''); }
+        foreach (($j['related_searches'] ?? []) as $x) { $related[] = $txt($x['query'] ?? ''); }
+        if (!empty($j['answer_box'])) { $f[] = 'featured_snippet'; $snippet = $j['answer_box']['link'] ?? null; }
+        $map = ['local_results' => 'local_pack', 'top_stories' => 'top_stories', 'inline_videos' => 'videos', 'inline_images' => 'images', 'knowledge_graph' => 'knowledge_graph', 'ai_overview' => 'ai_overview', 'shopping_results' => 'shopping'];
+    } elseif ($p === 'dataforseo') {
+        $types = ['local_pack' => 'local_pack', 'map' => 'local_pack', 'top_stories' => 'top_stories', 'video' => 'videos', 'images' => 'images', 'knowledge_graph' => 'knowledge_graph', 'ai_overview' => 'ai_overview', 'shopping' => 'shopping', 'popular_products' => 'shopping'];
+        foreach (($j['tasks'][0]['result'][0]['items'] ?? []) as $it) {
+            $t = (string) ($it['type'] ?? '');
+            if ($t === 'people_also_ask') { foreach (($it['items'] ?? []) as $x) { $paa[] = $txt($x['title'] ?? ''); } }
+            elseif ($t === 'related_searches') { foreach (($it['items'] ?? []) as $x) { $related[] = $txt(is_string($x) ? $x : ($x['title'] ?? '')); } }
+            elseif ($t === 'featured_snippet') { $f[] = 'featured_snippet'; $snippet = $snippet ?? ($it['url'] ?? null); }
+            elseif (isset($types[$t])) { $f[] = $types[$t]; }
+        }
+        $map = [];
+    } elseif ($p === 'brightdata') {
+        foreach (($j['people_also_ask'] ?? []) as $x) { $paa[] = $txt($x['question'] ?? ''); }
+        foreach (($j['related'] ?? []) as $x) { $related[] = $txt($x['text'] ?? ($x['query'] ?? '')); }
+        if (!empty($j['snippet'])) { $f[] = 'featured_snippet'; $snippet = $j['snippet']['link'] ?? null; }
+        $map = ['snack_pack' => 'local_pack', 'top_stories' => 'top_stories', 'videos' => 'videos', 'images' => 'images', 'knowledge' => 'knowledge_graph', 'ai_overview' => 'ai_overview', 'shopping' => 'shopping'];
+    } else {
+        $map = [];
+    }
+    foreach ($map as $k => $name) {
+        if (!empty($j[$k])) { $f[] = $name; }
+    }
+    $paa = array_values(array_unique(array_filter($paa)));
+    if ($paa) { $f[] = 'people_also_ask'; }
+    return ['paa' => $paa, 'related' => array_values(array_unique(array_filter($related))), 'features' => array_values(array_unique($f)), 'snippetUrl' => is_string($snippet) ? $snippet : null];
 }
 
 function serp_test(array $b): void

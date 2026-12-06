@@ -19,10 +19,14 @@ import {
   ChevronLeft,
   ChevronRight,
   LogOut,
-  X
+  X,
+  ClipboardCheck,
+  Swords,
+  Telescope
 } from 'lucide-react';
 import { Website } from '../types';
 import { isFullAdmin } from '../services/permissions';
+import { isTabEnabled } from '../services/modules';
 import { storage } from '../services/storage';
 import { LogoMark, Wordmark } from './ui/Logo';
 import type { AppTab } from '../utils/router';
@@ -119,6 +123,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
       ]
     },
     {
+      title: 'Research & Audits',
+      items: [
+        { id: 'audit', label: 'Site Audit', icon: ClipboardCheck, iconColor: 'text-lime-400', iconBg: 'bg-lime-500/10 group-hover:bg-lime-500/20' },
+        { id: 'competitors', label: 'Competitors', icon: Swords, iconColor: 'text-red-400', iconBg: 'bg-red-500/10 group-hover:bg-red-500/20' },
+        { id: 'market', label: 'Market Analysis', icon: Telescope, iconColor: 'text-fuchsia-400', iconBg: 'bg-fuchsia-500/10 group-hover:bg-fuchsia-500/20' }
+      ]
+    },
+    {
       title: 'Planning & Reporting',
       items: [
         {
@@ -200,6 +212,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   ];
 
+  const [, setModulesVersion] = React.useState(0);
+  React.useEffect(() => { const f = () => setModulesVersion(v => v + 1); window.addEventListener('sitelift:modules', f); return () => window.removeEventListener('sitelift:modules', f) }, []);
+  const visibleGroups = navGroups.map(g => ({ ...g, items: g.items.filter(item => isTabEnabled(item.id) && (item.id !== 'deployment' || isFullAdmin())) })).filter(g => g.items.length > 0);
+
   const handleItemClick = (id: AppTab) => {
     onSelectTab(id);
     onCloseMobile();
@@ -250,7 +266,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Nav Groups Menu - Dark Scrollbar */}
       <div className="flex-1 overflow-y-auto px-3 py-3 space-y-5 dark-sidebar-scrollbar">
-        {navGroups.map((group, gIdx) => (
+        {visibleGroups.map((group, gIdx) => (
           <div key={gIdx} className="space-y-1.5">
             {!isCollapsed && (
               <div className="px-3 text-xs font-bold text-slate-400 uppercase tracking-wider mb-1.5">
@@ -259,7 +275,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
 
             <div className="space-y-1">
-              {group.items.filter(item => item.id !== 'deployment' || isFullAdmin()).map(item => {
+              {group.items.map(item => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
 

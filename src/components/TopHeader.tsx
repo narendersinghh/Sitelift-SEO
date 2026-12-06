@@ -108,6 +108,21 @@ const TAB_METADATA: Record<AppTab, { title: string; subtitle: string; category: 
     title: 'Web Installer Wizard',
     subtitle: 'Step-by-step shared hosting environment verification and database bootstrap',
     category: 'Setup & Admin'
+  },
+  audit: {
+    title: 'Site Audit',
+    subtitle: 'Crawl-based technical, on-page, indexing and performance checks',
+    category: 'Research & Audits'
+  },
+  competitors: {
+    title: 'Competitor Analysis',
+    subtitle: 'Search competitors, share of voice, keyword gaps and page comparisons',
+    category: 'Research & Audits'
+  },
+  market: {
+    title: 'Market Analysis',
+    subtitle: 'Search demand, seasonality, questions and topic opportunities',
+    category: 'Research & Audits'
   }
 };
 

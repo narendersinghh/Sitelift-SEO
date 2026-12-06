@@ -353,7 +353,7 @@ function cron_run(array $opts): array
             $id = (string) $site['id'];
             $known[$id] = true;
             $b = is_array($book[$id] ?? null) ? $book[$id] : [];
-            foreach (['cron_task_google', 'cron_task_ranks'] as $task) {
+            foreach (cron_site_tasks() as $task => $label) {
                 if (cron_time_left($ctx) < 25) {
                     $ctx['deferred']++;
                     continue;
@@ -362,7 +362,7 @@ function cron_run(array $opts): array
                     $task($site, $b, $ctx);
                 } catch (Throwable $e) {
                     error_log('Sitelift cron: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
-                    $ctx['errors'][] = ($task === 'cron_task_google' ? 'Google data sync' : 'Keyword rank check') . ' (' . ($site['name'] ?? $id) . '): ' . $e->getMessage();
+                    $ctx['errors'][] = $label . ' (' . ($site['name'] ?? $id) . '): ' . $e->getMessage();
                     $ctx['failed']++;
                 }
             }
@@ -581,6 +581,25 @@ function cron_task_google(array $site, array &$b, array &$ctx): void
 /* ----------------------------- Rank checks ----------------------------- */
 
 /** Keyword rank checks on the website's cadence. Port of the keyword part of cronEngine + rankTracker.ts. */
+/**
+ * Per-site scheduled tasks, in run order: function => [label, module id or null for always on].
+ * Tasks of modules switched off in Settings > Modules are skipped.
+ */
+function cron_site_tasks(): array
+{
+    $all = [
+        'cron_task_google' => ['Google data sync', null],
+        'cron_task_ranks' => ['Keyword rank check', 'keywords'],
+    ];
+    $out = [];
+    foreach ($all as $fn => [$label, $module]) {
+        if (function_exists($fn) && ($module === null || module_enabled($module))) {
+            $out[$fn] = $label;
+        }
+    }
+    return $out;
+}
+
 function cron_task_ranks(array $site, array &$b, array &$ctx): void
 {
     $id = (string) $site['id'];
