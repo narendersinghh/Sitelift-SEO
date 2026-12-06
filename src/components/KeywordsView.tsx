@@ -32,6 +32,7 @@ import { ALL_COUNTRIES, ALL_TIMEZONES } from '../data/geoConstants';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs } from './ui/CapsuleTabs';
 import { can } from '../services/permissions';
+import { integrationsApi, IntegrationsStatus, lookupAllVolumes, toKeywordVolume, fmtVolume, NOT_CONNECTED_HINT } from '../services/integrationsApi';
 
 /** Case- and whitespace-insensitive keyword text. */
 const normKeyword = (k: string) => k.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -161,6 +162,67 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       else next.add(id);
       return next;
     });
+  };
+
+  // Search volume (Settings > Integrations): Google Ads, else Bing Webmaster.
+  const [integ, setInteg] = useState<IntegrationsStatus | null>(null);
+  const [volBusy, setVolBusy] = useState('');
+  const [volMsg, setVolMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const load = (fresh = false) => integrationsApi.status(fresh).then(s => { if (live) setInteg(s); }).catch(() => {});
+    load();
+    const f = () => load(true);
+    window.addEventListener('sitelift:integrations', f);
+    return () => { live = false; window.removeEventListener('sitelift:integrations', f); };
+  }, []);
+  const volumeConnected = !!integ && integ.volumeSource !== 'none';
+  const showVolume = volumeConnected || keywords.some(k => k.volume);
+
+  const handleGetVolumes = async () => {
+    const list = storage.getKeywords(website.id).filter(k => k.status !== 'archived');
+    if (!list.length) return;
+    const groups = new Map<string, Keyword[]>();
+    list.forEach(k => {
+      const key = `${(k.country || 'IN').toUpperCase()}|${k.language || 'en'}`;
+      groups.set(key, [...(groups.get(key) || []), k]);
+    });
+    setVolMsg(null);
+    let done = 0;
+    let found = 0;
+    const errors: string[] = [];
+    let label = '';
+    for (const [key, kws] of groups) {
+      const [country, language] = key.split('|');
+      for (let i = 0; i < kws.length; i += 1000) {
+        const part = kws.slice(i, i + 1000);
+        setVolBusy(`${done}/${list.length}`);
+        try {
+          const res = await lookupAllVolumes(part.map(k => k.keyword), country, language, rows => setVolBusy(`${done + rows.length}/${list.length}`));
+          label = res.label || label;
+          const byText = new Map(res.rows.map(r => [normKeyword(r.keyword), r]));
+          part.forEach(k => {
+            const r = byText.get(normKeyword(k.keyword));
+            const v = r ? toKeywordVolume(r, res) : null;
+            if (v) {
+              storage.saveKeyword({ ...storage.getKeywords(website.id).find(x => x.id === k.id) || k, volume: v });
+              found++;
+            }
+          });
+          if (res.error) errors.push(res.error);
+        } catch (e: any) {
+          errors.push(e?.message || 'Could not get volumes.');
+        }
+        done += part.length;
+        if (errors.length) break;
+      }
+      if (errors.length) break;
+    }
+    setKeywords(storage.getKeywords(website.id));
+    setVolBusy('');
+    setVolMsg(errors.length
+      ? { ok: false, text: `${found ? `Saved volumes for ${found} keywords. ` : ''}${errors[0]}` }
+      : { ok: true, text: `Saved volumes for ${found} of ${list.length} keywords. ${label || 'n/a'}.` });
   };
 
   const showToast = (msg: string) => {
@@ -458,6 +520,18 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
             <span>CSV Import</span>
           </button>
 
+          {volumeConnected && (
+          <button
+            onClick={handleGetVolumes}
+            disabled={!!volBusy || keywords.length === 0}
+            className="flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-xl text-xs font-bold shadow-xs transition-all disabled:opacity-50"
+            title={`Monthly search volume for every tracked keyword. ${integ?.volumeLabel || ''}`}
+          >
+            <BarChart3 className={`w-3.5 h-3.5 text-[#101ec5] ${volBusy ? 'animate-pulse' : ''}`} />
+            <span>{volBusy ? `Getting volumes (${volBusy})...` : 'Get volumes'}</span>
+          </button>
+          )}
+
           <button
             onClick={() => {
               setNewKeyword('');
@@ -477,6 +551,8 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
         ) : (
           <p className="text-[11px] text-slate-500">View only: your access level cannot change keywords.</p>
         )}
+        {canEdit && integ && !volumeConnected && <p className="text-[11px] text-slate-500">Search volume: {NOT_CONNECTED_HINT}.</p>}
+        {volMsg && <p role="status" className={`text-[11px] font-semibold break-words ${volMsg.ok ? 'text-emerald-700' : 'text-rose-700'}`}>{volMsg.text}</p>}
       </div>
 
       {rankCheckMessage && (
@@ -745,6 +821,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                   )}
                   <th className={th}>Keyword</th>
                   <th className={th + ' text-right'} title="Current Google position, change since the last check and best position">Rank</th>
+                  {showVolume && <th className={th + ' text-right hidden sm:table-cell'} title={integ?.volumeLabel || 'Monthly searches'}>Volume</th>}
                   <th className={th + ' hidden md:table-cell'}>Market</th>
                   <th className={th + ' w-20'}><span className="sr-only">Actions</span></th>
                 </tr>
@@ -780,6 +857,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                           <span className="shrink-0">{kw.category}</span>
                           <span className={`truncate ${keywordPageUrl(kw) ? 'font-mono' : 'italic'}`} title={kw.rankedUrl ? `Ranking page: ${kw.rankedUrl}` : kw.targetUrl ? `Target page: ${kw.targetUrl}` : `Any page on ${website.domain}`}>{keywordPageLabel(kw)}</span>
                           {rankingOtherPage(kw) && <span className="whitespace-nowrap shrink-0 text-[9px] px-1.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold" title={`Target page: ${kw.targetUrl}`}>not target page</span>}
+                          {showVolume && kw.volume && <span className="sm:hidden whitespace-nowrap shrink-0 font-semibold text-slate-600" title={kw.volume.label}>{fmtVolume(kw.volume.value)}/mo</span>}
                         </div>
                       </td>
                       <td className={td}>
@@ -800,6 +878,11 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                           </div>
                         )}
                       </td>
+                      {showVolume && (
+                        <td className={td + ' hidden sm:table-cell text-right whitespace-nowrap'} title={kw.volume ? `${kw.volume.label}. ${kw.volume.country}, ${kw.volume.language}, ${new Date(kw.volume.fetchedAt).toLocaleDateString()}` : 'n/a: press Get volumes'}>
+                          <span className={`font-mono text-xs ${kw.volume && kw.volume.value !== null ? 'font-bold text-slate-800' : 'text-slate-400'}`}>{fmtVolume(kw.volume?.value)}</span>
+                        </td>
+                      )}
                       <td className={td + ' hidden md:table-cell whitespace-nowrap'}>
                         <span className="inline-flex items-center gap-1 text-[11px] text-slate-600" title={`${kw.device === 'desktop' ? 'Desktop' : 'Mobile'} · ${getCountryName(kw.country)}`}>
                           {kw.device === 'desktop' ? <Monitor className="w-3.5 h-3.5 text-slate-400" /> : <Smartphone className="w-3.5 h-3.5 text-slate-400" />}

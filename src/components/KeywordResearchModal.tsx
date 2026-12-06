@@ -32,6 +32,7 @@ import { today, addDays, currentMonth, dataEndDate } from '../utils/dates';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs, capsuleTabPanelProps } from './ui/CapsuleTabs';
 import { can } from '../services/permissions';
+import { KeywordDemandPanel } from './integrations/KeywordDemandPanel';
 
 interface KeywordResearchModalProps {
   keyword: Keyword | null;
@@ -411,6 +412,9 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                   {diagnosisNarrative}
                 </p>
               </div>
+
+              {/* Search volume, suggestions, Trends and Wikipedia from Settings > Integrations */}
+              <KeywordDemandPanel keyword={keyword} />
 
               {/* SERP Features Present */}
               <div className="p-5 bg-white border border-slate-200 rounded-2xl space-y-3 shadow-xs">

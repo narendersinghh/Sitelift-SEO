@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { ModulesSettings } from './settings/ModulesSettings';
+import { IntegrationsSettings } from './settings/IntegrationsSettings';
 import {
   Settings,
   Shield,
@@ -37,7 +38,8 @@ import {
   Play,
   Zap,
   Building2,
-  Blocks
+  Blocks,
+  Plug
 } from 'lucide-react';
 import { AppSettings, AiSettings, SerpProvider, CompanyProfile } from '../types';
 import { storage } from '../services/storage';
@@ -54,13 +56,13 @@ interface SettingsViewProps {
   onRefresh: () => void;
 }
 
-type TabType = 'google' | 'modules' | 'company' | 'ai' | 'automation' | 'retention' | 'maintenance';
+type TabType = 'google' | 'integrations' | 'modules' | 'company' | 'ai' | 'automation' | 'retention' | 'maintenance';
 
 /** `#/settings?section=company` (or `ai`, `retention`) opens that tab directly (used by the Reports page). */
 const initialSettingsTab = (): TabType => {
   const q = new URLSearchParams((window.location.hash.split('?')[1] || '') as string);
   const s = q.get('section');
-  return s === 'company' || s === 'ai' || s === 'retention' || s === 'modules' ? s : 'google';
+  return s === 'company' || s === 'ai' || s === 'retention' || s === 'modules' || s === 'integrations' ? s : 'google';
 };
 
 /** Allowed retention window for every data type (days). */
@@ -341,6 +343,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
         onChange={setActiveTab}
         tabs={[
           { id: 'google', label: 'Google & Search APIs', icon: Globe },
+          { id: 'integrations', label: 'Integrations', icon: Plug },
           { id: 'modules', label: 'Modules', icon: Blocks },
           { id: 'company', label: 'Company', icon: Building2 },
           { id: 'ai', label: 'AI Intelligence', icon: Bot },
@@ -813,6 +816,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
 
       {/* COMPANY / AGENCY PROFILE (used on reports) */}
       {activeTab === 'modules' && <ModulesSettings />}
+      {activeTab === 'integrations' && <IntegrationsSettings />}
 
       {activeTab === 'company' && <CompanyProfileSettings value={company} onChange={setCompany} />}
 
