@@ -9,8 +9,9 @@ import { shortDate } from '../reportStatus';
 import { inputCls, labelCls } from '../brandingControls';
 import { Callout, btn } from '../reportUi';
 import { ReportDraft } from './useReportDraft';
+import { BusinessCard } from './BusinessCard';
 
-/** Step 1: month, company profile and cover text. */
+/** Step 1: month, company profile, the project's business profile and cover text. */
 export const StepSetup: React.FC<{
   draft: ReportDraft;
   website: Website;
@@ -111,6 +112,8 @@ export const StepSetup: React.FC<{
           </a>
         </p>
       </div>
+
+      <BusinessCard draft={draft} website={website} />
 
       <div className="space-y-1.5">
         <label htmlFor="rb-title" className={labelCls}>

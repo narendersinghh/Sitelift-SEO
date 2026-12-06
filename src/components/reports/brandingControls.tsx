@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Upload, X, AlertCircle, Check, Image as ImageIcon, RotateCcw } from 'lucide-react';
+import { Upload, X, AlertCircle, AlertTriangle, Check, Image as ImageIcon, RotateCcw } from 'lucide-react';
 import { CompanyProfile, ReportBranding, ReportDesign, ReportFont } from '../../types';
 import { safeLogoUrl } from './reportShared';
-import { REPORT_FONTS, designPreviewSvg, isDarkHex, readableOn } from './themes';
+import { REPORT_FONTS, SurfaceLogo, SurfaceTone, coverDarkStart, coverLogoSurface, designPreviewSvg, isDarkHex, logoOnSurface, readableOn, reportPalette } from './themes';
 
 /* ------------------------------------------------------------------ */
 /* Shared form styles                                                  */
@@ -67,48 +67,231 @@ export const logoFileToDataUrl = async (file: File, square = false): Promise<str
 /** Background of the "on dark" logo preview: the brand colour when it is dark, else near-black. */
 export const darkSwatch = (primary?: string) => (primary && HEX.test(primary) && isDarkHex(primary) ? primary : '#0b0b0f');
 
-const Swatch: React.FC<{ bg: string; caption: string; src: string; faded: boolean; square?: boolean }> = ({ bg, caption, src, faded, square }) => (
-  <figure className="min-w-0 m-0">
-    <div
-      className="h-14 rounded-lg border border-slate-200 flex items-center justify-center overflow-hidden px-2"
-      style={{ background: bg }}
-      data-swatch={caption.toLowerCase()}
-    >
-      {src ? (
-        <img src={src} alt="" className={`${square ? 'h-8 w-8' : 'max-h-9 max-w-full'} object-contain ${faded ? 'opacity-40' : ''}`} />
-      ) : (
-        <ImageIcon className={`w-4 h-4 ${readableOn(bg) === '#ffffff' ? 'text-white/50' : 'text-slate-400'}`} aria-hidden="true" />
-      )}
-    </div>
-    <figcaption className="text-[10px] text-slate-500 mt-1">{caption}</figcaption>
-  </figure>
-);
+/** Colours of the logo previews, taken from a design and its branding: a light page and a dark cover. */
+export interface LogoSwatchColors {
+  light: string;
+  dark: string;
+  accent: string;
+  text: string;
+}
+export const logoSwatchColors = (design: ReportDesign, branding: ReportBranding): LogoSwatchColors => {
+  const p = reportPalette(design, branding);
+  const cover = coverLogoSurface(design.coverLayout, p);
+  const dark = [cover, p.dark ? coverDarkStart(p) : '', p.primary].find(c => c && isDarkHex(c)) || '#0b0b0f';
+  return { light: p.dark ? '#ffffff' : p.bg, dark, accent: p.accent, text: p.dark ? '#0b0b0f' : p.heading };
+};
+
+/* ------------------------------------------------------------------ */
+/* Logo brightness check                                               */
+/* ------------------------------------------------------------------ */
+export type LogoTone = 'light' | 'dark';
+const toneCache = new Map<string, LogoTone | null>();
 
 /**
- * One logo slot: preview on a light and a dark swatch, then a URL field with Upload and Remove.
- * `value` empty = not set; `fallback` is what is used instead (shown faded, with `fallbackLabel`).
+ * Average brightness of the visible pixels of a logo: 'light', 'dark', or null when it is mixed, has a solid
+ * background (readable anywhere), or cannot be read. Only same-origin, data: and CORS-allowed images can be
+ * read; anything else is skipped silently (null).
+ */
+export const measureLogoTone = (src: string): Promise<LogoTone | null> => {
+  if (toneCache.has(src)) return Promise.resolve(toneCache.get(src) ?? null);
+  return new Promise(resolve => {
+    const done = (t: LogoTone | null) => {
+      toneCache.set(src, t);
+      resolve(t);
+    };
+    const img = new Image();
+    if (!src.startsWith('data:')) img.crossOrigin = 'anonymous';
+    img.onerror = () => done(null);
+    img.onload = () => {
+      try {
+        const nw = img.naturalWidth || 64;
+        const nh = img.naturalHeight || 64;
+        const w = 96;
+        const h = Math.max(1, Math.min(384, Math.round((w * nh) / nw)));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return done(null);
+        ctx.drawImage(img, 0, 0, w, h);
+        const d = ctx.getImageData(0, 0, w, h).data; // throws on a cross-origin (tainted) canvas
+        let sum = 0;
+        let weight = 0;
+        let opaque = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          const a = d[i + 3] / 255;
+          if (a < 0.1) continue;
+          if (a > 0.9) opaque++;
+          sum += ((0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255) * a;
+          weight += a;
+        }
+        const n = w * h;
+        if (weight < n * 0.01 || opaque > n * 0.92) return done(null);
+        const avg = sum / weight;
+        done(avg >= 0.78 ? 'light' : avg <= 0.3 ? 'dark' : null);
+      } catch {
+        done(null);
+      }
+    };
+    img.src = src;
+  });
+};
+
+/** Brightness of a logo (see measureLogoTone); null while it is measured or when it cannot be read. */
+export const useLogoTone = (src: string) => {
+  const [res, setRes] = useState<{ src: string; tone: LogoTone | null }>({ src: '', tone: null });
+  useEffect(() => {
+    if (!src) return;
+    let live = true;
+    void measureLogoTone(src).then(tone => live && setRes({ src, tone }));
+    return () => {
+      live = false;
+    };
+  }, [src]);
+  return res.src === src ? res.tone : null;
+};
+
+/* ------------------------------------------------------------------ */
+/* Logo fields                                                         */
+/* ------------------------------------------------------------------ */
+export type LogoKind = 'light' | 'dark' | 'icon';
+export const LOGO_LABELS: Record<LogoKind, { label: string; hint: string }> = {
+  light: { label: 'Logo for light backgrounds', hint: 'Used on white pages, light covers (Minimal, Editorial) and the closing block.' },
+  dark: { label: 'Logo for dark backgrounds', hint: 'Used on dark covers (Classic, Modern, Bold) and the Executive dark design.' },
+  icon: { label: 'Icon (small spaces)', hint: 'A square mark used next to every section heading.' }
+};
+const USED_ON: Record<LogoKind, SurfaceTone[]> = { light: ['light'], dark: ['dark'], icon: ['light', 'dark'] };
+const LOGO_KEY: Record<LogoKind, 'logoUrl' | 'logoDarkUrl' | 'logoIconUrl'> = { light: 'logoUrl', dark: 'logoDarkUrl', icon: 'logoIconUrl' };
+
+/** Effective logos of a profile or report (after its fallbacks), used to show what replaces a missing logo. */
+export type LogoContext = Partial<Record<LogoKind, string>> & { companyName?: string };
+
+const missingText = (kind: LogoKind, ctx: LogoContext) => {
+  const light = safeLogoUrl(ctx.light);
+  if (kind === 'light') return 'Missing: light pages and covers show the company name in text instead.';
+  if (kind === 'dark') return light ? 'Missing: dark covers show the light-background logo on a small white chip instead.' : 'Missing: dark covers show the company name in light text instead.';
+  return light || safeLogoUrl(ctx.dark) ? 'Missing: section headings show the full logo instead.' : 'Missing: section headings show no logo.';
+};
+
+/** A logo as the report draws it on a surface (on a white chip when `chip`). */
+const SwatchLogo: React.FC<{ logo: SurfaceLogo; icon?: boolean; faded?: boolean }> = ({ logo, icon, faded }) => {
+  const img = <img src={logo.src} alt="" className={`${icon ? 'h-8 w-8' : logo.chip ? 'h-6 w-auto max-w-full' : 'h-9 w-auto max-w-full'} object-contain object-left block min-w-0`} />;
+  return (
+    <span className={`min-w-0 max-w-[150px] inline-flex ${faded ? 'opacity-35' : ''}`}>
+      {logo.chip ? <span className="inline-flex items-center min-w-0 max-w-full bg-white rounded-md px-2 py-1 shadow-sm">{img}</span> : img}
+    </span>
+  );
+};
+
+/**
+ * A mini page header (light) or cover strip (dark) in the design's colours with a logo on it.
+ * `content` null = nothing is drawn there (the slot is not used on this surface).
+ */
+const LogoSwatch: React.FC<{ tone: SurfaceTone; colors: LogoSwatchColors; caption: string; children: React.ReactNode }> = ({ tone, colors, caption, children }) => {
+  const dark = tone === 'dark';
+  const bg = dark ? colors.dark : colors.light;
+  const ink = dark ? '#ffffff' : colors.text;
+  return (
+    <figure className="min-w-0 m-0">
+      <div
+        className="relative h-[72px] rounded-lg border border-slate-200 overflow-hidden flex items-center gap-2 px-3"
+        style={{ background: bg, color: ink }}
+        data-swatch={dark ? 'on dark' : 'on light'}
+      >
+        <div className="min-w-0 flex-1 flex items-center overflow-hidden">{children}</div>
+        {dark ? (
+          <div className="shrink-0 flex flex-col items-end gap-1.5" aria-hidden="true">
+            <span className="block h-2 w-8 rounded-full" style={{ background: colors.accent }} />
+            <span className="block h-1.5 w-10 rounded-full bg-current opacity-40" />
+          </div>
+        ) : (
+          <div className="shrink-0 flex flex-col items-end gap-1.5" aria-hidden="true">
+            <span className="block h-1.5 w-10 rounded-full bg-current opacity-30" />
+            <span className="block h-1.5 w-6 rounded-full bg-current opacity-20" />
+          </div>
+        )}
+        <span className={`absolute left-0 right-0 bottom-0 h-px ${dark ? '' : 'bg-current opacity-15'}`} aria-hidden="true" />
+      </div>
+      <figcaption className="text-[10px] text-slate-500 mt-1 truncate">{caption}</figcaption>
+    </figure>
+  );
+};
+
+const pill = (tone: 'ok' | 'warn' | 'info') =>
+  `inline-flex items-center text-[10px] font-bold rounded-full px-2 py-0.5 border whitespace-nowrap shrink-0 ${
+    tone === 'ok' ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : tone === 'warn' ? 'text-amber-800 bg-amber-50 border-amber-200' : 'text-slate-600 bg-slate-50 border-slate-200'
+  }`;
+
+/**
+ * One logo slot: where it is used, previews on a light page header and a dark cover strip in the design's
+ * colours, a clear missing state (what is shown instead), a brightness warning, and URL / Upload / Replace / Remove.
+ * `value` empty = not set here; `inherited` is used instead (for example the company profile's logo in a report).
  */
 export const LogoField: React.FC<{
   id: string;
-  label: string;
-  hint?: string;
+  kind: LogoKind;
   value: string;
   onChange: (url: string) => void;
-  fallback?: string;
-  fallbackLabel?: string;
-  /** Background of the dark preview swatch. */
-  darkBg?: string;
-  square?: boolean;
-}> = ({ id, label, hint, value, onChange, fallback, fallbackLabel, darkBg = '#0b0b0f', square }) => {
+  /** Used when `value` is empty (e.g. the company profile's logo), with a short label for it. */
+  inherited?: { url?: string; label: string };
+  /** Effective logos of the whole set (to show what the report draws instead of a missing logo). */
+  context: LogoContext;
+  colors: LogoSwatchColors;
+}> = ({ id, kind, value, onChange, inherited, context, colors }) => {
   const fileRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const { label, hint } = LOGO_LABELS[kind];
   const isData = value.startsWith('data:');
-  const logo = safeLogoUrl(value);
-  const fb = safeLogoUrl(fallback);
-  const shown = logo || fb;
-  const invalid = !!value.trim() && !logo;
+  const own = safeLogoUrl(value);
+  const inh = safeLogoUrl(inherited?.url);
+  const shown = own || inh;
+  const invalid = !!value.trim() && !own;
   const hintId = `${id}-hint`;
+  const tone = useLogoTone(shown);
+  const warning =
+    kind === 'dark' && tone === 'dark'
+      ? 'This logo looks dark, so it may be hard to see on dark covers. Use a white or light version here.'
+      : kind === 'light' && tone === 'light'
+        ? 'This logo looks light, so it may be hard to see on white pages. Use a dark version here, and put the light one under dark backgrounds.'
+        : '';
+  const ctx = { logoUrl: context.light, logoDarkUrl: context.dark, logoIconUrl: context.icon };
+  const size = kind === 'icon' ? 'icon' : 'full';
+
+  const swatch = (t: SurfaceTone) => {
+    const used = USED_ON[kind].includes(t);
+    const pickNow = logoOnSurface(ctx, t, size);
+    const where = t === 'dark' ? 'Dark cover' : 'Light page header';
+    if (shown) {
+      const drawn = used || pickNow.src === shown;
+      const l: SurfaceLogo = drawn && pickNow.src === shown ? pickNow : { src: shown, chip: false };
+      return (
+        <LogoSwatch key={t} tone={t} colors={colors} caption={drawn ? (l.chip ? `${where}, on a white chip` : where) : `${where} (not used here)`}>
+          <SwatchLogo logo={l} icon={kind === 'icon'} faded={!drawn} />
+        </LogoSwatch>
+      );
+    }
+    if (!used) {
+      return (
+        <LogoSwatch key={t} tone={t} colors={colors} caption={`${where} (not used here)`}>
+          <ImageIcon className="w-4 h-4 opacity-40" aria-hidden="true" />
+        </LogoSwatch>
+      );
+    }
+    return (
+      <LogoSwatch key={t} tone={t} colors={colors} caption={`${where}, shown instead`}>
+        {pickNow.src ? (
+          <SwatchLogo logo={pickNow} icon={kind === 'icon' && !!safeLogoUrl(context.icon)} />
+        ) : kind === 'icon' ? (
+          <span className="text-[10px] opacity-60">No logo</span>
+        ) : (
+          <span className="text-xs font-extrabold truncate" style={{ fontFamily: '"Inter Tight", Inter, sans-serif' }}>
+            {context.companyName?.trim() || 'Company name'}
+          </span>
+        )}
+      </LogoSwatch>
+    );
+  };
 
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -117,7 +300,7 @@ export const LogoField: React.FC<{
     setError('');
     setBusy(true);
     try {
-      onChange(await logoFileToDataUrl(file, square));
+      onChange(await logoFileToDataUrl(file, kind === 'icon'));
     } catch (err: unknown) {
       setError((err as Error)?.message || 'Could not use that image.');
     } finally {
@@ -126,43 +309,53 @@ export const LogoField: React.FC<{
   };
 
   return (
-    <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 space-y-2" data-logo-field={id}>
-      <div className="min-w-0">
-        <label htmlFor={id} className="text-xs font-bold text-slate-800">
-          {label}
-        </label>
-        <p id={hintId} className="text-[11px] text-slate-500">
-          {hint}
-          {!logo && fb ? <span className="text-slate-600"> {fallbackLabel || 'Using the fallback logo'}.</span> : null}
+    <div className="@container min-w-0 rounded-xl border border-slate-200 bg-white p-3" data-logo-field={id} data-logo-state={own ? 'set' : inh ? 'inherited' : 'missing'}>
+      <div className="grid grid-cols-1 gap-3 @lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] items-start">
+        <div className="min-w-0 space-y-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <label htmlFor={id} className="text-xs font-bold text-slate-800">
+                {label}
+              </label>
+              {own ? <span className={pill('ok')}>Set</span> : inh ? <span className={pill('info')}>{inherited?.label || 'Inherited'}</span> : <span className={pill('warn')}>Missing</span>}
+            </div>
+            <p id={hintId} className="text-[11px] text-slate-500 mt-0.5">
+              {hint}
+            </p>
+            {!shown && <p className="text-[11px] text-amber-800 mt-1">{missingText(kind, context)}</p>}
+          </div>
+          <input
+            id={id}
+            className={inputCls}
+            value={isData ? '' : value}
+            onChange={e => onChange(e.target.value)}
+            placeholder={isData ? 'Uploaded image in use' : inh ? 'Paste a URL to use another logo here' : 'https://... or upload'}
+            aria-describedby={hintId}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => fileRef.current?.click()} disabled={busy} className={smallBtn}>
+              <Upload className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+              {busy ? 'Reading...' : own ? 'Replace' : 'Upload'}
+            </button>
+            {value && (
+              <button type="button" onClick={() => onChange('')} className={smallBtn} aria-label={`Remove ${label.toLowerCase()}`}>
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                Remove
+              </button>
+            )}
+            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" className="hidden" onChange={onFile} aria-label={`Upload ${label.toLowerCase()}`} />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2 min-w-0">{(['light', 'dark'] as SurfaceTone[]).map(swatch)}</div>
+      </div>
+      {warning && (
+        <p className="mt-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1.5 flex items-start gap-1.5" data-testid="logo-tone-warning">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden="true" />
+          {warning}
         </p>
-      </div>
-      <div className="grid grid-cols-2 gap-2">
-        <Swatch bg="#ffffff" caption="On light" src={shown || ''} faded={!logo} square={square} />
-        <Swatch bg={darkBg} caption="On dark" src={shown || ''} faded={!logo} square={square} />
-      </div>
-      <input
-        id={id}
-        className={inputCls}
-        value={isData ? '' : value}
-        onChange={e => onChange(e.target.value)}
-        placeholder={isData ? 'Uploaded image in use' : 'https://... or upload'}
-        aria-describedby={hintId}
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={() => fileRef.current?.click()} disabled={busy} className={smallBtn}>
-          <Upload className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
-          {busy ? 'Reading...' : 'Upload'}
-        </button>
-        {value && (
-          <button type="button" onClick={() => onChange('')} className={smallBtn} aria-label={`Remove ${label.toLowerCase()}`}>
-            <X className="w-3.5 h-3.5" aria-hidden="true" />
-            Remove
-          </button>
-        )}
-        <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" className="hidden" onChange={onFile} aria-label={`Upload ${label.toLowerCase()}`} />
-      </div>
+      )}
       {(error || invalid) && (
-        <p className="text-[11px] text-rose-700 flex items-center gap-1" role="alert">
+        <p className="mt-2 text-[11px] text-rose-700 flex items-center gap-1" role="alert">
           <AlertCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
           {error || 'The logo URL must start with https:// or http://.'}
         </p>
@@ -171,42 +364,31 @@ export const LogoField: React.FC<{
   );
 };
 
-export type LogoKind = 'light' | 'dark' | 'icon';
-export const LOGO_LABELS: Record<LogoKind, { label: string; hint: string }> = {
-  light: { label: 'Logo for light backgrounds', hint: 'Used on white and light pages and covers.' },
-  dark: { label: 'Logo for dark backgrounds', hint: 'Used on dark cover bands and dark designs.' },
-  icon: { label: 'Icon (small spaces)', hint: 'A square mark for page headers and small spaces.' }
-};
-
 /**
- * The three logo slots, clearly labelled, each with a light and a dark preview.
- * `fallbacks` are what each slot uses when it is empty (for example the company profile's logos).
+ * The three logo slots, each with where it is used, previews in the design's colours and its missing state.
+ * `inherited` is what each slot uses when it is empty (for example the company profile's logos in a report).
  */
 export const LogoSet: React.FC<{
   idBase: string;
   values: Record<LogoKind, string>;
-  fallbacks?: Partial<Record<LogoKind, { url?: string; label: string }>>;
+  inherited?: Partial<Record<LogoKind, { url?: string; label: string }>>;
+  /** Company name, shown where a report draws the name instead of a logo. */
+  companyName?: string;
+  colors: LogoSwatchColors;
   onChange: (kind: LogoKind, url: string) => void;
-  darkBg?: string;
   className?: string;
-}> = ({ idBase, values, fallbacks = {}, onChange, darkBg, className = 'grid grid-cols-1 gap-3' }) => (
-  <div className={className}>
-    {(['light', 'dark', 'icon'] as LogoKind[]).map(k => (
-      <LogoField
-        key={k}
-        id={`${idBase}-${k}`}
-        label={LOGO_LABELS[k].label}
-        hint={LOGO_LABELS[k].hint}
-        value={values[k]}
-        onChange={v => onChange(k, v)}
-        fallback={fallbacks[k]?.url}
-        fallbackLabel={fallbacks[k]?.label}
-        darkBg={darkBg}
-        square={k === 'icon'}
-      />
-    ))}
-  </div>
-);
+}> = ({ idBase, values, inherited = {}, companyName, colors, onChange, className = 'grid grid-cols-1 gap-3' }) => {
+  const eff = (k: LogoKind) => safeLogoUrl(values[k]) || safeLogoUrl(inherited[k]?.url);
+  const context: LogoContext = { light: eff('light'), dark: eff('dark'), icon: eff('icon'), companyName };
+  return (
+    <div className={className}>
+      {(['light', 'dark', 'icon'] as LogoKind[]).map(k => (
+        <LogoField key={k} id={`${idBase}-${k}`} kind={k} value={values[k]} onChange={v => onChange(k, v)} inherited={inherited[k]} context={context} colors={colors} />
+      ))}
+    </div>
+  );
+};
+export { LOGO_KEY };
 
 /* ------------------------------------------------------------------ */
 /* Colour and font fields                                              */
@@ -378,9 +560,8 @@ export const CoverPreview: React.FC<{
   period?: string;
 }> = ({ design, branding, company, clientName = 'Client website', title = 'SEO Performance Report', period = 'Monthly report' }) => {
   useReportFonts([branding.headingFont, branding.bodyFont]);
-  const light = safeLogoUrl(branding.logoUrl) || safeLogoUrl(company.logoUrl);
-  const dark = safeLogoUrl(branding.logoDarkUrl) || light;
-  const icon = safeLogoUrl(branding.logoIconUrl) || light;
+  const logos = { logoUrl: safeLogoUrl(branding.logoUrl) || safeLogoUrl(company.logoUrl), logoDarkUrl: branding.logoDarkUrl, logoIconUrl: branding.logoIconUrl };
+  const icon = safeLogoUrl(branding.logoIconUrl) || logos.logoUrl;
   const banded = design.coverLayout === 'band' || design.coverLayout === 'full-bleed';
   const split = design.coverLayout === 'split';
   const centered = design.coverLayout === 'centered';
@@ -389,8 +570,12 @@ export const CoverPreview: React.FC<{
   const radius = Math.min(16, Math.max(0, design.radius || 0));
   const heading: React.CSSProperties = { fontFamily: fontCss(branding.headingFont) };
   const contact = [company.website, company.email, company.phone].map(s => (s || '').trim()).filter(Boolean);
-  const logoEl = (src: string, cls = 'max-h-7 max-w-[120px]') =>
-    src ? <img src={src} alt="" className={`${cls} object-contain`} /> : <span className="text-[11px] font-bold" style={heading}>{company.name || 'Company name'}</span>;
+  const logoEl = (tone: SurfaceTone) => {
+    const l = logoOnSurface(logos, tone);
+    if (!l.src) return <span className="text-[11px] font-bold" style={heading}>{company.name || 'Company name'}</span>;
+    const img = <img src={l.src} alt="" className={`${l.chip ? 'max-h-5 max-w-[100px]' : 'max-h-7 max-w-[120px]'} object-contain`} />;
+    return l.chip ? <span className="inline-flex items-center bg-white rounded-md px-1.5 py-1 shadow-sm" data-logo-chip="">{img}</span> : img;
+  };
 
   return (
     <div
@@ -405,7 +590,7 @@ export const CoverPreview: React.FC<{
             style={{ background: branding.primaryColor, color: readableOn(branding.primaryColor) }}
           >
             <div className="flex items-center justify-between gap-2">
-              {logoEl(bandDark ? dark : light)}
+              {logoEl(bandDark ? 'dark' : 'light')}
               {!split && (
                 <span className="text-[9px] font-bold rounded-full px-2 py-0.5 whitespace-nowrap shrink-0" style={{ background: branding.accentColor, color: readableOn(branding.accentColor) }}>
                   {period}
@@ -418,7 +603,7 @@ export const CoverPreview: React.FC<{
         <div className={`p-4 space-y-3 ${centered ? 'text-center' : ''}`}>
           {!banded && !split && (
             <div className={`flex items-center gap-2 ${centered ? 'justify-center' : 'justify-between'}`}>
-              {logoEl(pageDark ? dark : light)}
+              {logoEl(pageDark ? 'dark' : 'light')}
               {!centered && icon && <img src={icon} alt="" className="w-6 h-6 object-contain rounded" />}
             </div>
           )}

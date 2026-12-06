@@ -21,6 +21,7 @@ export const REPORT_FONTS: Record<ReportFont, { label: string; css: string; goog
   'source-serif': { label: 'Source Serif (serif)', css: `"Source Serif 4", ${SERIF}`, google: 'Source+Serif+4:wght@400;600;700' },
   system: { label: 'System default', css: SANS }
 };
+const COLOR_KEYS = ['primaryColor', 'accentColor', 'backgroundColor', 'surfaceColor', 'textColor'] as const;
 const isFont = (f: unknown): f is ReportFont => typeof f === 'string' && Object.prototype.hasOwnProperty.call(REPORT_FONTS, f);
 
 /** Google Fonts stylesheet URL for the heading and body fonts, or null when both are system fonts. */
@@ -156,21 +157,120 @@ export const BUILT_IN_DESIGNS: ReportDesign[] = [
   }
 ];
 
-/** Design by id from the built-in list plus any custom (e.g. AI-generated) designs; unknown ids give 'classic'. */
-export const resolveDesign = (id?: string, custom?: ReportDesign[]): ReportDesign => {
-  const all = [...(custom || []), ...BUILT_IN_DESIGNS];
-  return all.find(d => d && d.id === id) || BUILT_IN_DESIGNS[0];
+const LAYOUTS: ReportDesign['coverLayout'][] = ['band', 'split', 'full-bleed', 'minimal', 'centered'];
+const CARDS: ReportDesign['cardStyle'][] = ['outline', 'shadow', 'filled', 'flat'];
+const TABLES: ReportDesign['tableStyle'][] = ['lines', 'zebra', 'boxed', 'minimal'];
+const HEADINGS: ReportDesign['headingStyle'][] = ['plain', 'underline', 'bar', 'numbered', 'caps'];
+const DENSITIES: ReportDesign['density'][] = ['compact', 'comfortable', 'spacious'];
+const pick = <T,>(v: unknown, list: T[], fb: T): T => (list.includes(v as T) ? (v as T) : fb);
+
+/**
+ * The built-in design closest to a custom one: the design it was based on, else the first built-in with the
+ * same cover layout and light / dark page, else the same cover layout, else Classic.
+ */
+export const closestBuiltInDesign = (d?: Partial<ReportDesign> | null): ReportDesign => {
+  if (!d || typeof d !== 'object') return BUILT_IN_DESIGNS[0];
+  const based = BUILT_IN_DESIGNS.find(b => b.id === d.basedOn);
+  if (based) return based;
+  const dark = !!d.dark || (isHex(d.defaults?.backgroundColor) && isDarkHex(d.defaults!.backgroundColor));
+  return (
+    BUILT_IN_DESIGNS.find(b => b.coverLayout === d.coverLayout && !!b.dark === dark) ||
+    BUILT_IN_DESIGNS.find(b => b.coverLayout === d.coverLayout) ||
+    BUILT_IN_DESIGNS.find(b => !!b.dark === dark) ||
+    BUILT_IN_DESIGNS[0]
+  );
+};
+
+/** A custom design with every field valid (missing or unknown values come from the closest built-in design). */
+export const sanitizeDesign = (raw: unknown): ReportDesign | null => {
+  if (!raw || typeof raw !== 'object') return null;
+  const d = raw as Partial<ReportDesign>;
+  if (typeof d.id !== 'string' || !d.id.trim()) return null;
+  const base = closestBuiltInDesign(d);
+  const def = (d.defaults && typeof d.defaults === 'object' ? d.defaults : {}) as Partial<ReportDesign['defaults']>;
+  const defaults = { ...base.defaults };
+  if (isFont(def.headingFont)) defaults.headingFont = def.headingFont;
+  if (isFont(def.bodyFont)) defaults.bodyFont = def.bodyFont;
+  for (const k of COLOR_KEYS) if (isHex(def[k])) defaults[k] = (def[k] as string).trim();
+  const radius = Number(d.radius);
+  return {
+    id: d.id,
+    name: typeof d.name === 'string' && d.name.trim() ? d.name.trim().slice(0, 60) : 'Custom design',
+    description: typeof d.description === 'string' ? d.description : '',
+    defaults,
+    coverLayout: pick(d.coverLayout, LAYOUTS, base.coverLayout),
+    cardStyle: pick(d.cardStyle, CARDS, base.cardStyle),
+    tableStyle: pick(d.tableStyle, TABLES, base.tableStyle),
+    headingStyle: pick(d.headingStyle, HEADINGS, base.headingStyle),
+    radius: Number.isFinite(radius) ? Math.max(0, Math.min(28, Math.round(radius))) : base.radius,
+    density: pick(d.density, DENSITIES, base.density),
+    ...(isDarkHex(defaults.backgroundColor) ? { dark: true } : {}),
+    ...(typeof d.basedOn === 'string' && d.basedOn ? { basedOn: d.basedOn } : {}),
+    ...(typeof d.createdAt === 'string' && d.createdAt ? { createdAt: d.createdAt } : {}),
+    builtIn: false
+  };
+};
+
+/** Saved custom designs, checked and completed, oldest first (built-in ids are left out). */
+export const customDesignList = (list: unknown): ReportDesign[] =>
+  (Array.isArray(list) ? list : [])
+    .map(sanitizeDesign)
+    .filter((d): d is ReportDesign => !!d && !BUILT_IN_DESIGNS.some(b => b.id === d.id))
+    .map((d, i) => ({ d, i }))
+    .sort((a, b) => (a.d.createdAt || '').localeCompare(b.d.createdAt || '') || a.i - b.i)
+    .map(x => x.d);
+
+/**
+ * Design by id from the built-in list plus any custom designs. A custom design that was deleted is drawn
+ * from `saved` (the copy kept in the report config) when its id matches, else with the closest built-in
+ * design; unknown ids give 'classic'. Never throws.
+ */
+export const resolveDesign = (id?: string, custom?: ReportDesign[], saved?: ReportDesign | null): ReportDesign => {
+  const builtIn = BUILT_IN_DESIGNS.find(d => d.id === id);
+  if (builtIn) return builtIn;
+  const own = Array.isArray(custom) ? custom.find(d => d && d.id === id) : undefined;
+  const clean = sanitizeDesign(own) || (saved && saved.id === id ? sanitizeDesign(saved) : null);
+  if (clean) return clean;
+  return saved && saved.id === id ? closestBuiltInDesign(saved) : BUILT_IN_DESIGNS[0];
+};
+
+/** New id for a custom design. */
+export const newDesignId = () => `custom-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/**
+ * A custom design from a design and the branding shown with it (fonts and colours; logos are not part of a design).
+ * `basedOn` keeps the closest built-in design, used if the custom design is ever deleted.
+ */
+export const designFrom = (design: ReportDesign, branding: ReportBranding, name: string, id = newDesignId()): ReportDesign => {
+  const base = design.builtIn ? design : closestBuiltInDesign(design);
+  const defaults = { ...design.defaults, headingFont: branding.headingFont, bodyFont: branding.bodyFont };
+  for (const k of COLOR_KEYS) if (isHex(branding[k])) defaults[k] = branding[k];
+  return {
+    id,
+    name: name.trim().slice(0, 60) || 'Custom design',
+    description: `Custom design based on ${base.name}.`,
+    defaults,
+    coverLayout: design.coverLayout,
+    cardStyle: design.cardStyle,
+    tableStyle: design.tableStyle,
+    headingStyle: design.headingStyle,
+    radius: design.radius,
+    density: design.density,
+    ...(isDarkHex(defaults.backgroundColor) ? { dark: true } : {}),
+    basedOn: base.id,
+    createdAt: new Date().toISOString(),
+    builtIn: false
+  };
 };
 
 /* ------------------------------------------------------------------ */
 /* Branding                                                            */
 /* ------------------------------------------------------------------ */
-const COLOR_KEYS = ['primaryColor', 'accentColor', 'backgroundColor', 'surfaceColor', 'textColor'] as const;
-
 /**
  * Effective branding for a report. Precedence (later wins):
  * design defaults < company.brandColor (legacy, as primary) < company.branding < per-report override.
- * Logos: override > company.branding > company.logoUrl; the dark and icon variants fall back to the main logo.
+ * Logos: override > company.branding > company.logoUrl. The dark and icon variants stay empty when they are not
+ * set anywhere (they do not copy the main logo), so renderers can tell a real dark-background logo from a fallback.
  * Invalid colours, unknown fonts and unsafe logo URLs are ignored.
  */
 export const resolveBranding = (design: ReportDesign, company: CompanyProfile, override?: Partial<ReportBranding>): ReportBranding => {
@@ -194,8 +294,8 @@ export const resolveBranding = (design: ReportDesign, company: CompanyProfile, o
   }
   const logo = (...c: (string | undefined)[]) => c.map(u => safeLogoUrl(u)).find(Boolean) || '';
   out.logoUrl = logo(override?.logoUrl, company?.branding?.logoUrl, company?.logoUrl);
-  out.logoDarkUrl = logo(override?.logoDarkUrl, company?.branding?.logoDarkUrl) || out.logoUrl;
-  out.logoIconUrl = logo(override?.logoIconUrl, company?.branding?.logoIconUrl) || out.logoUrl;
+  out.logoDarkUrl = logo(override?.logoDarkUrl, company?.branding?.logoDarkUrl);
+  out.logoIconUrl = logo(override?.logoIconUrl, company?.branding?.logoIconUrl);
   return out;
 };
 
@@ -283,21 +383,32 @@ export type SurfaceTone = 'light' | 'dark';
 /** Whether a background colour is light or dark (decides which logo variant sits on it). */
 export const surfaceTone = (hex: string): SurfaceTone => (isDarkHex(hex) ? 'dark' : 'light');
 
+/** A logo picked for a surface. `chip`: draw it on a small white rounded chip (a light-background logo on a dark surface). */
+export interface SurfaceLogo {
+  src: string;
+  chip: boolean;
+}
+
 /**
  * Logo to draw on a light or dark background.
- * - full, light: logoUrl only (a logo made for dark backgrounds is usually white and would vanish), '' = show the company name;
- * - full, dark: logoDarkUrl, else logoUrl;
+ * - full, light: logoUrl only (a logo made for dark backgrounds is usually white and would vanish); '' = show the company name;
+ * - full, dark: logoDarkUrl; without one, logoUrl on a white chip so a dark logo stays readable;
  * - icon (small page headers): logoIconUrl, else the full logo for that background. On dark backgrounds a
- *   dedicated icon is used only when it differs from the light logo; otherwise the dark logo is used.
+ *   dedicated icon is used only when it differs from the light logo; otherwise the dark logo (or the light one on a chip).
  * Unsafe URLs are ignored, so raw (unresolved) branding can be passed for previews.
  */
-export const logoForBackground = (b: Partial<Pick<ReportBranding, 'logoUrl' | 'logoDarkUrl' | 'logoIconUrl'>>, bg: SurfaceTone, size: 'full' | 'icon' = 'full'): string => {
+export const logoOnSurface = (b: Partial<Pick<ReportBranding, 'logoUrl' | 'logoDarkUrl' | 'logoIconUrl'>>, bg: SurfaceTone, size: 'full' | 'icon' = 'full'): SurfaceLogo => {
   const light = safeLogoUrl(b.logoUrl);
-  const dark = safeLogoUrl(b.logoDarkUrl) || light;
+  const dark = safeLogoUrl(b.logoDarkUrl);
   const icon = safeLogoUrl(b.logoIconUrl);
-  if (size === 'icon') return bg === 'dark' ? (icon && icon !== light ? icon : dark) : icon || light;
-  return bg === 'dark' ? dark : light;
+  if (bg === 'light') return { src: (size === 'icon' && icon) || light, chip: false };
+  if (size === 'icon' && icon && icon !== light) return { src: icon, chip: false };
+  if (dark) return { src: dark, chip: false };
+  return { src: light, chip: !!light };
 };
+/** URL of the logo for a background (see logoOnSurface; whether it needs a chip is not reported). */
+export const logoForBackground = (b: Partial<Pick<ReportBranding, 'logoUrl' | 'logoDarkUrl' | 'logoIconUrl'>>, bg: SurfaceTone, size: 'full' | 'icon' = 'full'): string =>
+  logoOnSurface(b, bg, size).src;
 
 /** Colour behind the cover logo for a cover layout (kept in step with the cover CSS in reportHtml). */
 export const coverLogoSurface = (layout: ReportDesign['coverLayout'], p: ReportPalette): string => {

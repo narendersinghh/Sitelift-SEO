@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { MonthlyReport, ReportConfig, ReportSectionId, ReportSnapshotData, Website } from '../../../types';
 import { storage } from '../../../services/storage';
-import { defaultReportTitle, generateReportSnapshot, isCurrentReport, reportIdFor, reportProfileAndDesign } from '../../../services/reportGenerator';
+import { defaultReportTitle, generateReportSnapshot, isCurrentReport, reportIdFor, reportProfileAndDesign, withDesignSnapshot } from '../../../services/reportGenerator';
 import { SectionAiResult } from '../../../services/reportAi';
 import { logActivity } from '../../../services/activityLog';
 import { monthLabel, prevMonth } from '../../../utils/dates';
@@ -209,12 +209,13 @@ export function useReportDraft(website: Website, api: MonthlyReportsApi, init: D
       title: s.title.trim() || defaultReportTitle(s.month),
       createdAt: s.createdAt,
       version: 2,
-      config: s.config,
+      // a custom design is copied into the config so the report keeps its look if the design is deleted
+      config: withDesignSnapshot(s.config, api.customDesigns),
       snapshotData: s.snapshot
     };
     storage.saveMonthlyReport(rep);
     logActivity(s.mode === 'new' ? 'report_created' : 'report_saved', `${rep.title} (${monthLabel(rep.month)})`, website.id);
-    setState(cur => ({ ...cur, mode: 'edit', sourceId: id }));
+    setState(cur => ({ ...cur, mode: 'edit', sourceId: id, config: cur.config === s.config ? rep.config : cur.config }));
     setDirty(false);
     dirtyRef.current = false;
     clearStashedDraft();

@@ -3,8 +3,8 @@ import { Building2, FileText, Plus, Copy, Trash2, Star, Palette, Type, Image as 
 import { CompanyProfile, ReportBranding } from '../../types';
 import { storage, StoredCompanyProfile } from '../../services/storage';
 import { can } from '../../services/permissions';
-import { BUILT_IN_DESIGNS, resolveDesign, resolveBranding } from './themes';
-import { ColorField, CoverPreview, DesignPicker, FontSelect, LogoSet, darkSwatch, inputCls as input, labelCls, smallBtn } from './brandingControls';
+import { BUILT_IN_DESIGNS, customDesignList, resolveDesign, resolveBranding } from './themes';
+import { ColorField, CoverPreview, DesignPicker, FontSelect, LogoSet, logoSwatchColors, inputCls as input, labelCls, smallBtn } from './brandingControls';
 
 const newId = () => `cp-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 export const profileLabel = (p: CompanyProfile) => (p.label || '').trim() || p.name.trim() || 'Untitled profile';
@@ -32,7 +32,7 @@ export const CompanyProfileSettings: React.FC<{
     return (value.id && list.some(p => p.id === value.id) ? value.id : list.find(p => p.isDefault)?.id) || list[0].id;
   });
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const customDesigns = useMemo(() => storage.getReportDesigns(), []);
+  const customDesigns = useMemo(() => customDesignList(storage.getReportDesigns()), []);
   const designs = useMemo(() => [...BUILT_IN_DESIGNS, ...customDesigns], [customDesigns]);
 
   /** Saving company profiles needs the 'settings' permission; others see them read-only. */
@@ -309,17 +309,13 @@ export const CompanyProfileSettings: React.FC<{
               <ImageIcon className="w-3.5 h-3.5" /> Logos
             </div>
             <p className="text-[11px] text-slate-500 mb-3">
-              Reports pick the right logo for each background. Each logo is previewed on a light and a dark background so you can check it reads well on both.
+              Reports pick the right logo for each background. The previews use the colours of the default design: a white page header and a dark cover.
             </p>
             <LogoSet
               idBase="cp-logo"
-              className="grid grid-cols-1 sm:grid-cols-2 gap-3"
               values={{ light: sel.logoUrl, dark: b.logoDarkUrl || '', icon: b.logoIconUrl || '' }}
-              fallbacks={{
-                dark: { url: sel.logoUrl, label: 'Not set: the logo for light backgrounds is used' },
-                icon: { url: sel.logoUrl, label: 'Not set: the logo for light backgrounds is used' }
-              }}
-              darkBg={darkSwatch(effective.primaryColor)}
+              companyName={sel.name}
+              colors={logoSwatchColors(design, effective)}
               onChange={(kind, url) => (kind === 'light' ? set('logoUrl', url) : setBranding(kind === 'dark' ? 'logoDarkUrl' : 'logoIconUrl', url))}
             />
             <p className="text-[11px] text-slate-500 mt-2">PNG, JPG, WebP, GIF or SVG, by https:// URL or upload. Uploads are stored inside the workspace (max ~300 KB each; large images are scaled down).</p>

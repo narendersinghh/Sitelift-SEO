@@ -12,7 +12,7 @@ export interface BuilderStep {
 }
 
 export const BUILDER_STEPS: BuilderStep[] = [
-  { id: 'setup', label: 'Setup', intro: 'Month, company profile and cover text.', icon: CalendarDays },
+  { id: 'setup', label: 'Setup', intro: 'Month, company and business profiles, and cover text.', icon: CalendarDays },
   { id: 'sections', label: 'Sections', intro: 'Choose the sections, their order and commentary.', icon: LayoutList },
   { id: 'data', label: 'Data', intro: 'Choose which metrics, keywords, pages and queries appear.', icon: Database },
   { id: 'tone', label: 'Tone', intro: 'Report everything, or leave out the negative points.', icon: Smile },

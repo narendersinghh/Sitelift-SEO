@@ -6,7 +6,9 @@ import { useMediaQuery } from '../reportUi';
 import { ReportDraft } from './useReportDraft';
 import { AskAiCard } from './AskAiCard';
 import { EditsMenu } from './EditsMenu';
-import { useEditables } from './aiHelpers';
+import { aiReady, useEditables } from './aiHelpers';
+import { WriteWithAi } from './WriteWithAi';
+import { can } from '../../../services/permissions';
 
 /**
  * Step 6: the report in edit mode. Texts and numbers are edited in place (config.edits), section commentary
@@ -19,6 +21,7 @@ export const StepReview: React.FC<{ draft: ReportDraft; website: Website; design
   const phone = !useMediaQuery('(min-width: 640px)');
   const editables = useEditables(report, website, draft.company, designs);
   const edits = draft.state.config.edits || {};
+  const canWrite = aiReady() && can('reports');
 
   /** The renderer reports a click on a section (not on an editable text): open Ask AI next to it. */
   const select = useCallback((section: ReportSectionId, rect: DOMRect) => {
@@ -35,6 +38,7 @@ export const StepReview: React.FC<{ draft: ReportDraft; website: Website; design
         <MousePointerClick className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
         <span className="min-w-0">Click any text or number to change it. Click a section to ask AI.</span>
         <EditsMenu edits={edits} editables={editables} onReset={k => draft.setEdit(k, '')} onResetAll={draft.resetEdits} />
+        {canWrite && <WriteWithAi report={report} website={website} onAccept={(section, notes) => draft.applyAi(section, { notes, edits: {} })} />}
       </div>
 
       <div ref={wrapRef} className="relative min-w-0">

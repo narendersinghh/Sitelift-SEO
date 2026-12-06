@@ -42,6 +42,15 @@ export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
             const label = meta?.label || id;
             const on = cfg.sections[id];
             const note = cfg.notes[id] || '';
+            // the Business & market context section needs a business profile in the report data
+            const unavailable =
+              id === 'market'
+                ? cfg.useBusiness === false
+                  ? 'Hidden: this report is set not to use the business profile (Setup step).'
+                  : draft.state.snapshot && !draft.state.snapshot.business
+                    ? 'Hidden: the project has no business profile. Add one in the Setup step or the project, then refresh the data.'
+                    : ''
+                : '';
             return (
               <li
                 key={id}
@@ -74,6 +83,11 @@ export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
                     <span className="min-w-0">
                       <span className="block font-semibold text-slate-900 truncate">{label}</span>
                       <span className="block text-[10px] text-slate-500 truncate">{note ? 'Has commentary' : meta?.description}</span>
+                      {unavailable && (
+                        <span className="block text-[10px] text-amber-800 whitespace-normal" data-testid="market-note">
+                          {unavailable}
+                        </span>
+                      )}
                     </span>
                   </label>
                   <button
