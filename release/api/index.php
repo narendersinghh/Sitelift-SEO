@@ -18,6 +18,7 @@ require __DIR__ . '/lib/state.php';
 require __DIR__ . '/lib/cron_google.php';
 require __DIR__ . '/lib/cron.php';
 require __DIR__ . '/lib/sitescan.php';
+require __DIR__ . '/lib/modules.php';
 
 logs_install_php_handlers();
 
@@ -649,6 +650,23 @@ switch ($r0) {
         sitescan_route($me);
         break;
 
+    /* ------------------- Research modules (audit, competitors, market) ------------------- */
+    case 'audit':
+    case 'competitors':
+    case 'market':
+        module_route($r0, $r1, $r2, $r3, $method);
+        break;
+
+    /* ------------------------- Google API key test ------------------------- */
+    case 'pagespeed':
+        $me = require_user();
+        require_perm($me, 'settings');
+        if ($r1 === 'test' && $method === 'POST') {
+            throttle('psitest:' . ($me['id'] ?? ''), 20, 3600);
+            pagespeed_test(trim((string) (body()['key'] ?? '')));
+        }
+        break;
+
     /* ------------------------------- SERP ------------------------------- */
     case 'serp':
         require_user();
@@ -657,6 +675,7 @@ switch ($r0) {
         }
         if ($r1 === 'rank' && $method === 'POST') {
             require_perm(current_user(), 'sync');
+            require_module('keywords', 'Keyword tracking');
             throttle('serp:' . (current_user()['id'] ?? ''), 600, 3600);
             serp_rank(body());
         }

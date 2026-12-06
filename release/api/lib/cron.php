@@ -353,7 +353,7 @@ function cron_run(array $opts): array
             $id = (string) $site['id'];
             $known[$id] = true;
             $b = is_array($book[$id] ?? null) ? $book[$id] : [];
-            foreach (['cron_task_google', 'cron_task_ranks'] as $task) {
+            foreach (cron_site_tasks() as $task => $label) {
                 if (cron_time_left($ctx) < 25) {
                     $ctx['deferred']++;
                     continue;
@@ -362,7 +362,7 @@ function cron_run(array $opts): array
                     $task($site, $b, $ctx);
                 } catch (Throwable $e) {
                     error_log('Sitelift cron: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
-                    $ctx['errors'][] = ($task === 'cron_task_google' ? 'Google data sync' : 'Keyword rank check') . ' (' . ($site['name'] ?? $id) . '): ' . $e->getMessage();
+                    $ctx['errors'][] = $label . ' (' . ($site['name'] ?? $id) . '): ' . $e->getMessage();
                     $ctx['failed']++;
                 }
             }
@@ -581,6 +581,28 @@ function cron_task_google(array $site, array &$b, array &$ctx): void
 /* ----------------------------- Rank checks ----------------------------- */
 
 /** Keyword rank checks on the website's cadence. Port of the keyword part of cronEngine + rankTracker.ts. */
+/**
+ * Per-site scheduled tasks, in run order: function => [label, module id or null for always on].
+ * Tasks of modules switched off in Settings > Modules are skipped.
+ */
+function cron_site_tasks(): array
+{
+    $all = [
+        'cron_task_google' => ['Google data sync', null],
+        'cron_task_ranks' => ['Keyword rank check', 'keywords'],
+        'audit_cron_task' => ['Site audit', 'audit'],
+        'competitors_cron_task' => ['Competitor analysis', 'competitors'],
+        'market_cron_task' => ['Market analysis', 'market'],
+    ];
+    $out = [];
+    foreach ($all as $fn => [$label, $module]) {
+        if (function_exists($fn) && ($module === null || module_enabled($module))) {
+            $out[$fn] = $label;
+        }
+    }
+    return $out;
+}
+
 function cron_task_ranks(array $site, array &$b, array &$ctx): void
 {
     $id = (string) $site['id'];
@@ -794,10 +816,10 @@ function cron_serp_rank(array $cfg, array $k, string $domain): array
     foreach ($r['organic'] as [$pos, $link]) {
         $h = norm_host((string) $link);
         if ($h === $domain || substr($h, -strlen('.' . $domain)) === '.' . $domain) {
-            return ['rank' => (int) $pos, 'url' => (string) $link];
+            return ['rank' => (int) $pos, 'url' => (string) $link, 'checked' => count($r['organic'])];
         }
     }
-    return ['rank' => null, 'url' => null];
+    return ['rank' => null, 'url' => null, 'checked' => count($r['organic'])];
 }
 
 /**
@@ -815,49 +837,65 @@ function cron_check_keyword_ranks(array $site, array $keywords, array &$ctx): ar
     $active = array_values(array_filter($keywords, fn($k) => ($k['status'] ?? '') === 'active'));
     $found = []; // [keyword, rank, url, asOf, source ('estimate'|'live'), scope]
 
-    if ($provider === 'built_in' || $provider === 'custom') {
-        if ($ctx['gsc'] === null) {
-            $ctx['gsc'] = (array) (state_read('sitelift_gsc_metrics') ?? []);
+    // Built-in engine (always on): Search Console estimates for every keyword when no live provider is set up,
+    // and as the fallback when the live provider fails or a keyword ranks deeper than the live results.
+    if ($ctx['gsc'] === null) {
+        $ctx['gsc'] = (array) (state_read('sitelift_gsc_metrics') ?? []);
+    }
+    $rows = array_values(array_filter($ctx['gsc'], fn($r) => is_array($r) && ($r['websiteId'] ?? null) === $id));
+    $siteEnd = '';
+    foreach ($rows as $r) {
+        $d = (string) ($r['date'] ?? '');
+        if ($d > $siteEnd) {
+            $siteEnd = $d;
         }
-        $rows = array_values(array_filter($ctx['gsc'], fn($r) => is_array($r) && ($r['websiteId'] ?? null) === $id));
-        if (!$rows) {
-            $res['errors'][] = 'No Search Console data yet. Connect Search Console for this website (or add a SERP API key in Settings) to get positions.';
-        } else {
-            $siteEnd = '';
-            foreach ($rows as $r) {
-                $d = (string) ($r['date'] ?? '');
-                if ($d > $siteEnd) {
-                    $siteEnd = $d;
-                }
-            }
-            $extras = state_read('sitelift_search_extras');
-            $seg = is_array($extras) && is_array($extras[$id] ?? null) ? ($extras[$id]['rankSegments'] ?? null) : null;
-            foreach ($active as $k) {
-                $m = cron_estimate_from_segments($seg, $k, $siteEnd);
-                if ($m) {
-                    $found[] = [$k, $m['rank'], $m['url'], $m['asOf'], 'estimate', $m['scope']];
-                    continue;
-                }
-                $e = cron_estimate_from_gsc($rows, (string) ($k['keyword'] ?? ''), $siteEnd);
-                $found[] = [$k, $e['rank'], $e['url'], $siteEnd, 'estimate', CRON_ALL_MARKETS];
-            }
-            if ($siteEnd < cron_add_days($todayStr, -5)) {
-                $res['errors'][] = "Search Console data ends on {$siteEnd}, so these positions are estimates as of that date. Sync Google data for current positions.";
-            }
+    }
+    $extras = state_read('sitelift_search_extras');
+    $seg = is_array($extras) && is_array($extras[$id] ?? null) ? ($extras[$id]['rankSegments'] ?? null) : null;
+    $estimate = function (array $k) use ($seg, $rows, $siteEnd): ?array {
+        if ($siteEnd === '') {
+            return null;
         }
-    } else {
-        $cfg = serp_settings();
-        foreach ($active as $k) {
+        $m = cron_estimate_from_segments($seg, $k, $siteEnd);
+        if ($m) {
+            return [$k, $m['rank'], $m['url'], $m['asOf'], 'estimate', $m['scope']];
+        }
+        $e = cron_estimate_from_gsc($rows, (string) ($k['keyword'] ?? ''), $siteEnd);
+        return [$k, $e['rank'], $e['url'], $siteEnd, 'estimate', CRON_ALL_MARKETS];
+    };
+    $live = $provider !== 'built_in' && $provider !== 'custom';
+    $cfg = $live ? serp_settings() : null;
+    $liveError = '';
+    foreach ($active as $k) {
+        if ($live && $liveError === '') {
             if (cron_time_left($ctx) < 15) {
                 break; // the rest continues in the next run
             }
             $r = cron_serp_rank($cfg, $k, (string) ($site['domain'] ?? ''));
             if (isset($r['error'])) {
-                $res['errors'][] = $r['error'] ?: 'Rank check failed.';
-                break;
+                $liveError = $r['error'] ?: 'Rank check failed.';
+            } else {
+                $e = $r['rank'] === null ? $estimate($k) : null;
+                if ($e && $e[1] !== null && $e[1] > (int) ($r['checked'] ?? 0)) {
+                    $found[] = $e; // deeper than the provider looked: keep the Search Console estimate
+                } else {
+                    $found[] = [$k, $r['rank'], $r['url'], $todayStr, 'live', cron_market_label($k['country'] ?? '', $k['device'] ?? '')];
+                }
+                continue;
             }
-            $found[] = [$k, $r['rank'], $r['url'], $todayStr, 'live', cron_market_label($k['country'] ?? '', $k['device'] ?? '')];
         }
+        $e = $estimate($k);
+        if ($e) {
+            $found[] = $e;
+        }
+    }
+    if ($liveError !== '') {
+        $res['errors'][] = 'Live rank provider: ' . rtrim($liveError, '. ') . '. The built-in engine estimated the remaining keywords from Search Console.';
+    }
+    if ($siteEnd === '' && (!$live || $liveError !== '')) {
+        $res['errors'][] = 'No Search Console data yet. Connect Search Console for this website so the built-in engine can estimate positions.';
+    } elseif ($siteEnd !== '' && $siteEnd < cron_add_days($todayStr, -5) && (!$live || $liveError !== '')) {
+        $res['errors'][] = "Search Console data ends on {$siteEnd}, so estimated positions are as of that date. Sync Google data for current positions.";
     }
 
     if ($found) {
