@@ -316,6 +316,11 @@ switch ($r0) {
     case 'google':
         // The OAuth callback is reached by a browser redirect; it is authorised by the session cookie + state.
         if ($r1 === 'oauth' && $r2 === 'callback') {
+            // The Google Ads sign-in (Settings > Integrations) reuses this redirect URI; its state starts with "ads_".
+            if (strpos((string) ($_GET['state'] ?? ''), 'ads_') === 0) {
+                require_once __DIR__ . '/lib/integrations.php';
+                ads_oauth_callback();
+            }
             oauth_callback();
         }
         $me = require_user();
@@ -680,6 +685,12 @@ switch ($r0) {
     /* --------------- Research websites ("Any website" targets, see targets.php) --------------- */
     case 'targets':
         targets_route(require_user(), $r1, $method);
+        break;
+
+    /* ------------- Keyword-data integrations (Settings > Integrations, docs/INTEGRATIONS.md) ------------- */
+    case 'integrations':
+        require_once __DIR__ . '/lib/integrations.php';
+        integrations_route($r1, $r2, $method);
         break;
 
     /* ------------------------- Google API key test ------------------------- */
