@@ -11,7 +11,7 @@ const Field: React.FC<{ label: string; hint?: React.ReactNode; htmlFor: string; 
       {label}
     </label>
     {children}
-    {hint && <p className="text-[11px] text-slate-500 leading-relaxed">{hint}</p>}
+    {hint && <p className="text-[12px] text-slate-500 leading-relaxed">{hint}</p>}
   </div>
 );
 
@@ -94,7 +94,7 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
               <input type="checkbox" className="mt-0.5 accent-[#101ec5]" checked={external || f.respectRobots} disabled={ro || external} onChange={e => set('respectRobots', e.target.checked)} />
               <span>
                 <span className="font-semibold">Respect robots.txt</span>
-                <span className="block text-[11px] text-slate-500 mt-0.5">
+                <span className="block text-[12px] text-slate-500 mt-0.5">
                   {external
                     ? 'Always on when auditing another website: the crawler only visits pages the site allows. The user agent is "SiteliftSEO".'
                     : 'Recommended. When off, the crawler also visits pages your robots.txt blocks, which helps find pages that are blocked and noindexed at the same time (Google cannot see that noindex). The user agent is "SiteliftSEO".'}
@@ -160,7 +160,7 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
               <input type="checkbox" className="mt-0.5 accent-[#101ec5]" checked={f.lostUrls !== false} disabled={ro} onChange={e => set('lostUrls', e.target.checked)} />
               <span>
                 <span className="font-semibold">Check lost URLs</span>
-                <span className="block text-[11px] text-slate-500 mt-0.5">
+                <span className="block text-[12px] text-slate-500 mt-0.5">
                   Reads up to 500 archived URLs of the site from the Wayback Machine and checks up to 200 that the crawl did not find, to list pages that now return 404 and need a redirect.
                 </span>
               </span>

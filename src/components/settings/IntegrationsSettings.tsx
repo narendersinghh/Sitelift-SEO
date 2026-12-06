@@ -44,7 +44,7 @@ const StatusBadge: React.FC<{ state: IntegrationState; at: string | null; keyles
     off: ['Off', 'bg-slate-100 text-slate-500 border-slate-200'],
   };
   const [text, cls] = map[state];
-  return <span className={`whitespace-nowrap shrink-0 px-2 py-0.5 rounded-md border text-[10px] font-bold ${cls}`}>{text}</span>;
+  return <span className={`whitespace-nowrap shrink-0 px-2 py-0.5 rounded-md border text-[11px] font-bold ${cls}`}>{text}</span>;
 };
 
 const Switch: React.FC<{ on: boolean; label: string; disabled?: boolean; onChange: (v: boolean) => void }> = ({ on, label, disabled, onChange }) => (
@@ -76,17 +76,17 @@ const Card: React.FC<CardProps> = ({ title, status, keyless, adds, where, steps,
           <StatusBadge state={status.state} at={status.at} keyless={keyless} />
         </div>
         <p className="text-xs text-slate-600 mt-1 leading-relaxed">{adds}</p>
-        <p className="text-[11px] text-slate-500 mt-1"><span className="font-semibold">Where:</span> {where}</p>
+        <p className="text-[12px] text-slate-500 mt-1"><span className="font-semibold">Where:</span> {where}</p>
       </div>
       {toggle}
     </div>
     {status.state === 'error' && status.message && !result && (
       <p role="status" className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 break-words">{status.message}</p>
     )}
-    {status.state === 'connected' && status.message && !result && <p className="text-[11px] text-emerald-700 break-words">Last test{status.at ? ` (${fmtAt(status.at)})` : ''}: {status.message}</p>}
+    {status.state === 'connected' && status.message && !result && <p className="text-[12px] text-emerald-700 break-words">Last test{status.at ? ` (${fmtAt(status.at)})` : ''}: {status.message}</p>}
     {steps && steps.length > 0 && (
       <details className="group">
-        <summary className="cursor-pointer list-none text-[11px] font-bold text-slate-700 flex items-center gap-1 select-none">
+        <summary className="cursor-pointer list-none text-[12px] font-bold text-slate-700 flex items-center gap-1 select-none">
           <ChevronRight className="w-3.5 h-3.5 group-open:hidden" /><ChevronDown className="w-3.5 h-3.5 hidden group-open:block" />Setup steps
         </summary>
         <ol className="mt-2 ml-5 list-decimal space-y-1 text-xs text-slate-600 leading-relaxed">
@@ -102,9 +102,9 @@ const Card: React.FC<CardProps> = ({ title, status, keyless, adds, where, steps,
 
 const Field: React.FC<{ id: string; label: string; hint?: React.ReactNode; children: React.ReactNode }> = ({ id, label, hint, children }) => (
   <div className="min-w-0">
-    <label htmlFor={id} className="block text-[11px] font-bold text-slate-600 mb-1">{label}</label>
+    <label htmlFor={id} className="block text-[12px] font-bold text-slate-600 mb-1">{label}</label>
     {children}
-    {hint && <p className="text-[11px] text-slate-500 mt-1">{hint}</p>}
+    {hint && <p className="text-[12px] text-slate-500 mt-1">{hint}</p>}
   </div>
 );
 
@@ -234,7 +234,7 @@ export const IntegrationsSettings: React.FC = () => {
       </div>
 
       <section className="space-y-2">
-        <h4 className="px-1 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Search volume</h4>
+        <h4 className="px-1 text-[12px] font-bold text-slate-500 uppercase tracking-wider">Search volume</h4>
         <Card
           title="Google Ads Keyword Planner"
           status={a}
@@ -269,23 +269,23 @@ export const IntegrationsSettings: React.FC = () => {
           </div>
 
           <fieldset className="space-y-2 min-w-0">
-            <legend className="text-[11px] font-bold text-slate-600 mb-1">Connection method</legend>
+            <legend className="text-[12px] font-bold text-slate-600 mb-1">Connection method</legend>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               <label className={`flex items-start gap-2 rounded-xl border p-3 cursor-pointer ${d.ads.auth === 'oauth' ? 'border-[#101ec5] bg-blue-50/40' : 'border-slate-200'}`}>
                 <input type="radio" name="ads-auth" className="mt-0.5 accent-[#101ec5]" checked={d.ads.auth === 'oauth'} onChange={() => setAds({ auth: 'oauth' })} />
                 <span className="min-w-0">
                   <span className="block text-xs font-bold text-slate-900">Sign in with Google</span>
-                  <span className="block text-[11px] text-slate-600 leading-relaxed">A Google user with access to the Ads account signs in once. A refresh token is kept on this server. It stops working if that user loses access, revokes it or changes the password, and then needs a new sign-in.</span>
+                  <span className="block text-[12px] text-slate-600 leading-relaxed">A Google user with access to the Ads account signs in once. A refresh token is kept on this server. It stops working if that user loses access, revokes it or changes the password, and then needs a new sign-in.</span>
                 </span>
               </label>
               <label className={`flex items-start gap-2 rounded-xl border p-3 cursor-pointer ${d.ads.auth === 'service_account' ? 'border-[#101ec5] bg-blue-50/40' : 'border-slate-200'}`}>
                 <input type="radio" name="ads-auth" className="mt-0.5 accent-[#101ec5]" checked={d.ads.auth === 'service_account'} onChange={() => setAds({ auth: 'service_account' })} />
                 <span className="min-w-0">
                   <span className="block text-xs font-bold text-slate-900">Service account</span>
-                  <span className="block text-[11px] text-slate-600 leading-relaxed">Uses the service account from Settings &gt; Google &amp; Search APIs. No sign-in or token to renew. The service account email has to be added as a user in Google Ads.</span>
+                  <span className="block text-[12px] text-slate-600 leading-relaxed">Uses the service account from Settings &gt; Google &amp; Search APIs. No sign-in or token to renew. The service account email has to be added as a user in Google Ads.</span>
                   {a.serviceAccountEmail
-                    ? <span className="block text-[11px] text-slate-700 font-mono break-all mt-1">{a.serviceAccountEmail}</span>
-                    : <span className="block text-[11px] text-amber-700 mt-1">No service account uploaded yet.</span>}
+                    ? <span className="block text-[12px] text-slate-700 font-mono break-all mt-1">{a.serviceAccountEmail}</span>
+                    : <span className="block text-[12px] text-amber-700 mt-1">No service account uploaded yet.</span>}
                 </span>
               </label>
             </div>
@@ -295,15 +295,15 @@ export const IntegrationsSettings: React.FC = () => {
             <div className="rounded-xl border border-slate-200 p-3 space-y-2">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs text-slate-700">{a.signedIn ? <>Signed in as <strong className="break-all">{a.email || 'a Google user'}</strong></> : 'Not signed in.'}</span>
-                {a.signedIn && a.connectedAt && <span className="text-[11px] text-slate-500">since {fmtAt(a.connectedAt)}</span>}
+                {a.signedIn && a.connectedAt && <span className="text-[12px] text-slate-500">since {fmtAt(a.connectedAt)}</span>}
               </div>
-              <p className="text-[11px] text-slate-500">{a.usesWorkspaceClient ? 'Uses the OAuth client from Settings > Google & Search APIs.' : 'Uses the OAuth client entered below.'} Save the customer ID before signing in.</p>
+              <p className="text-[12px] text-slate-500">{a.usesWorkspaceClient ? 'Uses the OAuth client from Settings > Google & Search APIs.' : 'Uses the OAuth client entered below.'} Save the customer ID before signing in.</p>
               <div className="flex items-center gap-2 flex-wrap">
                 <button type="button" onClick={signIn} disabled={!!busy || !a.hasOAuthClient} className={btnSecondary}><LogIn className="w-3.5 h-3.5" />{a.signedIn ? 'Sign in again' : 'Sign in with Google'}</button>
                 {a.signedIn && <button type="button" onClick={disconnect} disabled={!!busy} className="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs disabled:opacity-50"><LogOut className="w-3.5 h-3.5" />Disconnect</button>}
               </div>
-              {!a.hasOAuthClient && <p className="text-[11px] text-amber-700">No OAuth client yet. Add one in Settings &gt; Google &amp; Search APIs, or enter one below.</p>}
-              <button type="button" onClick={() => setShowClient(v => !v)} className="text-[11px] font-bold text-[#101ec5] flex items-center gap-1">
+              {!a.hasOAuthClient && <p className="text-[12px] text-amber-700">No OAuth client yet. Add one in Settings &gt; Google &amp; Search APIs, or enter one below.</p>}
+              <button type="button" onClick={() => setShowClient(v => !v)} className="text-[12px] font-bold text-[#101ec5] flex items-center gap-1">
                 {showClient ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}Use a different OAuth client
               </button>
               {showClient && (
@@ -316,10 +316,10 @@ export const IntegrationsSettings: React.FC = () => {
                       <input id="ads-secret" type="password" autoComplete="off" value={d.ads.clientSecret} onChange={e => setAds({ clientSecret: e.target.value })} placeholder="GOCSPX-..." className={inputCls + ' font-mono'} />
                     </Field>
                   </div>
-                  <div className="text-[11px] text-slate-600">
+                  <div className="text-[12px] text-slate-600">
                     <span className="font-semibold">Authorized redirect URI</span> to add to that client:
                     <div className="mt-1 flex items-center gap-2 min-w-0">
-                      <code className="px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg font-mono text-[11px] break-all min-w-0">{a.redirectUri}</code>
+                      <code className="px-2 py-1 bg-slate-50 border border-slate-200 rounded-lg font-mono text-[12px] break-all min-w-0">{a.redirectUri}</code>
                       <button type="button" onClick={copyRedirect} aria-label="Copy redirect URI" className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 shrink-0">{copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-slate-500" />}</button>
                     </div>
                   </div>
@@ -349,7 +349,7 @@ export const IntegrationsSettings: React.FC = () => {
       </section>
 
       <section className="space-y-2">
-        <h4 className="px-1 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Free sources (no key)</h4>
+        <h4 className="px-1 text-[12px] font-bold text-slate-500 uppercase tracking-wider">Free sources (no key)</h4>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
           <Card
             title="Wikipedia and Wikidata"
@@ -361,7 +361,7 @@ export const IntegrationsSettings: React.FC = () => {
             result={results.wikipedia}
             actions={testBtn('wikipedia', !s.wikipedia.enabled)}
           >
-            <p className="text-[11px] text-slate-500 break-words">Requests identify this app as <code className="font-mono">{s.wikipedia.userAgent}</code>, as Wikimedia asks.</p>
+            <p className="text-[12px] text-slate-500 break-words">Requests identify this app as <code className="font-mono">{s.wikipedia.userAgent}</code>, as Wikimedia asks.</p>
           </Card>
 
           <Card
@@ -381,7 +381,7 @@ export const IntegrationsSettings: React.FC = () => {
                 </label>
               ))}
             </div>
-            <p className="text-[11px] text-slate-500">Google suggestions are always included. Amazon is only asked when ticked.</p>
+            <p className="text-[12px] text-slate-500">Google suggestions are always included. Amazon is only asked when ticked.</p>
           </Card>
 
           <Card
@@ -394,7 +394,7 @@ export const IntegrationsSettings: React.FC = () => {
             result={results.trendsRss}
             actions={testBtn('trendsRss', !s.trendsRss.enabled)}
           >
-            <ul className="text-[11px] text-slate-600 space-y-1 list-disc ml-4">
+            <ul className="text-[12px] text-slate-600 space-y-1 list-disc ml-4">
               <li>The switch controls the Trending now feed (read on this server, cached 1 hour).</li>
               <li>Charts are Google's own embed. They load from trends.google.com in your browser only when you open them.</li>
             </ul>
@@ -405,7 +405,7 @@ export const IntegrationsSettings: React.FC = () => {
                 </label>
                 {s.trendsApi.enabled && <StatusBadge state={s.trendsApi.state} at={s.trendsApi.at} />}
               </div>
-              <p className="text-[11px] text-slate-500">For accounts admitted to Google's Trends API test. Uses the Google Ads sign-in or service account. After turning this on, sign in with Google again to grant the Trends permission{s.trendsApi.hasScope ? ' (already granted)' : ''}.</p>
+              <p className="text-[12px] text-slate-500">For accounts admitted to Google's Trends API test. Uses the Google Ads sign-in or service account. After turning this on, sign in with Google again to grant the Trends permission{s.trendsApi.hasScope ? ' (already granted)' : ''}.</p>
               {s.trendsApi.enabled && (
                 <>
                   <Field id="trends-endpoint" label="Endpoint URL from Google's access email" hint="Must be an https://...googleapis.com address.">
@@ -425,7 +425,7 @@ export const IntegrationsSettings: React.FC = () => {
       </section>
 
       <section className="space-y-2">
-        <h4 className="px-1 text-[11px] font-bold text-slate-500 uppercase tracking-wider">Other</h4>
+        <h4 className="px-1 text-[12px] font-bold text-slate-500 uppercase tracking-wider">Other</h4>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
           <Card
             title="Google Web Risk"
@@ -441,7 +441,7 @@ export const IntegrationsSettings: React.FC = () => {
             ]}
             actions={testBtn('webrisk', !s.webrisk.enabled || !s.webrisk.hasGoogleApiKey)}
           >
-            <p className="text-[11px] text-amber-700 flex items-start gap-1.5"><Info className="w-3.5 h-3.5 shrink-0 mt-px" />The Web Risk API has to be enabled on the key's Cloud project, otherwise checks fail.</p>
+            <p className="text-[12px] text-amber-700 flex items-start gap-1.5"><Info className="w-3.5 h-3.5 shrink-0 mt-px" />The Web Risk API has to be enabled on the key's Cloud project, otherwise checks fail.</p>
           </Card>
 
           <Card

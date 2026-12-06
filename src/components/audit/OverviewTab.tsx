@@ -45,16 +45,16 @@ export const OverviewTab: React.FC<{
               <div className="grid grid-cols-3 gap-2">
                 {(['error', 'warning', 'notice'] as const).map(k => (
                   <button key={k} type="button" onClick={() => onOpenTab('issues')} className="text-left p-2.5 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50">
-                    <div className="flex items-center gap-1.5 text-[10px] uppercase font-bold tracking-wider text-slate-500">
+                    <div className="flex items-center gap-1.5 text-[11px] uppercase font-bold tracking-wider text-slate-500">
                       <span className={`w-2 h-2 rounded-full ${sevDot(k)}`} />
                       {k === 'error' ? 'Errors' : k === 'warning' ? 'Warnings' : 'Notices'}
                     </div>
                     <div className="font-heading text-lg font-bold text-slate-900">{fmtN(s.counts[k])}</div>
-                    <div className="text-[10px] text-slate-500">{plural(s.types[k], 'issue type')}</div>
+                    <div className="text-[11px] text-slate-500">{plural(s.types[k], 'issue type')}</div>
                   </button>
                 ))}
               </div>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-slate-600">
                 <span>
                   <span className="font-semibold text-slate-800">{fmtN(s.pages)}</span> URLs checked
                 </span>
@@ -70,7 +70,7 @@ export const OverviewTab: React.FC<{
                   </span>
                 )}
               </div>
-              <details className="text-[11px] text-slate-500 leading-relaxed">
+              <details className="text-[12px] text-slate-500 leading-relaxed">
                 <summary className="cursor-pointer font-semibold text-slate-600 inline-flex items-center gap-1">
                   <Info className="w-3 h-3" /> How the score works
                 </summary>
@@ -98,7 +98,7 @@ export const OverviewTab: React.FC<{
             <p className="text-xs text-slate-500">The trend appears after the second audit. Turn on a weekly or monthly schedule in Settings to track it automatically.</p>
           )}
           {s.compare && (
-            <div className="grid grid-cols-2 gap-2 text-[11px]">
+            <div className="grid grid-cols-2 gap-2 text-[12px]">
               <div className="p-2 rounded-lg bg-[#f5d708]/15 border border-[#f5d708]/60">
                 <div className="font-bold text-slate-900">{fmtN(s.compare.newTypes)} new</div>
                 <div className="text-slate-600">{fmtN(s.compare.newInstances)} new instances</div>
@@ -109,7 +109,7 @@ export const OverviewTab: React.FC<{
               </div>
             </div>
           )}
-          {s.prevFinishedAt && <p className="text-[10px] text-slate-400">Compared with the audit of {fmtDate(s.prevFinishedAt)}.</p>}
+          {s.prevFinishedAt && <p className="text-[11px] text-slate-400">Compared with the audit of {fmtDate(s.prevFinishedAt)}.</p>}
         </Section>
       </div>
 
@@ -130,7 +130,7 @@ export const OverviewTab: React.FC<{
                       <Badge className="bg-slate-100 text-slate-700 border-slate-200">{fmtN(t.count)}</Badge>
                       {t.status === 'new' && s.prevRunId && <ChangeBadge status="new" />}
                       {t.status === 'persisting' && t.prevCount !== t.count && (
-                        <span className={`text-[10px] whitespace-nowrap shrink-0 ${t.count > t.prevCount ? 'text-rose-700' : 'text-emerald-700'}`}>was {fmtN(t.prevCount)}</span>
+                        <span className={`text-[11px] whitespace-nowrap shrink-0 ${t.count > t.prevCount ? 'text-rose-700' : 'text-emerald-700'}`}>was {fmtN(t.prevCount)}</span>
                       )}
                     </span>
                   </button>
@@ -151,7 +151,7 @@ export const OverviewTab: React.FC<{
                 <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden mt-1">
                   <div className={`h-full ${scoreBar(c.score)}`} style={{ width: c.score + '%' }} />
                 </div>
-                <div className="text-[10px] text-slate-500 mt-0.5">
+                <div className="text-[11px] text-slate-500 mt-0.5">
                   {c.issues === 0 ? 'No issues' : `${plural(c.error, 'error')}, ${plural(c.warning, 'warning')}, ${plural(c.notice, 'notice')}`}
                 </div>
               </div>
@@ -192,7 +192,7 @@ export const OverviewTab: React.FC<{
                         )}
                       </div>
                       {o ? (
-                        <dl className="grid grid-cols-3 gap-1 text-[11px]">
+                        <dl className="grid grid-cols-3 gap-1 text-[12px]">
                           <div>
                             <dt className="text-slate-500">LCP</dt>
                             <dd className="font-semibold">{fmtMs(o.lcpMs)}</dd>
@@ -210,7 +210,7 @@ export const OverviewTab: React.FC<{
                           </div>
                         </dl>
                       ) : (
-                        <p className="text-[11px] text-slate-500">{cwv.origin[ff === 'phone' ? 'phoneError' : 'desktopError'] || 'No Chrome UX Report data.'}</p>
+                        <p className="text-[12px] text-slate-500">{cwv.origin[ff === 'phone' ? 'phoneError' : 'desktopError'] || 'No Chrome UX Report data.'}</p>
                       )}
                     </div>
                   );
@@ -233,7 +233,7 @@ export const OverviewTab: React.FC<{
                   : s.speed?.error || 'No speed data in this audit.'}
             </Note>
           )}
-          <p className="text-[11px] text-slate-500">Average server response time (TTFB) while crawling: {fmtMs(s.stats.avgTtfb)}.</p>
+          <p className="text-[12px] text-slate-500">Average server response time (TTFB) while crawling: {fmtMs(s.stats.avgTtfb)}.</p>
         </Section>
 
         <Section icon={ScanSearch} title="Indexing in Google" right={<button type="button" className="text-xs font-semibold text-[#101ec5] hover:underline" onClick={() => onOpenTab('indexing')}>Details</button>}>
@@ -262,7 +262,7 @@ export const OverviewTab: React.FC<{
                   : idx.error || 'No URLs were inspected.'}
             </Note>
           )}
-          {s.gsc?.connected && <p className="text-[11px] text-slate-500">Search Console pages with impressions (last 30 days): {fmtN(s.gsc.pages ?? null)}.{s.gsc.error ? ` Error: ${s.gsc.error}` : ''}</p>}
+          {s.gsc?.connected && <p className="text-[12px] text-slate-500">Search Console pages with impressions (last 30 days): {fmtN(s.gsc.pages ?? null)}.{s.gsc.error ? ` Error: ${s.gsc.error}` : ''}</p>}
         </Section>
       </div>
 
@@ -288,12 +288,12 @@ export const OverviewTab: React.FC<{
           {s.crawl.slow && <Note tone="warn">The website answered slowly or with errors, so the crawl slowed down to protect it.</Note>}
           {s.stats.depth.length > 0 && (
             <div>
-              <div className="text-[10px] uppercase font-bold tracking-wider text-slate-500 mb-1.5">Click depth from the homepage</div>
+              <div className="text-[11px] uppercase font-bold tracking-wider text-slate-500 mb-1.5">Click depth from the homepage</div>
               <div className="flex items-end gap-1 h-16" role="img" aria-label="Pages per click depth">
                 {s.stats.depth.map((n, i) => (
                   <div key={i} className="flex-1 min-w-0 flex flex-col items-center justify-end h-full" title={`Depth ${i}: ${n} pages`}>
                     <div className={`w-full rounded-t ${i > 4 ? 'bg-amber-400' : 'bg-[#101ec5]/70'}`} style={{ height: Math.max(2, (n / maxDepthCount) * 100) + '%' }} />
-                    <div className="text-[9px] text-slate-500 mt-0.5">{i}</div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">{i}</div>
                   </div>
                 ))}
               </div>
@@ -326,8 +326,8 @@ export const OverviewTab: React.FC<{
           </dl>
           {s.variants.length > 0 && (
             <div className="overflow-x-auto">
-              <table className="w-full text-[11px]">
-                <caption className="text-left text-[10px] uppercase font-bold tracking-wider text-slate-500 pb-1">Homepage variants</caption>
+              <table className="w-full text-[12px]">
+                <caption className="text-left text-[11px] uppercase font-bold tracking-wider text-slate-500 pb-1">Homepage variants</caption>
                 <tbody className="divide-y divide-slate-100">
                   {s.variants.map(v => (
                     <tr key={v.url}>
@@ -365,7 +365,7 @@ export const OverviewTab: React.FC<{
             <Note tone="warn">No XML sitemap found in robots.txt or at /sitemap.xml.</Note>
           ) : (
             <div className="overflow-x-auto -mx-1">
-              <table className="w-full text-[11px]">
+              <table className="w-full text-[12px]">
                 <thead>
                   <tr className="text-slate-500 text-left">
                     <th className="px-1 py-1 font-semibold">Sitemap</th>
@@ -394,10 +394,10 @@ export const OverviewTab: React.FC<{
                   ))}
                 </tbody>
               </table>
-              {s.sitemaps.length > 30 && <p className="text-[10px] text-slate-500 mt-1">And {fmtN(s.sitemaps.length - 30)} more sitemap files.</p>}
+              {s.sitemaps.length > 30 && <p className="text-[11px] text-slate-500 mt-1">And {fmtN(s.sitemaps.length - 30)} more sitemap files.</p>}
             </div>
           )}
-          <p className="text-[11px] text-slate-500">
+          <p className="text-[12px] text-slate-500">
             {fmtN(s.stats.sitemapUrls)} URLs listed in {fmtN(s.stats.sitemapFiles)} sitemap files.
             {s.stats.sitemapNotChecked > 0 ? ` ${fmtN(s.stats.sitemapNotChecked)} sitemap URLs were not crawled because of the page limit.` : ''}
           </p>
@@ -411,7 +411,7 @@ export const OverviewTab: React.FC<{
           ))}
         </div>
       )}
-      <p className="text-[10px] text-slate-400">
+      <p className="text-[11px] text-slate-400">
         Audit {s.runId}, {s.trigger === 'schedule' ? 'scheduled' : 'started manually'}, {fmtDate(s.startedAt)} to {fmtDate(s.finishedAt)}. The crawler reads HTML as served; content added by
         JavaScript after load is not seen.
       </p>

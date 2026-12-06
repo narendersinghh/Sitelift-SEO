@@ -122,7 +122,7 @@ export const ResearchScope: React.FC<{
     <div className="space-y-4 sm:space-y-5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <CapsuleTabs ariaLabel={`${title}: what to analyse`} value={scope} onChange={s => setScope(s)} tabs={tabs} />
-        {scope === 'project' && project && <span className="text-[11px] text-slate-500 min-w-0 truncate">Project: {project.name} ({project.domain})</span>}
+        {scope === 'project' && project && <span className="text-[12px] text-slate-500 min-w-0 truncate">Project: {project.name} ({project.domain})</span>}
       </div>
 
       {scope === 'project' && project && <React.Fragment key={project.id}>{children(project)}</React.Fragment>}
@@ -133,11 +133,11 @@ export const ResearchScope: React.FC<{
             <Globe className="w-4 h-4 text-[#101ec5] shrink-0" />
             <div className="min-w-0 flex-1 basis-48">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="text-[11px] text-slate-500">Analysing</span>
+                <span className="text-[12px] text-slate-500">Analysing</span>
                 <span className="font-heading text-sm font-bold text-slate-900 break-all">{target.name}</span>
                 <Badge className="bg-[#f5d708]/30 text-slate-900 border-[#f5d708]">Any website</Badge>
               </div>
-              <div className="text-[11px] text-slate-500 break-all">
+              <div className="text-[12px] text-slate-500 break-all">
                 {target.url} · {target.country} · {target.language}
               </div>
             </div>
@@ -271,11 +271,11 @@ const TargetPicker: React.FC<{
                   {text.action} this website
                 </button>
               </div>
-              <p id="rt-url-hint" className="text-[11px] text-slate-500">
+              <p id="rt-url-hint" className="text-[12px] text-slate-500">
                 Public websites only (http or https). The website is saved to your research list so you can come back to the results.
               </p>
             </div>
-            <button type="button" className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#101ec5]" onClick={() => setMore(m => !m)} aria-expanded={more}>
+            <button type="button" className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#101ec5]" onClick={() => setMore(m => !m)} aria-expanded={more}>
               {more ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />} More options (name, market, keywords, competitors)
             </button>
             {more && (
@@ -371,9 +371,9 @@ const TargetPicker: React.FC<{
               <button type="button" onClick={() => onChoose(t)} className="flex-1 min-w-0 text-left rounded-lg px-1 py-0.5 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#101ec5]">
                 <span className="flex flex-wrap items-center gap-x-2">
                   <span className="text-xs font-semibold text-slate-900 break-all">{t.name}</span>
-                  {t.name !== t.domain && <span className="text-[11px] text-slate-500 break-all">{t.domain}</span>}
+                  {t.name !== t.domain && <span className="text-[12px] text-slate-500 break-all">{t.domain}</span>}
                 </span>
-                <span className="block text-[11px] text-slate-500">
+                <span className="block text-[12px] text-slate-500">
                   Used {ago(t.lastUsedAt)}
                   {t.createdByName && !t.canEdit ? ` · added by ${t.createdByName}` : t.createdByName && mine !== list.length ? ` · ${t.createdByName}` : ''}
                 </span>

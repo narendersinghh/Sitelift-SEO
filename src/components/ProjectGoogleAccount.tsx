@@ -176,7 +176,7 @@ export const ProjectGoogleAccount: React.FC<Props> = ({ website, status, statusE
             </div>
           ) : (
             <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-              Google sign-in needs an OAuth client, which an administrator adds once in Settings → Google Connection → "Sign in with Google". After that, any project can sign in with its own account. A service account key works right away.
+              Google sign-in needs an OAuth client, which an administrator adds once in Settings, Google & Search APIs, "Sign in with Google". After that, any project can sign in with its own account. A service account key works right away.
             </p>
           )}
         </div>

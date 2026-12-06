@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Modal } from './ui/Modal';
 import { ModulesSettings } from './settings/ModulesSettings';
 import { IntegrationsSettings } from './settings/IntegrationsSettings';
 import {
@@ -307,7 +308,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
           <p className="text-xs text-slate-500 mt-1">
             Google connection, company profile for reports, rank tracking, AI, daily automation, data retention and reset.
           </p>
-          {!canSettings && <p className="text-[11px] text-slate-500 mt-1">View only: your access level cannot change settings.</p>}
+          {!canSettings && <p className="text-[12px] text-slate-500 mt-1">View only: your access level cannot change settings.</p>}
         </div>
         {canSettings && (
         <button
@@ -366,11 +367,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">Used by Site audit and Competitor analysis for page speed (lab tests) and Core Web Vitals from real Chrome users. It is free: in Google Cloud Console enable <strong>PageSpeed Insights API</strong> and <strong>Chrome UX Report API</strong>, then create an API key under APIs &amp; Services &gt; Credentials (restrict it to those two APIs). Without a key, speed checks are skipped.</p>
             <fieldset disabled={!canSettings} className="min-w-0">
-              <label htmlFor="google-api-key" className="block text-[11px] font-bold text-slate-600 mb-1">API key</label>
+              <label htmlFor="google-api-key" className="block text-[12px] font-bold text-slate-600 mb-1">API key</label>
               <input id="google-api-key" type="password" autoComplete="off" value={googleApiKey} onChange={e => { setGoogleApiKey(e.target.value); setApiKeyTest(null) }} placeholder="AIza..." className="w-full max-w-md px-3 py-2 border border-slate-300 rounded-xl text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#101ec5]" />
             </fieldset>
             {apiKeyTest && <p role="status" className={`text-xs font-semibold ${apiKeyTest.ok ? 'text-emerald-700' : 'text-rose-700'}`}>{apiKeyTest.message}</p>}
-            <p className="text-[11px] text-slate-500">Save Changes after entering the key.</p>
+            <p className="text-[12px] text-slate-500">Save Changes after entering the key.</p>
           </div>
 
           {/* Section 2: Keyword Rank Tracker API (Provider Agnostic) */}
@@ -396,8 +397,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
             <div className="p-3.5 bg-emerald-50/80 border border-emerald-200 rounded-xl text-xs text-emerald-950 flex items-start gap-2.5">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
               <div>
-                <span className="font-bold text-emerald-900">Built-in engine</span> <span className="whitespace-nowrap shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-600 text-white">Always on</span>
-                <p className="text-[11px] text-emerald-800 mt-1 leading-relaxed">
+                <span className="font-bold text-emerald-900">Built-in engine</span> <span className="whitespace-nowrap shrink-0 text-[11px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-600 text-white">Always on</span>
+                <p className="text-[12px] text-emerald-800 mt-1 leading-relaxed">
                   Estimates positions for every tracked keyword from your Search Console data (average position for that query, country and device). No key needed. It covers all keywords when no provider is set up, and it stays on as the backup when you add one: if the provider fails or runs out of credits, or a keyword ranks deeper than the provider's results, the built-in estimate is used. Each position shows whether it is Live or Estimated.
                 </p>
               </div>
@@ -405,7 +406,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
 
             <div>
               <h4 className="text-xs font-bold text-slate-800">Set up your own live provider <span className="font-normal text-slate-500">(optional)</span></h4>
-              <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">Add a SERP provider for exact live Google positions on the day of the check. It is also used by Competitor and Market analysis. Credits are spent per keyword checked.</p>
+              <p className="text-[12px] text-slate-600 mt-0.5 leading-relaxed">Add a SERP provider for exact live Google positions on the day of the check. It is also used by Competitor and Market analysis. Credits are spent per keyword checked.</p>
             </div>
 
             <fieldset disabled={!canSettings} className="min-w-0 space-y-4">
@@ -501,7 +502,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   placeholder="https://api.yourcustomserp.com/v1/search"
                   className="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
-                <span className="text-[11px] text-slate-500 mt-1 block">
+                <span className="text-[12px] text-slate-500 mt-1 block">
                   Accepts GET/POST queries with keyword, target domain, country, and device parameters.
                 </span>
               </div>
@@ -519,7 +520,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                 )}
                 <div>
                   <span className="font-bold block">{serpTestResult.success ? 'SERP Connection Verified' : 'Connection Failed'}</span>
-                  <p className="text-[11px] mt-0.5">{serpTestResult.message}</p>
+                  <p className="text-[12px] mt-0.5">{serpTestResult.message}</p>
                 </div>
               </div>
             )}
@@ -636,7 +637,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   onChange={e => setAiTemperature(Number(e.target.value))}
                   className="w-full accent-purple-600"
                 />
-                <div className="flex justify-between text-[10px] text-slate-500 mt-1">
+                <div className="flex justify-between text-[11px] text-slate-500 mt-1">
                   <span>0.1 (Strict Fact Focus)</span>
                   <span>0.7 (Balanced SEO Advice)</span>
                   <span>1.0 (High Creative)</span>
@@ -657,7 +658,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
               </button>
               )}
 
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[12px] text-slate-500">
                 Keys remain private to your local server deployment.
               </p>
             </div>
@@ -668,7 +669,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <CheckCircle2 className="w-4 h-4 text-purple-600" />
                   Connection Verified
                 </span>
-                <p className="font-mono text-[11px] leading-relaxed bg-white p-2.5 rounded-lg border border-purple-100">
+                <p className="font-mono text-[12px] leading-relaxed bg-white p-2.5 rounded-lg border border-purple-100">
                   {aiTestResult}
                 </p>
               </div>
@@ -692,7 +693,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <h3 className="text-sm font-bold text-slate-900">
                     Daily automation
                   </h3>
-                  <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-full text-[11px] font-bold">
+                  <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-full text-[12px] font-bold">
                     Active
                   </span>
                 </div>
@@ -720,7 +721,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                 <div className="min-w-0">
                   <span className="font-bold block">{automationResult.title}</span>
                   {automationResult.lines.length > 0 && (
-                    <ul className="text-[11px] mt-1 space-y-0.5 list-disc pl-4">
+                    <ul className="text-[12px] mt-1 space-y-0.5 list-disc pl-4">
                       {automationResult.lines.map((l, i) => <li key={i} className="break-words">{l}</li>)}
                     </ul>
                   )}
@@ -735,8 +736,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <Globe className="w-3.5 h-3.5 text-blue-600" />
                   <span>GA4 & GSC Ingestion</span>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1">Daily refresh of sessions, users, clicks and impressions for connected websites.</p>
-                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">On the server</span>
+                <p className="text-[12px] text-slate-500 mt-1">Daily refresh of sessions, users, clicks and impressions for connected websites.</p>
+                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[11px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">On the server</span>
               </div>
 
               <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl">
@@ -744,8 +745,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <Key className="w-3.5 h-3.5 text-emerald-600" />
                   <span>SERP Rank Tracking</span>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1">Checks keywords on their weekly/monthly cadence via your SERP provider or Search Console estimates.</p>
-                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[10px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">On the server</span>
+                <p className="text-[12px] text-slate-500 mt-1">Checks keywords on their weekly/monthly cadence via your SERP provider or Search Console estimates.</p>
+                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[11px] font-mono text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">On the server</span>
               </div>
 
               <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl">
@@ -753,8 +754,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <Sparkles className="w-3.5 h-3.5 text-purple-600" />
                   <span>Insights & Anomalies</span>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1">Flags CTR decay, traffic drops and keyword losses as insights.</p>
-                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[10px] font-mono text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded">When Sitelift is opened</span>
+                <p className="text-[12px] text-slate-500 mt-1">Flags CTR decay, traffic drops and keyword losses as insights.</p>
+                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[11px] font-mono text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded">When Sitelift is opened</span>
               </div>
 
               <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl">
@@ -762,8 +763,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <HardDrive className="w-3.5 h-3.5 text-amber-600" />
                   <span>Monthly Reports</span>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1">Builds the previous month's report automatically when it is missing.</p>
-                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[10px] font-mono text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded">When Sitelift is opened</span>
+                <p className="text-[12px] text-slate-500 mt-1">Builds the previous month's report automatically when it is missing.</p>
+                <span className="whitespace-nowrap shrink-0 inline-block mt-2 text-[11px] font-mono text-blue-700 font-bold bg-blue-50 px-2 py-0.5 rounded">When Sitelift is opened</span>
               </div>
             </div>
 
@@ -807,7 +808,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
               </fieldset>
             </div>
 
-            <div className="pt-3 border-t border-slate-100 text-[11px] text-slate-500 leading-relaxed">
+            <div className="pt-3 border-t border-slate-100 text-[12px] text-slate-500 leading-relaxed">
               <strong className="text-slate-700">How scheduling works:</strong> an hourly cron job on your hosting runs the server scheduler, so data syncs and rank checks happen even when no one is signed in. Until the cron job is set up, Sitelift runs them in the browser while it is open. Use <em>Run Automation Now</em> to refresh immediately, or open <a href="#/logs" className="font-bold text-[#101ec5] hover:underline">Logs, Sync &amp; Cron</a> for the scheduler settings.
             </div>
           </div>
@@ -852,7 +853,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <span className="text-slate-500 font-medium">days</span>
                 </div>
                 {retentionError(dailyMetricsDays) && (
-                  <p id="retention-dailyMetricsDays-error" className="text-[11px] text-rose-600 mt-1 font-medium">
+                  <p id="retention-dailyMetricsDays-error" className="text-[12px] text-rose-600 mt-1 font-medium">
                     {retentionError(dailyMetricsDays)}
                   </p>
                 )}
@@ -876,7 +877,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <span className="text-slate-500 font-medium">days</span>
                 </div>
                 {retentionError(gscQueryDays) && (
-                  <p id="retention-gscQueryDays-error" className="text-[11px] text-rose-600 mt-1 font-medium">
+                  <p id="retention-gscQueryDays-error" className="text-[12px] text-rose-600 mt-1 font-medium">
                     {retentionError(gscQueryDays)}
                   </p>
                 )}
@@ -900,7 +901,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <span className="text-slate-500 font-medium">days</span>
                 </div>
                 {retentionError(rankSnapshotDays) && (
-                  <p id="retention-rankSnapshotDays-error" className="text-[11px] text-rose-600 mt-1 font-medium">
+                  <p id="retention-rankSnapshotDays-error" className="text-[12px] text-rose-600 mt-1 font-medium">
                     {retentionError(rankSnapshotDays)}
                   </p>
                 )}
@@ -924,7 +925,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <span className="text-slate-500 font-medium">days</span>
                 </div>
                 {retentionError(syncLogsDays) && (
-                  <p id="retention-syncLogsDays-error" className="text-[11px] text-rose-600 mt-1 font-medium">
+                  <p id="retention-syncLogsDays-error" className="text-[12px] text-rose-600 mt-1 font-medium">
                     {retentionError(syncLogsDays)}
                   </p>
                 )}
@@ -934,7 +935,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between text-xs">
               <div>
                 <span className="font-bold text-slate-800 block">Store Raw API Payloads</span>
-                <span className="text-slate-500 text-[11px]">Save unparsed JSON responses in /writable/snapshots for debugging.</span>
+                <span className="text-slate-500 text-[12px]">Save unparsed JSON responses in /writable/snapshots for debugging.</span>
               </div>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
@@ -970,7 +971,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                     <RefreshCw className="w-4 h-4 text-rose-700" />
                     <span>Erase All Data</span>
                   </div>
-                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                  <p className="text-[12px] text-slate-600 leading-relaxed">
                     Deletes every website, metric, keyword, report and setting. User accounts and the Google connection are kept.
                   </p>
                 </div>
@@ -991,7 +992,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                     <Download className="w-4 h-4 text-blue-700" />
                     <span>Export Settings (JSON)</span>
                   </div>
-                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                  <p className="text-[12px] text-slate-600 leading-relaxed">
                     Downloads a reference copy of the app name, timezone, retention periods and AI provider/model (no API keys). It is not a full backup and can't be imported back.
                   </p>
                 </div>
@@ -1026,9 +1027,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
 
       {/* Reset Database Confirmation Modal */}
       {fullAdmin && showResetModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 shadow-xl space-y-4">
-            <h3 className="text-sm font-bold text-rose-700 uppercase tracking-wider flex items-center gap-2">
+        <Modal onClose={() => setShowResetModal(false)} labelledBy="reset-title" className="bg-white border border-slate-200 rounded-2xl w-full max-w-md shadow-xl" bodyClassName="p-6 space-y-4">
+            <h3 id="reset-title" className="text-sm font-bold text-rose-700 uppercase tracking-wider flex items-center gap-2">
               <RefreshCw className="w-4 h-4" />
               Erase all Sitelift data?
             </h3>
@@ -1051,8 +1051,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                 Erase everything
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
     </div>

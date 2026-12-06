@@ -114,7 +114,7 @@ export const PagesTab: React.FC<{
         {query.issue && (
           <div className="flex items-center gap-2 text-xs">
             <span className="text-slate-500">Filtered to issue</span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-[#101ec5]/30 bg-[#101ec5]/5 px-2 py-0.5 font-mono text-[11px] text-[#101ec5]">
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#101ec5]/30 bg-[#101ec5]/5 px-2 py-0.5 font-mono text-[12px] text-[#101ec5]">
               {query.issue}
               <button type="button" onClick={() => set({ issue: '' })} aria-label="Remove issue filter" className="hover:text-slate-900">
                 <X className="w-3 h-3" />
@@ -166,7 +166,7 @@ export const PagesTab: React.FC<{
                       <button type="button" className="font-mono text-[#101ec5] hover:underline text-left break-all" onClick={e => (e.stopPropagation(), onOpenPage(r.id))}>
                         {shortUrl(r.url, home)}
                       </button>
-                      <div className="text-[11px] text-slate-500 truncate" title={r.title || ''}>
+                      <div className="text-[12px] text-slate-500 truncate" title={r.title || ''}>
                         {r.title || (r.ct && !r.ct.includes('html') ? r.ct : r.state === 'redirect' && r.final ? 'to ' + shortUrl(r.final, home) : '')}
                       </div>
                     </td>
@@ -200,7 +200,7 @@ export const PagesTab: React.FC<{
         </div>
         {data && <Pager offset={query.offset || 0} limit={LIMIT} total={data.total} onChange={o => setQueryState(s => ({ ...s, offset: o }))} />}
         {data && data.total <= LIMIT && (
-          <div className="px-3 py-2 border-t border-slate-100 text-[11px] text-slate-500">
+          <div className="px-3 py-2 border-t border-slate-100 text-[12px] text-slate-500">
             {fmtN(data.total)} {data.total === 1 ? 'URL' : 'URLs'}
           </div>
         )}

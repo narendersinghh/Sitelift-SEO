@@ -13,7 +13,7 @@ export const inputCls =
 export const selectCls =
   'rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#101ec5]/30 focus:border-[#101ec5]';
 export const card = 'bg-white border border-slate-200 rounded-2xl shadow-xs';
-export const thCls = 'px-3 py-2 text-[10px] uppercase font-bold text-slate-500 tracking-wider whitespace-nowrap text-left';
+export const thCls = 'px-3 py-2 text-[11px] uppercase font-bold text-slate-500 tracking-wider whitespace-nowrap text-left';
 export const tdCls = 'px-3 py-2 align-top';
 
 /* --------------------------------- Format --------------------------------- */
@@ -71,7 +71,7 @@ export const sevDot = (s: AuditSeverity) => SEV[s].dot;
 export const sevLabel = (s: AuditSeverity) => SEV[s].label;
 
 export const Badge: React.FC<{ className?: string; title?: string; children: React.ReactNode }> = ({ className = '', title, children }) => (
-  <span title={title} className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-full border px-1.5 py-px text-[10px] font-semibold ${className}`}>
+  <span title={title} className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-full border px-1.5 py-px text-[11px] font-semibold ${className}`}>
     {children}
   </span>
 );
@@ -196,9 +196,9 @@ export const Empty: React.FC<{ icon: React.FC<{ className?: string }>; title: st
 
 export const Stat: React.FC<{ label: string; value: React.ReactNode; sub?: React.ReactNode; title?: string; tone?: string }> = ({ label, value, sub, title, tone = 'text-slate-900' }) => (
   <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 min-w-0" title={title}>
-    <div className="text-[10px] uppercase font-bold tracking-wider text-slate-500 truncate">{label}</div>
+    <div className="text-[11px] uppercase font-bold tracking-wider text-slate-500 truncate">{label}</div>
     <div className={`font-heading text-xl font-bold mt-0.5 ${tone}`}>{value}</div>
-    {sub && <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">{sub}</div>}
+    {sub && <div className="text-[12px] text-slate-500 mt-0.5 leading-snug">{sub}</div>}
   </div>
 );
 
@@ -221,7 +221,7 @@ export const Pager: React.FC<{ offset: number; limit: number; total: number; onC
   const from = offset + 1;
   const to = Math.min(total, offset + limit);
   return (
-    <div className="flex items-center justify-between gap-2 px-3 py-2 border-t border-slate-100 text-[11px] text-slate-500">
+    <div className="flex items-center justify-between gap-2 px-3 py-2 border-t border-slate-100 text-[12px] text-slate-500">
       <span>
         {fmtN(from)} to {fmtN(to)} of {fmtN(total)}
       </span>
@@ -248,7 +248,7 @@ export const LimitBar: React.FC<{ value: number | null; limit: number; min?: num
       <div className="h-1.5 w-24 rounded-full bg-slate-100 overflow-hidden shrink-0">
         <div className={`h-full ${over ? 'bg-rose-500' : short ? 'bg-amber-500' : 'bg-emerald-500'}`} style={{ width: pct + '%' }} />
       </div>
-      <span className={`text-[11px] whitespace-nowrap ${over ? 'text-rose-700' : short ? 'text-amber-700' : 'text-slate-500'}`}>
+      <span className={`text-[12px] whitespace-nowrap ${over ? 'text-rose-700' : short ? 'text-amber-700' : 'text-slate-500'}`}>
         {value} / {limit} px
       </span>
     </div>
@@ -268,7 +268,7 @@ export const ScoreRing: React.FC<{ score: number | null; size?: number; label?: 
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
         <span className={`font-heading text-3xl font-bold leading-none ${scoreTone(score)}`}>{score === null ? NA : score}</span>
-        <span className="text-[10px] text-slate-500 mt-1">of 100</span>
+        <span className="text-[11px] text-slate-500 mt-1">of 100</span>
       </div>
     </div>
   );
@@ -335,7 +335,7 @@ export const LineChart: React.FC<{
       {ticks.map((t, i) => (
         <g key={i}>
           <line x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} stroke="#e2e8f0" strokeWidth="1" />
-          <text x={pad.l - 4} y={y(t) + 3} textAnchor="end" fontSize="10" fill="#64748b">
+          <text x={pad.l - 4} y={y(t) + 3} textAnchor="end" fontSize="11" fill="#64748b">
             {format(t)}
           </text>
         </g>
@@ -352,10 +352,10 @@ export const LineChart: React.FC<{
       )}
       {labels.length > 0 && (
         <>
-          <text x={pad.l} y={H - 4} fontSize="10" fill="#64748b">
+          <text x={pad.l} y={H - 4} fontSize="11" fill="#64748b">
             {labels[0]}
           </text>
-          <text x={W - pad.r} y={H - 4} fontSize="10" fill="#64748b" textAnchor="end">
+          <text x={W - pad.r} y={H - 4} fontSize="11" fill="#64748b" textAnchor="end">
             {labels[labels.length - 1]}
           </text>
         </>
@@ -370,11 +370,11 @@ export const LineChart: React.FC<{
 export const WhyFix: React.FC<{ why: string; fix: string }> = ({ why, fix }) => (
   <div className="grid sm:grid-cols-2 gap-2 text-xs leading-relaxed">
     <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-      <div className="text-[10px] uppercase font-bold tracking-wider text-slate-500 mb-1">Why it matters</div>
+      <div className="text-[11px] uppercase font-bold tracking-wider text-slate-500 mb-1">Why it matters</div>
       <p className="text-slate-700">{why}</p>
     </div>
     <div className="p-3 rounded-xl bg-[#101ec5]/5 border border-[#101ec5]/20">
-      <div className="text-[10px] uppercase font-bold tracking-wider text-[#101ec5] mb-1">How to fix</div>
+      <div className="text-[11px] uppercase font-bold tracking-wider text-[#101ec5] mb-1">How to fix</div>
       <p className="text-slate-800">{fix}</p>
     </div>
   </div>

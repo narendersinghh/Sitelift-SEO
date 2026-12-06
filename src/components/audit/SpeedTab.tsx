@@ -24,7 +24,7 @@ const OriginCard: React.FC<{ label: string; o: AuditOriginCwv | null; error?: st
       )}
     </div>
     {o ? (
-      <dl className="grid grid-cols-3 sm:grid-cols-5 gap-2 text-[11px]">
+      <dl className="grid grid-cols-3 sm:grid-cols-5 gap-2 text-[12px]">
         {[
           ['LCP', fmtMs(o.lcpMs), o.lcpRating],
           ['INP', fmtMs(o.inpMs), o.inpRating],
@@ -40,7 +40,7 @@ const OriginCard: React.FC<{ label: string; o: AuditOriginCwv | null; error?: st
         ))}
       </dl>
     ) : (
-      <p className="text-[11px] text-slate-500">{error || 'Not enough Chrome traffic for field data.'}</p>
+      <p className="text-[12px] text-slate-500">{error || 'Not enough Chrome traffic for field data.'}</p>
     )}
   </div>
 );
@@ -123,7 +123,7 @@ export const SpeedTab: React.FC<{ siteId: string; run?: string; version: number;
         ) : (
           <p className="text-xs text-slate-500">{NA}</p>
         )}
-        <p className="text-[11px] text-slate-500">Good: LCP up to 2.5 s, INP up to 200 ms, CLS up to 0.1. Poor: LCP over 4 s, INP over 500 ms, CLS over 0.25.</p>
+        <p className="text-[12px] text-slate-500">Good: LCP up to 2.5 s, INP up to 200 ms, CLS up to 0.1. Poor: LCP over 4 s, INP over 500 ms, CLS over 0.25.</p>
       </Section>
 
       {(lcpS.some(v => v !== null) || inpS.some(v => v !== null) || clsS.some(v => v !== null)) && (
@@ -138,7 +138,7 @@ export const SpeedTab: React.FC<{ siteId: string; run?: string; version: number;
               const hi = Math.max(m.poor * 1.15, ...(vals.length ? vals : [0]));
               return (
                 <div key={m.t}>
-                  <div className="text-[11px] font-semibold text-slate-700 mb-1">{m.t}</div>
+                  <div className="text-[12px] font-semibold text-slate-700 mb-1">{m.t}</div>
                   <LineChart
                     values={m.v}
                     labels={labels}
@@ -205,12 +205,12 @@ export const SpeedTab: React.FC<{ siteId: string; run?: string; version: number;
                         {cx?.ok ? (
                           <span className="inline-flex items-center gap-1">
                             <RatingBadge r={rate('lcp', fl)} />
-                            <span className="text-[11px] text-slate-500">
+                            <span className="text-[12px] text-slate-500">
                               LCP {fmtMs(fl)}, INP {fmtMs(fi)}, CLS {fmtCls(fc)}
                             </span>
                           </span>
                         ) : (
-                          <span className="text-[11px] text-slate-400" title={cx?.error || ''}>
+                          <span className="text-[12px] text-slate-400" title={cx?.error || ''}>
                             {cx ? 'not enough traffic' : NA}
                           </span>
                         )}
@@ -237,7 +237,7 @@ export const SpeedTab: React.FC<{ siteId: string; run?: string; version: number;
           </table>
         </div>
         {Object.keys(d.templates).length > 0 && (
-          <div className="px-4 sm:px-5 py-3 border-t border-slate-100 text-[11px] text-slate-500">
+          <div className="px-4 sm:px-5 py-3 border-t border-slate-100 text-[12px] text-slate-500">
             <span className="font-semibold text-slate-600">URL templates found: </span>
             {(Object.entries(d.templates) as [string, number][])
               .sort((a, b) => b[1] - a[1])
@@ -247,7 +247,7 @@ export const SpeedTab: React.FC<{ siteId: string; run?: string; version: number;
           </div>
         )}
       </Section>
-      <p className="text-[10px] text-slate-400">
+      <p className="text-[11px] text-slate-400">
         Lab scores come from one Lighthouse run on Google's servers and vary between runs by a few points. Field data is what real Chrome users experienced and is what Google uses for
         ranking.
       </p>

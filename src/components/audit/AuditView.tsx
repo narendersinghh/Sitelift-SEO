@@ -155,7 +155,7 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
               Crawls <span className="font-mono text-slate-700 break-all">{st.domain || website.domain}</span> like a search engine and checks status codes, indexability, on-page tags, links,
               hreflang, structured data, HTTPS, images, speed and domain health.{external ? ' Audits of other websites run on demand and always follow their robots.txt.' : ''}
             </p>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 mt-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-slate-500 mt-2">
               {latest ? (
                 <span>
                   Last audit {fmtDate(latest.finishedAt)} ({ago(latest.finishedAt)}), {fmtN(latest.pages)} URLs
@@ -174,7 +174,7 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             {runs.length > 1 && hasData && !running && (
-              <label className="flex items-center gap-1.5 text-[11px] text-slate-500">
+              <label className="flex items-center gap-1.5 text-[12px] text-slate-500">
                 <span className="sr-only sm:not-sr-only">View</span>
                 <select className={selectCls} value={selectedRun} onChange={e => setRun(e.target.value)} aria-label="Audit to view">
                   <option value="">Latest audit</option>
@@ -222,7 +222,7 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
             <div className="h-2 rounded-full bg-slate-200 overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={cur.progress} aria-label="Audit progress">
               <div className="h-full bg-[#101ec5] transition-all duration-700" style={{ width: Math.max(2, cur.progress) + '%' }} />
             </div>
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-slate-600">
               <span>
                 Crawled {fmtN(cur.counts.fetched)} of max {fmtN(cur.counts.maxPages)}
               </span>
@@ -257,7 +257,7 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
                   </button>
                 </Note>
               ) : (
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[12px] text-slate-500">
                   {a.busy
                     ? 'Another browser tab or the scheduler is working on this audit right now. This screen follows along.'
                     : external
@@ -266,14 +266,14 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
                 </p>
               )
             ) : (
-              <p className="text-[11px] text-slate-500">Someone with permission to run audits started this. The progress updates every few seconds.</p>
+              <p className="text-[12px] text-slate-500">Someone with permission to run audits started this. The progress updates every few seconds.</p>
             )}
           </div>
         )}
 
         {failed && cur && (
           <Note tone="error">
-            The last audit failed ({fmtDate(cur.finishedAt || cur.updatedAt)}): {cur.error || 'unknown error'}. {st.canRun ? 'Check the settings and start it again.' : ''}
+            The last audit failed ({fmtDate(cur.finishedAt || cur.updatedAt)}): {(cur.error || 'unknown error').replace(/\.+$/, '')}. {st.canRun ? 'Check the settings and start it again.' : ''}
           </Note>
         )}
         {a.actionError && <Note tone="error">{a.actionError}</Note>}

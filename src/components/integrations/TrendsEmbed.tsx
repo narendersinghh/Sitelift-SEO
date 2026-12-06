@@ -61,17 +61,17 @@ export const TrendsEmbed: React.FC<Props> = ({ terms, geo, hl = 'en', initialTim
   return (
     <div className="space-y-2 min-w-0">
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-[11px] font-bold text-slate-700">Third party: Google Trends (relative 0-100)</span>
+        <span className="text-[12px] font-bold text-slate-700">Third party: Google Trends (relative 0-100)</span>
         <div className="flex items-center gap-1 flex-wrap" role="group" aria-label="Time range">
           {TRENDS_TIMES.map(o => (
-            <button key={o.id} type="button" onClick={() => setTime(o.id)} aria-pressed={time === o.id} className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold border ${time === o.id ? 'bg-[#101ec5] text-white border-[#101ec5]' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}>{o.label}</button>
+            <button key={o.id} type="button" onClick={() => setTime(o.id)} aria-pressed={time === o.id} className={`px-2 py-0.5 rounded-lg text-[12px] font-semibold border ${time === o.id ? 'bg-[#101ec5] text-white border-[#101ec5]' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}>{o.label}</button>
           ))}
         </div>
-        <a href={trendsExploreUrl(t, geo, time, hl)} target="_blank" rel="noopener noreferrer" className="text-[11px] font-bold text-[#101ec5] flex items-center gap-1 whitespace-nowrap">Open in Google Trends<ExternalLink className="w-3 h-3" /></a>
+        <a href={trendsExploreUrl(t, geo, time, hl)} target="_blank" rel="noopener noreferrer" className="text-[12px] font-bold text-[#101ec5] flex items-center gap-1 whitespace-nowrap">Open in Google Trends<ExternalLink className="w-3 h-3" /></a>
       </div>
       {frame('TIMESERIES', 360, 'Google Trends interest over time')}
       {showRelated && frame('RELATED_QUERIES', 420, 'Google Trends related queries')}
-      <p className="text-[11px] text-slate-500">100 is the peak for the chosen terms, place and time. It is not a search count.</p>
+      <p className="text-[12px] text-slate-500">100 is the peak for the chosen terms, place and time. It is not a search count.</p>
     </div>
   );
 };
