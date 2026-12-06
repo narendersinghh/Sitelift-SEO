@@ -32,6 +32,7 @@ import { th, td } from './ui/metrics';
 import { evaluateRuleMatch, resolveKeywordCategory, resolvePageCategory } from '../services/decliningPagesEngine';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs } from './ui/CapsuleTabs';
+import { can } from '../services/permissions';
 
 /** Returns an error message when a regex pattern does not compile, else ''. */
 const regexError = (pattern: string) => {
@@ -70,6 +71,7 @@ interface RulePreset {
 }
 
 export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, onRefresh }) => {
+  const canEdit = can('keywords');
   const [rules, setRules] = useState<CategoryRule[]>(() => storage.getCategoryRules(website.id));
   const [viewMode, setViewMode] = useState<'grouped' | 'priority'>('grouped');
   const [filterType, setFilterType] = useState<'all' | 'url' | 'keyword' | 'query'>('all');
@@ -555,6 +557,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
           </p>
         </div>
 
+        {canEdit ? (
         <div className="flex items-center gap-2.5 flex-wrap pt-2 border-t border-slate-100">
           <button
             onClick={handleReclassifyAll}
@@ -574,6 +577,9 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
             Add New Rule
           </button>
         </div>
+        ) : (
+          <p className="text-[11px] text-slate-500">View only: your access level cannot change category rules.</p>
+        )}
 
         {reclassifyToast && (
           <div role="status" className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-medium flex items-center gap-2 animate-in fade-in">
@@ -654,12 +660,14 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
               <p className="text-xs max-w-sm mx-auto mt-1 mb-4 text-slate-500">
                 Add rules to organize your website URLs and keywords into clear classification buckets.
               </p>
+              {canEdit && (
               <button
                 onClick={() => handleOpenAddForCategory('Blog')}
                 className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 shadow-xs"
               >
                 <Plus className="w-4 h-4" /> Add First Rule
               </button>
+              )}
             </div>
           ) : (
             categoryGroups.map((group, groupIdx) => {
@@ -714,6 +722,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                     </div>
 
                     {/* Add Rule specifically to THIS category */}
+                    {canEdit && (
                     <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
                       <button
                         onClick={() => handleOpenAddForCategory(group.category, group.targetType as any)}
@@ -723,6 +732,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                         <span>Add Rule to {group.category}</span>
                       </button>
                     </div>
+                    )}
                   </div>
 
                   {/* Rules in this category - Collapsible Body */}
@@ -767,6 +777,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                             </div>
 
                             {/* Actions */}
+                            {canEdit ? (
                             <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
                               {/* Priority Shift */}
                               <div className="flex items-center border border-slate-300 rounded-lg overflow-hidden bg-white shadow-2xs">
@@ -820,6 +831,11 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </div>
+                            ) : (
+                              <span className={`inline-flex items-center whitespace-nowrap shrink-0 self-start md:self-center px-3 py-1.5 rounded-lg text-xs font-bold border ${isRuleActive ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
+                                {isRuleActive ? 'Active' : 'Paused'}
+                              </span>
+                            )}
                           </div>
                         );
                       })}
@@ -841,7 +857,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                   <th className={th}>Rule</th>
                   <th className={th + ' hidden sm:table-cell'}>Category</th>
                   <th className={th + ' text-right'} title="Pages / queries this rule currently matches">Matches</th>
-                  <th className={th + ' w-32'}><span className="sr-only">Actions</span></th>
+                  {canEdit && <th className={th + ' w-32'}><span className="sr-only">Actions</span></th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
@@ -871,6 +887,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                           <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">{rule.category}</span>
                         </td>
                         <td className={td + ' text-right font-mono font-bold ' + (matchCount ? 'text-emerald-700' : 'text-slate-400')}>{matchCount}</td>
+                        {canEdit && (
                         <td className={td + ' text-right'}>
                           <div className="flex items-center justify-end gap-1">
                             <button
@@ -903,6 +920,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                             </button>
                           </div>
                         </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -913,6 +931,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
       )}
 
       {/* Preset Starters Gallery */}
+      {canEdit && (
       <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
         <div className="flex items-center justify-between">
           <div className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
@@ -962,6 +981,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
           })}
         </div>
       </div>
+      )}
 
       {/* Live Match Simulator */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">

@@ -30,6 +30,7 @@ import { fmt, PositionCell, StackCell, th, td } from './ui/metrics';
 import { today, addDays, currentMonth, dataEndDate } from '../utils/dates';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs, capsuleTabPanelProps } from './ui/CapsuleTabs';
+import { can } from '../services/permissions';
 
 interface KeywordResearchModalProps {
   keyword: Keyword | null;
@@ -44,6 +45,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
   onClose,
   onActivityCreated
 }) => {
+  const canPlan = can('keywords');
   const [activeTab, setActiveTab] = useState<'overview' | 'serp_competitors' | 'rank_history' | 'suggested_plan'>('overview');
   const [isSaved, setIsSaved] = useState(false);
   const [showCustomTask, setShowCustomTask] = useState(false);
@@ -590,10 +592,15 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                   <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
                     Data-Driven Activity Recommendations
                   </h4>
+                  {canPlan ? (
                   <p className="text-[11px] text-slate-500 mt-0.5">
                     Planned activities will immediately populate your Monthly SEO Activity Planner upon approval.
                   </p>
+                  ) : (
+                  <p className="text-[11px] text-slate-500 mt-0.5">View only: your access level cannot add activities.</p>
+                  )}
                 </div>
+                {canPlan && (
                 <button
                   onClick={() => setShowCustomTask(true)}
                   className="shrink-0 self-start sm:self-auto whitespace-nowrap px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-all"
@@ -601,6 +608,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                   <PlusCircle className="w-3.5 h-3.5" />
                   <span>Customize Plan</span>
                 </button>
+                )}
               </div>
 
               {/* Suggested Activities List */}
@@ -633,6 +641,12 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                     {(() => {
                       const saving = savingTitles.current.has(normTitle(act.title));
                       const planned = !saving && isAlreadyPlanned(act.title);
+                      if (!canPlan)
+                        return planned ? (
+                          <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 self-start text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+                            <CheckCircle2 className="w-3 h-3" /> Planned
+                          </span>
+                        ) : null;
                       return (
                         <button
                           type="button"
@@ -650,7 +664,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
               </div>
 
               {/* Custom Plan Creation Drawer */}
-              {showCustomTask && (
+              {canPlan && showCustomTask && (
                 <form onSubmit={handleCreateCustomTask} className="p-5 bg-white border border-blue-300 rounded-2xl space-y-3 shadow-xl animate-in fade-in duration-150">
                   <div className="flex items-start justify-between gap-3">
                     <h4 className="min-w-0 text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">

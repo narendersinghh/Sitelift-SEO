@@ -6,6 +6,7 @@ import { googleApi, GoogleStatus, GooglePropertiesResult, GoogleApiError, cleanP
 import { CopyButton, ErrorNote } from './GoogleConnectionPanel';
 import { api } from '../services/api';
 import { ProjectGoogleAccount } from './ProjectGoogleAccount';
+import { can } from '../services/permissions';
 
 // Property lists rarely change; keep them for 10 minutes so revisiting this page is instant.
 const propsCache = new Map<string, { at: number; data: GooglePropertiesResult }>();
@@ -34,12 +35,16 @@ const timeAgo = (iso?: string | null) => {
 export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRefresh, onNavigateToSettings }) => {
   const savedGa = storage.getGaConnections()[website.id];
   const savedGsc = storage.getGscConnections()[website.id];
+  const canConnect = can('connections');
+  const canSync = can('sync');
 
   const [status, setStatus] = useState<GoogleStatus | null>(googleApi.cachedStatus());
   const [statusError, setStatusError] = useState('');
   const [props, setProps] = useState<GooglePropertiesResult | null>(null);
   const needsSetup = (gsc?: { siteUrl?: string; status?: string }, ga?: { propertyId?: string; status?: string }) => !(gsc?.siteUrl || ga?.propertyId) || gsc?.status === 'error' || ga?.status === 'error';
-  const [editing, setEditing] = useState(needsSetup(savedGsc, savedGa));
+  const [editingState, setEditing] = useState(needsSetup(savedGsc, savedGa));
+  // Without the connections permission the saved properties are shown read-only.
+  const editing = editingState && canConnect;
   const [loadingProps, setLoadingProps] = useState(false);
   const [propsError, setPropsError] = useState('');
   // The Google account this project uses: its own, or the workspace connection.
@@ -95,7 +100,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
     setGaTest({});
     setSyncMsg(null);
     setProps(null);
-    const edit = needsSetup(savedGsc, savedGa);
+    const edit = needsSetup(savedGsc, savedGa) && canConnect;
     setEditing(edit);
     // Already connected sites show their saved properties straight away; Google is only asked when changing them.
     googleApi
@@ -181,7 +186,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
     force(x => x + 1);
     // First successful connection: import data straight away.
     const neverSynced = !storage.getGscConnections()[website.id]?.lastSyncedAt && !storage.getGaConnections()[website.id]?.lastSyncedAt;
-    if ((g.ok || a.ok) && neverSynced) handleSync();
+    if ((g.ok || a.ok) && neverSynced && canSync) handleSync();
   };
 
   const handleSync = async () => {
@@ -287,12 +292,16 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
                 </div>
               ))}
             </div>
+            {canConnect ? (
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" onClick={() => { setEditing(true); if (conn.connected) loadProps(); }} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50">Change properties</button>
               <button type="button" onClick={handleSaveAndTest} disabled={saving || !conn.connected} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50">
                 {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}{saving ? 'Testing…' : 'Test access again'}
               </button>
             </div>
+            ) : (
+              <p className="text-[11px] text-slate-500">View only: your access level cannot change Google connections.</p>
+            )}
             <TestLine t={gscTest} />
             <TestLine t={gaTest} />
           </div>
@@ -399,13 +408,15 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
             <span className="w-7 h-7 shrink-0 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-bold">3</span>
             <div>
               <h2 className="text-sm font-bold text-slate-900">Import data</h2>
-              <p className="text-xs text-slate-500 mt-0.5">Data refreshes automatically once a day when Sitelift is opened. You can also sync now.</p>
+              <p className="text-xs text-slate-500 mt-0.5">Data refreshes automatically once a day when Sitelift is opened.{canSync ? ' You can also sync now.' : ''}</p>
             </div>
           </div>
+          {canSync && (
           <button type="button" onClick={handleSync} disabled={syncing || !hasSaved || !conn.connected} className="self-start inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-black text-white text-sm font-semibold disabled:opacity-50">
             <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
             {syncing ? 'Importing from Google…' : 'Sync data now'}
           </button>
+          )}
         </div>
 
         <div className="grid sm:grid-cols-2 gap-3">
@@ -444,7 +455,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
             )}
           </div>
         )}
-        {!syncMsg && <AlertNote show={!!(gscConn?.status === 'error' || gaConn?.status === 'error')} />}
+        {!syncMsg && canConnect && <AlertNote show={!!(gscConn?.status === 'error' || gaConn?.status === 'error')} />}
       </div>
     </div>
   );

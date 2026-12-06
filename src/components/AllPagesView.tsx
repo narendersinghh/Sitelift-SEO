@@ -28,6 +28,7 @@ import { addDays, currentMonth, dataEndDate, today } from '../utils/dates';
 import { fmt, compact, StackCell, PositionCell, th, td } from './ui/metrics';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs } from './ui/CapsuleTabs';
+import { can } from '../services/permissions';
 
 /** "Add Task" from this page creates an on-page optimisation (title, meta, headings, internal links). */
 const ADD_TASK_TYPE: ActivityType = 'title_meta_improvement';
@@ -110,6 +111,8 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
   const [planTaskPriority, setPlanTaskPriority] = useState<'critical' | 'high' | 'medium' | 'low'>('high');
   const [taskAddedToast, setTaskAddedToast] = useState(false);
   const modalTitleId = useId();
+
+  const canEdit = can('keywords');
 
   // Fetch submitted pages from storage
   const submittedPages = storage.getSubmittedPages(website.id);
@@ -515,7 +518,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
       )}
 
       {/* Bulk Action Toolbar */}
-      {selectedPageIds.size > 0 && (
+      {canEdit && selectedPageIds.size > 0 && (
         <div className="flex items-center justify-between p-3.5 bg-blue-50 border border-blue-200 rounded-2xl shadow-xs text-xs">
           <div className="flex items-center gap-2 text-blue-900 font-bold">
             <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-md bg-blue-600 text-white font-mono text-[11px]">
@@ -547,6 +550,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
           <table className="w-full text-left text-xs text-slate-700">
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
+                {canEdit && (
                 <th className="w-10 px-3 py-3 text-center">
                   <input
                     type="checkbox"
@@ -570,6 +574,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                     aria-label="Select all pages on this page of results"
                   />
                 </th>
+                )}
                 <th className={th}>Page</th>
                 <th className={th + ' text-right'} title="Search Console clicks, with click-through rate">Clicks</th>
                 <th className={th + ' text-right hidden md:table-cell'} title="Search Console impressions">Impressions</th>
@@ -581,7 +586,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
             <tbody className="divide-y divide-slate-100 font-sans bg-white">
               {paginatedPages.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-14 text-center text-slate-500">
+                  <td colSpan={canEdit ? 7 : 6} className="px-6 py-14 text-center text-slate-500">
                     {totalCount === 0 ? (
                       <div className="max-w-md mx-auto space-y-3">
                         <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto border border-blue-200 shadow-xs">
@@ -592,7 +597,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                           Pages are populated automatically when you connect Google Search Console and GA4, or when XML sitemaps are imported for <span className="font-mono text-slate-700 font-semibold">{website.domain}</span>.
                         </p>
                         <div className="flex items-center justify-center gap-2 pt-2">
-                          {onNavigateToConnections && (
+                          {onNavigateToConnections && can('connections') && (
                             <button
                               onClick={onNavigateToConnections}
                               className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition-all flex items-center gap-1.5"
@@ -625,6 +630,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
               ) : (
                 paginatedPages.map(page => (
                   <tr key={page.id} onClick={() => setSelectedPageForModal(page)} className={`hover:bg-blue-50/40 transition-colors group cursor-pointer ${selectedPageIds.has(page.id) ? 'bg-blue-50/60' : ''}`}>
+                    {canEdit && (
                     <td className="w-10 px-3 py-2.5 text-center" onClick={e => e.stopPropagation()}>
                       <input
                         type="checkbox"
@@ -634,6 +640,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                         aria-label={`Select ${page.cleanPath}`}
                       />
                     </td>
+                    )}
                     <td className={td + ' max-w-0 w-full'}>
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="font-semibold text-slate-900 truncate" title={page.cleanPath}>{page.cleanPath}</span>
@@ -672,6 +679,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                       >
                         <BarChart3 className="w-4 h-4" />
                       </button>
+                      {canEdit && (
                       <button
                         onClick={e => handleDeleteSingle(page.id, e)}
                         className="p-1.5 ml-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
@@ -680,6 +688,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
+                      )}
                     </td>
                   </tr>
                 ))
@@ -924,6 +933,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
               </div>
 
               {/* Add Activity Task Form */}
+              {canEdit && (
               <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -973,6 +983,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                   </div>
                 </form>
               </div>
+              )}
 
             </div>
 

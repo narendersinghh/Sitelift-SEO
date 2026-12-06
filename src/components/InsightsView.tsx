@@ -18,6 +18,7 @@ import { storage } from '../services/storage';
 import { runInsightEngine } from '../services/insightEngine';
 import { addDays, currentMonth, today } from '../utils/dates';
 import { CapsuleTabs } from './ui/CapsuleTabs';
+import { can } from '../services/permissions';
 
 interface InsightsViewProps {
   website: Website;
@@ -25,6 +26,7 @@ interface InsightsViewProps {
 }
 
 export const InsightsView: React.FC<InsightsViewProps> = ({ website, onNavigateToActivities }) => {
+  const canPlan = can('keywords');
   const [insights, setInsights] = useState<Insight[]>(() => storage.getInsights(website.id));
   const [severityFilter, setSeverityFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<string>('all');
@@ -155,14 +157,14 @@ export const InsightsView: React.FC<InsightsViewProps> = ({ website, onNavigateT
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap pt-2 border-t border-slate-100">
-          <button
+          {can('keywords', 'sync') && <button
             onClick={handleRunEngine}
             disabled={isScanning}
             className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-xl text-xs font-bold text-white shadow-xs transition-all disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isScanning ? 'animate-spin' : ''}`} />
             <span>{isScanning ? 'Evaluating Diagnostic Rules...' : 'Re-Evaluate Insights On-Demand'}</span>
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -242,7 +244,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({ website, onNavigateT
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                       Task Planned
                     </span>
-                  ) : (
+                  ) : canPlan && (
                     <button
                       onClick={() => handleConvertToActivity(ins)}
                       className="flex items-center gap-1.5 px-3.5 py-2 bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white rounded-xl text-xs font-bold border border-blue-200 hover:border-blue-600 shadow-xs transition-all"

@@ -30,6 +30,7 @@ import { today, addDays, monthStart, monthEnd, currentMonth } from '../utils/dat
 import { th, td } from './ui/metrics';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs } from './ui/CapsuleTabs';
+import { can } from '../services/permissions';
 
 interface ActivitiesViewProps {
   website: Website;
@@ -48,6 +49,7 @@ type PresetKey =
   | 'custom';
 
 export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
+  const canEdit = can('keywords');
   // Primary Date Range Filter State (defaults to the current month)
   const [activePreset, setActivePreset] = useState<PresetKey>('this_month');
   const [startDate, setStartDate] = useState<string>(() => monthStart(0));
@@ -469,6 +471,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
         </div>
 
         <div className="flex items-center justify-between gap-3 flex-wrap pt-2 border-t border-slate-100">
+          {canEdit ? (
           <div className="flex items-center gap-2 flex-wrap">
             {/* Auto-generate from Insights */}
             <button
@@ -491,6 +494,9 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
               <span>New Task</span>
             </button>
           </div>
+          ) : (
+            <p className="text-[11px] text-slate-500">View only: your access level cannot change activities.</p>
+          )}
 
           {/* View Toggle */}
           <CapsuleTabs
@@ -860,8 +866,9 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 <Sparkles className="w-3.5 h-3.5 text-amber-600" />
                 Suggested ({suggestedActivities.length})
               </h2>
-              <p className="text-[11px] text-slate-600 mt-0.5">Approve a suggestion to put it on the board, or dismiss it.</p>
+              {canEdit && <p className="text-[11px] text-slate-600 mt-0.5">Approve a suggestion to put it on the board, or dismiss it.</p>}
             </div>
+            {canEdit && (
             <button
               type="button"
               onClick={approveAll}
@@ -870,6 +877,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
               <ThumbsUp className="w-3.5 h-3.5" />
               <span>Approve all</span>
             </button>
+            )}
           </div>
           <ul className="space-y-2">
             {suggestedActivities.map(act => (
@@ -884,6 +892,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                   {act.description && <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{act.description}</p>}
                   {act.relatedPageUrl && <div className="text-[10px] text-blue-700 font-mono truncate mt-0.5" title={act.relatedPageUrl}>{act.relatedPageUrl}</div>}
                 </div>
+                {canEdit && (
                 <div className="flex items-center gap-1 shrink-0">
                   <button
                     type="button"
@@ -910,6 +919,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
+                )}
               </li>
             ))}
           </ul>
@@ -958,6 +968,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                             {act.priority}
                           </span>
 
+                          {canEdit && (
                           <div className="flex items-center gap-1">
                             <button
                               onClick={() => handleEditClick(act)}
@@ -976,6 +987,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
+                          )}
                         </div>
 
                         <div>
@@ -1004,7 +1016,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
 
                         {/* Status Mover Quick Buttons */}
                         <div className="flex items-center justify-end gap-1 pt-1">
-                          {act.status === 'approved' && (
+                          {canEdit && act.status === 'approved' && (
                             <button
                               onClick={() => handleUpdateStatus(act.id, 'in_progress')}
                               className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold flex items-center gap-1 transition"
@@ -1013,7 +1025,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                               <ChevronRight className="w-3 h-3" />
                             </button>
                           )}
-                          {act.status === 'in_progress' && (
+                          {canEdit && act.status === 'in_progress' && (
                             <button
                               onClick={() => handleUpdateStatus(act.id, 'completed')}
                               className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold flex items-center gap-1 transition"
@@ -1047,7 +1059,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 <th className={th}>Task</th>
                 <th className={th}>Status</th>
                 <th className={th + ' hidden md:table-cell'}>Owner & due</th>
-                <th className={th + ' w-20'}><span className="sr-only">Actions</span></th>
+                {canEdit && <th className={th + ' w-20'}><span className="sr-only">Actions</span></th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -1063,6 +1075,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                     </div>
                   </td>
                   <td className={td}>
+                    {canEdit ? (
                     <select
                       value={act.status}
                       onChange={e => handleUpdateStatus(act.id, e.target.value as any)}
@@ -1079,11 +1092,21 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                       <option value="completed">Completed</option>
                       <option value="ignored">Ignored</option>
                     </select>
+                    ) : (
+                      <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[11px] font-bold px-2 py-1 rounded-lg border ${
+                        act.status === 'completed' ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                        : act.status === 'in_progress' ? 'bg-amber-50 text-amber-800 border-amber-300'
+                        : 'bg-slate-50 text-slate-700 border-slate-300'
+                      }`}>
+                        {({ suggested: 'Suggested', approved: 'Approved', in_progress: 'In progress', completed: 'Completed', ignored: 'Ignored' } as Record<string, string>)[act.status] || act.status}
+                      </span>
+                    )}
                   </td>
                   <td className={td + ' hidden md:table-cell whitespace-nowrap'}>
                     <div className="font-semibold text-slate-700">{act.assignedUser || 'Unassigned'}</div>
                     <div className="text-[10px] text-slate-500">{act.dueDate || 'No due date'}</div>
                   </td>
+                  {canEdit && (
                   <td className={td + ' text-right whitespace-nowrap'}>
                     <button onClick={() => handleEditClick(act)} className="p-1.5 text-slate-400 hover:text-blue-600 rounded-lg hover:bg-slate-100 transition-colors" title="Edit task" aria-label="Edit task">
                       <Edit2 className="w-3.5 h-3.5" />
@@ -1092,6 +1115,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </td>
+                  )}
                 </tr>
               ))}
             </tbody>

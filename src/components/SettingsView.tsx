@@ -46,6 +46,7 @@ import { GoogleConnectionPanel } from './GoogleConnectionPanel';
 import { CapsuleTabs } from './ui/CapsuleTabs';
 import { CompanyProfileSettings } from './reports/CompanyProfileSettings';
 import { ActivityRetentionSetting } from './logs/ActivityRetentionSetting';
+import { can, isFullAdmin } from '../services/permissions';
 
 interface SettingsViewProps {
   onRefresh: () => void;
@@ -53,10 +54,11 @@ interface SettingsViewProps {
 
 type TabType = 'google' | 'company' | 'ai' | 'automation' | 'retention' | 'maintenance';
 
-/** `#/settings?section=company` opens the Company tab directly (used by the Reports page). */
+/** `#/settings?section=company` (or `ai`, `retention`) opens that tab directly (used by the Reports page). */
 const initialSettingsTab = (): TabType => {
   const q = new URLSearchParams((window.location.hash.split('?')[1] || '') as string);
-  return q.get('section') === 'company' ? 'company' : q.get('section') === 'retention' ? 'retention' : 'google';
+  const s = q.get('section');
+  return s === 'company' || s === 'ai' || s === 'retention' ? s : 'google';
 };
 
 /** Allowed retention window for every data type (days). */
@@ -69,6 +71,10 @@ const retentionError = (v: number): string =>
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
   const [activeTab, setActiveTab] = useState<TabType>(initialSettingsTab);
+  // Without the settings permission every form here is view only (the API refuses the save too).
+  const canSettings = can('settings');
+  const fullAdmin = isFullAdmin();
+  const canRunAutomation = can('sync');
   const [company, setCompany] = useState<CompanyProfile>(() => storage.getCompanyProfile());
   const [settings, setSettings] = useState<AppSettings>(() => storage.getSettings());
   const [savedMessage, setSavedMessage] = useState('');
@@ -188,6 +194,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
 
   const handleSave = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (!canSettings) return;
 
     if ([dailyMetricsDays, gscQueryDays, rankSnapshotDays, syncLogsDays].some(v => retentionError(v))) {
       setActiveTab('retention');
@@ -290,7 +297,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
           <p className="text-xs text-slate-500 mt-1">
             Google connection, company profile for reports, rank tracking, AI, daily automation, data retention and reset.
           </p>
+          {!canSettings && <p className="text-[11px] text-slate-500 mt-1">View only: your access level cannot change settings.</p>}
         </div>
+        {canSettings && (
         <button
           type="button"
           onClick={() => handleSave()}
@@ -299,6 +308,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
           <Check className="w-4 h-4" />
           <span>Save Changes</span>
         </button>
+        )}
       </div>
 
       {/* Notifications */}
@@ -344,6 +354,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                 <Key className="w-4 h-4 text-emerald-600" />
                 Keyword Rank Tracker API (Provider Agnostic)
               </div>
+              {canSettings && (
               <button
                 type="button"
                 onClick={handleTestSerp}
@@ -353,12 +364,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                 <RefreshCw className={`w-3.5 h-3.5 text-emerald-600 ${isTestingSerp ? 'animate-spin' : ''}`} />
                 <span>{isTestingSerp ? 'Testing Provider...' : 'Test SERP Connection'}</span>
               </button>
+              )}
             </div>
 
             <p className="text-xs text-slate-600 leading-relaxed">
               Bright Data is <strong>not mandatory</strong>. You can connect any SERP provider (Serper.dev, SerpApi, DataForSEO, any custom REST endpoint, Bright Data) or use the <strong>built-in rank engine</strong> with zero external keys.
             </p>
 
+            <fieldset disabled={!canSettings} className="min-w-0 space-y-4">
             {/* Provider Selector */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs pt-1">
               <div>
@@ -468,6 +481,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                 </span>
               </div>
             )}
+            </fieldset>
 
             {serpTestResult && (
               <div className={`p-3.5 rounded-xl border text-xs flex items-start gap-2 ${
@@ -491,7 +505,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
 
       {/* TAB 2: AI INTELLIGENCE */}
       {activeTab === 'ai' && (
-        <div className="space-y-6">
+        <fieldset disabled={!canSettings} className="space-y-6 min-w-0">
           <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xs">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -606,6 +620,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
             </div>
 
             <div className="pt-2 flex items-center justify-between border-t border-slate-100 flex-wrap gap-3">
+              {canSettings && (
               <button
                 type="button"
                 onClick={handleTestAiConnection}
@@ -615,6 +630,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                 <Sparkles className={`w-3.5 h-3.5 text-purple-600 ${isTestingAi ? 'animate-spin' : ''}`} />
                 <span>{isTestingAi ? 'Querying Model...' : 'Test AI Connection'}</span>
               </button>
+              )}
 
               <p className="text-[11px] text-slate-500">
                 Keys remain private to your local server deployment.
@@ -633,7 +649,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
               </div>
             )}
           </div>
-        </div>
+        </fieldset>
       )}
 
       {/* TAB 3: AUTOMATION & CRON */}
@@ -660,6 +676,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                 </p>
               </div>
 
+              {canRunAutomation && (
               <button
                 type="button"
                 onClick={handleExecuteAutomationCycle}
@@ -669,6 +686,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                 <Zap className={`w-3.5 h-3.5 ${isExecutingAutomation ? 'animate-spin' : ''}`} />
                 <span>{isExecutingAutomation ? 'Executing Sync Cycle...' : 'Run Automation Now'}</span>
               </button>
+              )}
             </div>
 
             {automationResult && (
@@ -731,7 +749,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                 Schedule & Timezone Configuration
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <fieldset disabled={!canSettings} className="min-w-0 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                 <div>
                   <label className="block text-slate-700 font-bold mb-1">Application Name</label>
                   <input
@@ -761,7 +779,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                     <option value="Australia/Sydney">Australia/Sydney (AEST)</option>
                   </select>
                 </div>
-              </div>
+              </fieldset>
             </div>
 
             <div className="pt-3 border-t border-slate-100 text-[11px] text-slate-500 leading-relaxed">
@@ -786,6 +804,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
               Keep database size lightweight on shared hosting. The daily automation run deletes granular rows older than these limits. Each value must be between {RETENTION_MIN} and {RETENTION_MAX} days.
             </p>
 
+            <fieldset disabled={!canSettings} className="min-w-0 space-y-4">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs pt-2">
               <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
                 <label htmlFor="retention-dailyMetricsDays" className="block text-slate-700 mb-1 font-bold">Daily Page Metrics</label>
@@ -898,6 +917,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                 />
               </label>
             </div>
+            </fieldset>
 
             <ActivityRetentionSetting />
           </div>
@@ -914,7 +934,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs pt-2">
-              {/* Reset to Factory Defaults */}
+              {/* Reset to Factory Defaults (full administrators only, like the API) */}
+              {fullAdmin && (
               <div className="p-4 rounded-xl border border-rose-200 bg-rose-50/50 space-y-3 flex flex-col justify-between">
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-2 text-rose-900 font-bold">
@@ -933,6 +954,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   Reset Everything
                 </button>
               </div>
+              )}
 
               {/* Export JSON Config */}
               <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/50 space-y-3 flex flex-col justify-between">
@@ -960,6 +982,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
       )}
 
       {/* Save Button Bar (Always visible at bottom) */}
+      {canSettings && (
       <div className="flex items-center justify-between pt-4 border-t border-slate-200 flex-wrap gap-3">
         <span className="text-xs text-slate-500">Changes are saved to your server when you click Save.</span>
         <button
@@ -971,9 +994,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
           <span>Save All Settings</span>
         </button>
       </div>
+      )}
 
       {/* Reset Database Confirmation Modal */}
-      {showResetModal && (
+      {fullAdmin && showResetModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
           <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 shadow-xl space-y-4">
             <h3 className="text-sm font-bold text-rose-700 uppercase tracking-wider flex items-center gap-2">

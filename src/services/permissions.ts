@@ -77,7 +77,9 @@ export const KEY_PERMS: Record<string, Permission[]> = {
   sitelift_category_rules: ['keywords'],
   sitelift_hidden_pages: ['keywords'],
   sitelift_submitted_pages: ['keywords'],
-  sitelift_activities: ['keywords']
+  sitelift_activities: ['keywords'],
+  sitelift_insights: ['keywords', 'sync'],
+  sitelift_search_extras: ['sync']
 };
 
 storage.setWriteGuard(key => !KEY_PERMS[key] || can(...KEY_PERMS[key]));

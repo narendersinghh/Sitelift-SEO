@@ -4,6 +4,7 @@ import { Website } from '../types';
 import { googleApi, GoogleStatus, startGoogleOAuthPopup } from '../services/google';
 import { CopyButton } from './GoogleConnectionPanel';
 import { CapsuleTabs } from './ui/CapsuleTabs';
+import { can, isFullAdmin } from '../services/permissions';
 
 type Props = {
   website: Website;
@@ -27,6 +28,8 @@ export const ProjectGoogleAccount: React.FC<Props> = ({ website, status, statusE
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const oauthReady = !!(status?.oauth.clientId && status.oauth.hasClientSecret);
+  const canConnect = can('connections');
+  const fullAdmin = isFullAdmin();
 
   const run = async (fn: () => Promise<GoogleStatus | null>, okText: string) => {
     setBusy(true);
@@ -92,30 +95,44 @@ export const ProjectGoogleAccount: React.FC<Props> = ({ website, status, statusE
                 {conn.mode === 'service_account' && <CopyButton value={conn.identity} label="Copy" />}
               </div>
             )}
-            {status && !conn.connected && <p className="text-xs text-slate-600 mt-1">Connect Google once in Settings for all projects, or give this project its own Google account.</p>}
+            {status && !conn.connected && (
+              <p className="text-xs text-slate-600 mt-1">
+                {fullAdmin
+                  ? 'Connect Google once in Settings for all projects, or give this project its own Google account.'
+                  : canConnect
+                    ? 'Ask an administrator to connect Google for all projects, or give this project its own Google account.'
+                    : 'Google is not connected for this project. Ask an administrator to connect it.'}
+              </p>
+            )}
           </div>
         </div>
-        {status && (
+        {status && (canConnect || fullAdmin) && (
           <div className="flex flex-wrap gap-2 shrink-0">
             {conn.own ? (
+              canConnect && (
               <button type="button" onClick={useWorkspace} disabled={busy} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
                 <Undo2 className="w-3.5 h-3.5" /> Use workspace account
               </button>
+              )
             ) : (
+              fullAdmin && (
               <button type="button" onClick={onNavigateToSettings} className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold ${conn.connected ? 'border border-slate-300 text-slate-700 hover:bg-slate-50' : 'bg-blue-600 text-white hover:bg-blue-700'}`}>
                 <SettingsIcon className="w-3.5 h-3.5" /> {conn.connected ? 'Manage workspace account' : 'Connect Google for all projects'}
               </button>
+              )
             )}
+            {canConnect && (
             <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50">
               <Users className="w-3.5 h-3.5" /> {conn.own ? 'Change account' : 'Use a different account'}
             </button>
+            )}
           </div>
         )}
       </div>
 
       {msg && <p role="status" className={`mt-3 text-xs rounded-lg px-3 py-2 ${msg.ok ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-rose-50 text-rose-800 border border-rose-200'}`}>{msg.text}</p>}
 
-      {open && (
+      {open && canConnect && (
         <div className="mt-4 border border-slate-200 rounded-xl bg-slate-50/60 p-4 space-y-3">
           <p className="text-xs text-slate-600">
             Use this when {website.domain}'s Analytics and Search Console are in a different Google account (for example the client's own). Only this project uses it; other projects keep the workspace account.

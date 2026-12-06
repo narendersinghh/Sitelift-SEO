@@ -23,6 +23,7 @@ import { syncSearchExtras } from '../services/google';
 import { SEARCH_TYPE_LABELS, aiOverviewTotals, aiReferralSummary, parseGscAiExport, sumDaily } from '../services/searchExtras';
 import { addDays, dataEndDate, rollingWindow, today } from '../utils/dates';
 import { fmt, compact, signed, ChangeCell, StackCell, th, td } from './ui/metrics';
+import { can } from '../services/permissions';
 
 interface AiVisibilityViewProps {
   website: Website;
@@ -216,6 +217,9 @@ const MiniBars: React.FC<{ data: { date: string; value: number }[]; label: strin
 /* ---------- view ---------- */
 
 export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onNavigateToConnections }) => {
+  // Fetching from Google and importing the Search Console export both change the saved data.
+  const canSync = can('sync');
+  const canConnect = can('connections');
   const [rev, setRev] = useState(0);
   const [days, setDays] = useState(28);
   const [syncing, setSyncing] = useState(false);
@@ -363,7 +367,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
 
   const scUrl = hasGsc ? `https://search.google.com/search-console/performance/search-analytics?resource_id=${encodeURIComponent(gsc!.siteUrl)}` : 'https://search.google.com/search-console';
 
-  const syncButton = (label: string, primary = false) => (
+  const syncButton = (label: string, primary = false) => canSync && (
     <button
       type="button"
       onClick={runSync}
@@ -403,9 +407,11 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
         {!connected && (
           <Note tone="warn">
             Google isn&rsquo;t connected for this website yet, so AI assistant visits and Search Console data can&rsquo;t be fetched.{' '}
+            {canConnect && (
             <button type="button" onClick={onNavigateToConnections} className="font-bold underline underline-offset-2 hover:text-amber-950 inline-flex items-center gap-1">
               <Radio className="w-3.5 h-3.5" /> Open API Connection
             </button>
+            )}
           </Note>
         )}
         {syncMsg && (
@@ -438,7 +444,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
           </p>
           <div className="flex justify-center gap-2 flex-wrap pt-1">
             {syncButton('Fetch AI & search data', true)}
-            {!connected && (
+            {!connected && canConnect && (
               <button
                 type="button"
                 onClick={onNavigateToConnections}
@@ -457,7 +463,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
         title="AI Overviews & AI Mode"
         subtitle="Clicks and impressions from Google's AI features, from Search Console's Generative AI report. Google only shows this report in Search Console itself (not in its API), so it is imported from the export."
         right={
-          ai ? (
+          ai && canSync ? (
             <>
               <button
                 type="button"
@@ -485,7 +491,9 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
           </div>
         )}
 
-        {!ai || !aiView ? (
+        {(!ai || !aiView) && !canSync ? (
+          <p className="text-xs text-slate-500">No AI Overviews & AI Mode data has been imported yet.</p>
+        ) : !ai || !aiView ? (
           <div className="grid gap-4 md:grid-cols-[1fr_auto] md:items-center">
             <ol className="space-y-2 text-xs text-slate-700">
               {[
@@ -625,9 +633,11 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
             {!hasGa && !extras?.aiReferrals?.length && !extras?.aiReferralsError && (
               <Note tone="warn">
                 No GA4 property is linked to this website.{' '}
+                {canConnect && (
                 <button type="button" onClick={onNavigateToConnections} className="font-bold underline underline-offset-2">
                   Link one in API Connection
                 </button>
+                )}
               </Note>
             )}
             {(extras?.aiReferrals || extras?.aiReferralsError) && (
