@@ -1,5 +1,24 @@
 export type WebsiteStatus = 'active' | 'paused' | 'archived' | 'deleted';
 
+/** What the business is and who it serves. Filled by "Analyze with AI" on the project or by hand; reports use it. */
+export interface BusinessProfile {
+  summary: string;
+  industry: string;
+  businessModel: string;
+  offerings: string[];
+  targetAudience: string[];
+  markets: string[];
+  competitors: string[];
+  usps: string[];
+  goals: string[];
+  marketInsights: string[];
+  brandVoice: string;
+  keyTopics: string[];
+  source?: 'ai' | 'manual';
+  analyzedAt?: string;
+  updatedAt?: string;
+}
+
 export interface Website {
   id: string;
   name: string;
@@ -8,6 +27,7 @@ export interface Website {
   status: WebsiteStatus;
   brandTerms: string[];
   notes?: string;
+  business?: BusinessProfile;
   createdAt: string;
   updatedAt: string;
   gaPropertyId?: string;
@@ -566,6 +586,10 @@ export interface ReportDesign {
   density: 'compact' | 'comfortable' | 'spacious';
   dark?: boolean; // dark page background
   builtIn?: boolean;
+  /** Custom designs: the built-in design it started from (used to draw reports if the custom design is deleted). */
+  basedOn?: string;
+  /** Custom designs: when it was created (ISO), to list them in a stable order. */
+  createdAt?: string;
 }
 
 export type ReportPdfOrientation = 'portrait' | 'landscape';
@@ -645,6 +669,8 @@ export interface ReportConfig {
   companyProfileId?: string;
   /** Design id (see ReportDesign); 'classic' when missing. */
   designId?: string;
+  /** Copy of a custom design kept with the report, so it still renders the same if that design is deleted. */
+  designSnapshot?: ReportDesign;
   /** Per-report branding overrides on top of the design defaults and the company profile. */
   branding?: Partial<ReportBranding>;
   /** Metrics, keywords, pages and queries left out of this report. */
