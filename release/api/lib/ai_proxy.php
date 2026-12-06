@@ -24,7 +24,8 @@ function ai_proxy_settings(): array
     $g = state_read('sitelift_global_settings');
     $ai = is_array($g) && is_array($g['aiSettings'] ?? null) ? $g['aiSettings'] : [];
     return [
-        'enabled' => !empty($ai['enabled']),
+        // Only an explicit false turns the AI off (settings saved before the switch existed count as on, as Settings shows them).
+        'enabled' => !array_key_exists('enabled', $ai) || !in_array($ai['enabled'], [false, 'false', 0, '0'], true),
         'provider' => in_array($ai['provider'] ?? '', ['gemini', 'openai', 'anthropic', 'openrouter', 'custom'], true) ? $ai['provider'] : 'openai',
         'apiKey' => trim((string) ($ai['apiKey'] ?? '')),
         'model' => trim((string) ($ai['model'] ?? '')),
