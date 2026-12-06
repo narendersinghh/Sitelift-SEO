@@ -157,6 +157,16 @@ export const reportProfileAndDesign = (config: Partial<ReportConfig>): { company
   return { companyProfileId: profile.id, designId: config.designId || profile.defaultDesignId || DEFAULT_REPORT_DESIGN_ID };
 };
 
+/** Whether Google Analytics 4 and Search Console are connected for a website (as recorded in a report's data status). */
+export const googleConnectionStatus = (website: Website): { ga4Connected: boolean; gscConnected: boolean } => {
+  const gaConn = storage.getGaConnections()[website.id];
+  const gscConn = storage.getGscConnections()[website.id];
+  return {
+    ga4Connected: !!(gaConn?.propertyId || website.gaPropertyId) && gaConn?.status !== 'disconnected',
+    gscConnected: !!(gscConn?.siteUrl || website.gscSiteUrl) && gscConn?.status !== 'disconnected'
+  };
+};
+
 /** Reports saved by older versions have a different snapshot shape and must be regenerated. */
 export const isCurrentReport = (r: any): r is MonthlyReport =>
   !!r && r.version === 2 && !!r.snapshotData && !!r.snapshotData.kpis && !!r.snapshotData.period;
@@ -380,24 +390,25 @@ export function buildAiVisibility(siteId: string, from: string, to: string, prev
  * Builds a monthly report snapshot from the real GA4 / Search Console / rank / activity data stored
  * for the website. Every figure is scoped to the selected month (vs the previous month). The report id
  * is `rep-${month}-${siteId}`, so regenerating a month replaces the earlier snapshot (keeping its
- * config, section order and notes). Pass `opts.reportId` to regenerate a duplicated report in place.
+ * config, section order and notes). Pass `opts.reportId` to regenerate a duplicated report in place, and
+ * `opts.fresh` to replace the stored report with a new one (its title, notes and customizations are dropped).
  */
 export async function generateReportSnapshot(
   website: Website,
   monthStr: string,
   customConfig?: Partial<ReportConfig>,
-  opts: { reportId?: string; title?: string } = {}
+  opts: { reportId?: string; title?: string; fresh?: boolean } = {}
 ): Promise<MonthlyReport> {
   const siteId = website.id;
   const reportId = opts.reportId || reportIdFor(monthStr, siteId);
-  const existing = storage.getMonthlyReports(siteId).find(r => r.id === reportId);
+  const existing = opts.fresh ? undefined : storage.getMonthlyReports(siteId).find(r => r.id === reportId);
   const existingCfg: Partial<ReportConfig> = existing
     ? isCurrentReport(existing)
       ? existing.config
       : { clientName: (existing as any).config?.clientName, customIntro: '' }
     : // carry section order / toggles from the most recent report of this site
       (() => {
-          const last = storage.getMonthlyReports(siteId).filter(isCurrentReport).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+          const last = storage.getMonthlyReports(siteId).filter(r => r.id !== reportId && isCurrentReport(r)).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
           return last ? { sections: last.config.sections, sectionOrder: last.config.sectionOrder, topLimit: last.config.topLimit } : {};
         })();
   const config = normalizeReportConfig({
@@ -440,10 +451,7 @@ export async function generateReportSnapshot(
   const hasPrevGa = ppm.length > 0;
   const hasGsc = gsc.length > 0;
   const hasPrevGsc = pgsc.length > 0;
-  const gaConn = storage.getGaConnections()[siteId];
-  const gscConn = storage.getGscConnections()[siteId];
-  const ga4Connected = !!(gaConn?.propertyId || website.gaPropertyId) && gaConn?.status !== 'disconnected';
-  const gscConnected = !!(gscConn?.siteUrl || website.gscSiteUrl) && gscConn?.status !== 'disconnected';
+  const { ga4Connected, gscConnected } = googleConnectionStatus(website);
   const brandTerms = (website.brandTerms && website.brandTerms.length ? website.brandTerms : [website.name.split(' ')[0]]).filter(Boolean);
 
   /* ---------- KPIs ---------- */

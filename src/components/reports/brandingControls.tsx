@@ -265,8 +265,10 @@ export const DesignPicker: React.FC<{
   onChange: (id: string) => void;
   brandingFor: (d: ReportDesign) => ReportBranding;
   name: string;
-}> = ({ designs, value, onChange, brandingFor, name }) => (
-  <div role="radiogroup" aria-label={name} className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+  /** Grid columns (default: 2, 3 from the sm breakpoint). */
+  columnsClassName?: string;
+}> = ({ designs, value, onChange, brandingFor, name, columnsClassName = 'grid-cols-2 sm:grid-cols-3' }) => (
+  <div role="radiogroup" aria-label={name} className={`grid gap-2 ${columnsClassName}`}>
     {designs.map(d => {
       const on = d.id === value;
       let thumb = '';

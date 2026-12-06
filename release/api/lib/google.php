@@ -1,0 +1,855 @@
+<?php
+/**
+ * Google authentication (service account JWT or OAuth refresh token) and
+ * Search Console / GA4 API helpers. Credentials never leave the server.
+ */
+
+declare(strict_types=1);
+
+const GOOGLE_SCOPES = [
+    'https://www.googleapis.com/auth/analytics.readonly',
+    'https://www.googleapis.com/auth/webmasters.readonly',
+];
+const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
+
+function google_config(): array
+{
+    $cfg = read_json('google.json', []);
+    $cfg += ['mode' => 'service_account', 'serviceAccount' => null, 'oauth' => [], 'tokenCache' => []];
+    return $cfg;
+}
+
+function save_google_config(array $cfg): void
+{
+    write_json('google.json', $cfg);
+}
+
+/** Status safe to send to the browser (no secrets). */
+function google_public_status(): array
+{
+    $cfg = google_config();
+    $sa = $cfg['serviceAccount'];
+    $o = $cfg['oauth'];
+    return [
+        'mode' => $cfg['mode'],
+        'serviceAccount' => $sa ? [
+            'email' => $sa['client_email'] ?? '',
+            'projectId' => $sa['project_id'] ?? '',
+            'savedAt' => $sa['_savedAt'] ?? null,
+        ] : null,
+        'oauth' => [
+            'clientId' => $o['clientId'] ?? '',
+            'hasClientSecret' => !empty($o['clientSecret']),
+            'connected' => !empty($o['refreshToken']),
+            'email' => $o['email'] ?? '',
+            'connectedAt' => $o['connectedAt'] ?? null,
+            'redirectUri' => oauth_redirect_uri(),
+        ],
+        'connected' => ($cfg['mode'] === 'service_account' && $sa) || ($cfg['mode'] === 'oauth' && !empty($o['refreshToken'])),
+        'identity' => $cfg['mode'] === 'service_account' ? ($sa['client_email'] ?? '') : ($o['email'] ?? ''),
+    ];
+}
+
+function oauth_redirect_uri(): string
+{
+    return base_url() . '/api/google/oauth/callback';
+}
+
+function b64url(string $s): string
+{
+    return rtrim(strtr(base64_encode($s), '+/', '-_'), '=');
+}
+
+/** Validate a service account JSON; returns the decoded array or an error string. */
+function parse_service_account($input)
+{
+    $sa = is_array($input) ? $input : json_decode((string) $input, true);
+    if (!is_array($sa)) {
+        return 'That file is not valid JSON. Upload the .json key file you downloaded from Google Cloud.';
+    }
+    if (($sa['type'] ?? '') !== 'service_account') {
+        if (isset($sa['web']) || isset($sa['installed'])) {
+            return 'This is an OAuth client file, not a service account key. Use the "Sign in with Google" option for OAuth clients, or create a service account key (IAM & Admin → Service Accounts → Keys → Add key → JSON).';
+        }
+        return 'This JSON is not a service account key ("type" must be "service_account").';
+    }
+    if (empty($sa['client_email']) || empty($sa['private_key'])) {
+        return 'The key file is missing client_email or private_key. Download a fresh JSON key from Google Cloud.';
+    }
+    if (!openssl_pkey_get_private($sa['private_key'])) {
+        return 'The private key in this file could not be read. Download a fresh JSON key from Google Cloud.';
+    }
+    return $sa;
+}
+
+/** Exchange a service account for an access token. Returns [token, expiresAt] or throws. */
+function service_account_token(array $sa): array
+{
+    $now = time();
+    $header = b64url(json_encode(['alg' => 'RS256', 'typ' => 'JWT']));
+    $claims = b64url(json_encode([
+        'iss' => $sa['client_email'],
+        'scope' => implode(' ', GOOGLE_SCOPES),
+        'aud' => $sa['token_uri'] ?? GOOGLE_TOKEN_URL,
+        'iat' => $now,
+        'exp' => $now + 3600,
+    ]));
+    $sig = '';
+    if (!openssl_sign($header . '.' . $claims, $sig, $sa['private_key'], OPENSSL_ALGO_SHA256)) {
+        throw new RuntimeException('Could not sign the service account request (invalid private key).');
+    }
+    [$status, $json] = http_request('POST', GOOGLE_TOKEN_URL, ['Content-Type' => 'application/x-www-form-urlencoded'], http_build_query([
+        'grant_type' => 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        'assertion' => $header . '.' . $claims . '.' . b64url($sig),
+    ]), 30);
+    if ($status !== 200 || empty($json['access_token'])) {
+        $msg = rtrim((string) ($json['error_description'] ?? ($json['error'] ?? 'Google did not accept the service account key.')), '.') . '.';
+        if ($status === 0) {
+            $msg = 'Could not reach Google from this server. Please try again in a minute.';
+        } elseif (($json['error'] ?? '') === 'invalid_grant' || stripos($msg, 'Invalid JWT') !== false) {
+            $msg .= ' The key may have been deleted or the server clock is wrong. Create a new key in Google Cloud and upload it again.';
+        }
+        throw new RuntimeException($msg);
+    }
+    return [$json['access_token'], $now + (int) ($json['expires_in'] ?? 3600) - 120];
+}
+
+function oauth_refresh_token(array $o): array
+{
+    [$status, $json] = http_request('POST', GOOGLE_TOKEN_URL, ['Content-Type' => 'application/x-www-form-urlencoded'], http_build_query([
+        'grant_type' => 'refresh_token',
+        'refresh_token' => $o['refreshToken'],
+        'client_id' => $o['clientId'],
+        'client_secret' => $o['clientSecret'],
+    ]), 30);
+    if ($status !== 200 || empty($json['access_token'])) {
+        $msg = $json['error_description'] ?? ($json['error'] ?? 'Could not refresh the Google sign-in.');
+        throw new RuntimeException($msg . ' Please sign in with Google again in Settings → Google Connection.');
+    }
+    return [$json['access_token'], time() + (int) ($json['expires_in'] ?? 3600) - 120];
+}
+
+/* ---------- Per-project connections ----------
+ * A project (website) can use its own Google credentials instead of the workspace connection:
+ * its own service-account key, or its own Google sign-in (using the workspace OAuth client).
+ * Stored in google-sites.json: ['sites' => [siteId => entry], 'pending' => [state => [siteId, exp]]].
+ */
+function google_sites(): array
+{
+    return read_json('google-sites.json', []) + ['sites' => [], 'pending' => []];
+}
+
+function save_google_sites(array $d): void
+{
+    write_json('google-sites.json', $d);
+}
+
+/** Use this project's own connection (if it has one) for the rest of the request. */
+function google_use_site(?string $siteId): void
+{
+    $GLOBALS['sl_google_site'] = $siteId !== null && $siteId !== '' ? $siteId : null;
+}
+
+/** The current project's own connection entry, or null when it uses the workspace connection. */
+function google_site_entry(): ?array
+{
+    $id = $GLOBALS['sl_google_site'] ?? null;
+    if ($id === null) {
+        return null;
+    }
+    $e = google_sites()['sites'][$id] ?? null;
+    if (!is_array($e)) {
+        return null;
+    }
+    $ok = ($e['mode'] ?? '') === 'service_account' ? !empty($e['serviceAccount']) : !empty($e['oauth']['refreshToken']);
+    return $ok ? $e : null;
+}
+
+/** Browser-safe status of one project's own connection. */
+function google_site_public(string $siteId): array
+{
+    $e = google_sites()['sites'][$siteId] ?? null;
+    if (!is_array($e)) {
+        return ['override' => false, 'mode' => null, 'identity' => '', 'connectedAt' => null];
+    }
+    $sa = $e['serviceAccount'] ?? null;
+    $isSa = ($e['mode'] ?? '') === 'service_account';
+    return [
+        'override' => true,
+        'mode' => $e['mode'],
+        'identity' => $isSa ? ($sa['client_email'] ?? '') : ($e['oauth']['email'] ?? ''),
+        'projectId' => $isSa ? ($sa['project_id'] ?? '') : '',
+        'connectedAt' => $isSa ? ($sa['_savedAt'] ?? null) : ($e['oauth']['connectedAt'] ?? null),
+    ];
+}
+
+/** The Google identity used for the current request (project connection first, then workspace). */
+function google_effective_identity(): string
+{
+    $e = google_site_entry();
+    if ($e) {
+        return ($e['mode'] === 'service_account' ? 'sa:' . ($e['serviceAccount']['client_email'] ?? '') : 'oauth:' . ($e['oauth']['email'] ?? '')) . '@site';
+    }
+    $cfg = google_config();
+    return $cfg['mode'] . ':' . (google_public_status()['identity'] ?? '');
+}
+
+/** Returns a valid access token for the active connection, or throws. */
+function google_access_token(bool $forceRefresh = false): string
+{
+    $site = google_site_entry();
+    if ($site) {
+        $id = $GLOBALS['sl_google_site'];
+        $mode = $site['mode'];
+        if ($mode === 'service_account') {
+            $identity = 'sa:' . $site['serviceAccount']['client_email'];
+        } else {
+            $w = google_config()['oauth'];
+            if (empty($w['clientId']) || empty($w['clientSecret'])) {
+                throw new RuntimeException('This project signs in with its own Google account, but the OAuth client was removed from Settings → Google Connection. Add it again, or switch this project to a service account.');
+            }
+            $identity = 'oauth:' . $w['clientId'] . ':' . ($site['oauth']['email'] ?? '');
+        }
+        $cache = $site['tokenCache'] ?? [];
+        if (!$forceRefresh && ($cache['identity'] ?? '') === $identity && ($cache['exp'] ?? 0) > time()) {
+            return $cache['token'];
+        }
+        [$token, $exp] = $mode === 'service_account'
+            ? service_account_token($site['serviceAccount'])
+            : oauth_refresh_token(['refreshToken' => $site['oauth']['refreshToken'], 'clientId' => $w['clientId'], 'clientSecret' => $w['clientSecret']]);
+        with_lock('google-sites', function () use ($id, $identity, $token, $exp) {
+            $all = google_sites();
+            if (isset($all['sites'][$id])) {
+                $all['sites'][$id]['tokenCache'] = ['identity' => $identity, 'token' => $token, 'exp' => $exp];
+                save_google_sites($all);
+            }
+        });
+        return $token;
+    }
+    $cfg = google_config();
+    $mode = $cfg['mode'];
+    if ($mode === 'service_account') {
+        if (!$cfg['serviceAccount']) {
+            throw new RuntimeException('No Google service account is connected yet. Go to Settings → Google Connection and upload your service account key.');
+        }
+        $identity = 'sa:' . $cfg['serviceAccount']['client_email'];
+    } else {
+        if (empty($cfg['oauth']['refreshToken'])) {
+            throw new RuntimeException('Google sign-in is not connected yet. Go to Settings → Google Connection and click "Sign in with Google".');
+        }
+        $identity = 'oauth:' . ($cfg['oauth']['clientId'] ?? '');
+    }
+    $cache = $cfg['tokenCache'];
+    if (!$forceRefresh && ($cache['identity'] ?? '') === $identity && ($cache['exp'] ?? 0) > time()) {
+        return $cache['token'];
+    }
+    [$token, $exp] = $mode === 'service_account'
+        ? service_account_token($cfg['serviceAccount'])
+        : oauth_refresh_token($cfg['oauth']);
+    $cfg['tokenCache'] = ['identity' => $identity, 'token' => $token, 'exp' => $exp];
+    save_google_config($cfg);
+    return $token;
+}
+
+/**
+ * Turn a Google API error into a friendly message with an action link when possible.
+ * Returns ['message' => string, 'actionUrl' => ?string, 'reason' => ?string].
+ */
+function google_error(int $status, $json, string $api): array
+{
+    $err = $json['error'] ?? [];
+    $msg = is_array($err) ? ($err['message'] ?? '') : (string) $err;
+    $reason = null;
+    $actionUrl = null;
+    foreach (($err['details'] ?? []) as $d) {
+        if (!empty($d['reason'])) {
+            $reason = $d['reason'];
+        }
+        foreach (($d['links'] ?? []) as $l) {
+            if (!empty($l['url'])) {
+                $actionUrl = $l['url'];
+            }
+        }
+        if (!empty($d['metadata']['activationUrl'])) {
+            $actionUrl = $d['metadata']['activationUrl'];
+        }
+    }
+    if (!$actionUrl && preg_match('#https://console\.(?:developers|cloud)\.google\.com/\S+#', $msg, $m)) {
+        $actionUrl = rtrim($m[0], '.');
+    }
+    $identity = google_public_status()['identity'];
+    if ($reason === 'SERVICE_DISABLED' || stripos($msg, 'has not been used in project') !== false || stripos($msg, 'is disabled') !== false) {
+        $friendly = "The {$api} is not enabled in your Google Cloud project yet. Click \"Fix it\" to enable it, wait one minute, then try again.";
+    } elseif ($status === 403 || $status === 401) {
+        $friendly = $status === 401
+            ? 'Google rejected the credentials. Reconnect your Google account in Settings → Google Connection.'
+            : "Access denied. Make sure {$identity} has been added as a user on this property (see the setup steps), then try again.";
+        if ($msg) {
+            $friendly .= ' Google said: ' . $msg;
+        }
+    } elseif ($status === 404) {
+        $friendly = 'Google could not find this property. Check the property ID / site URL, or pick it from the list.';
+    } elseif ($status === 0) {
+        $friendly = 'Could not reach Google: ' . ($msg ?: 'network error') . '.';
+    } else {
+        $friendly = $msg ?: "Google API error (HTTP {$status}).";
+    }
+    return ['message' => $friendly, 'actionUrl' => $actionUrl, 'reason' => $reason, 'status' => $status];
+}
+
+/** Call a Google API with the stored credentials. Returns [status, json]. Retries once on 401. */
+function google_api(string $method, string $url, $body = null, int $timeout = 90): array
+{
+    $token = google_access_token();
+    $headers = ['Authorization' => 'Bearer ' . $token, 'Accept' => 'application/json'];
+    if ($body !== null) {
+        $headers['Content-Type'] = 'application/json';
+    }
+    [$status, $json] = http_request($method, $url, $headers, $body, $timeout);
+    if ($status === 401) {
+        $headers['Authorization'] = 'Bearer ' . google_access_token(true);
+        [$status, $json] = http_request($method, $url, $headers, $body, $timeout);
+    }
+    return [$status, $json];
+}
+
+function clean_property_id(string $v): string
+{
+    $v = trim($v);
+    if (preg_match('#/p(\d+)#i', $v, $m) || preg_match('#properties/(\d+)#i', $v, $m)) {
+        return $m[1];
+    }
+    return preg_replace('/[^0-9A-Za-z-]/', '', $v) ?? '';
+}
+
+function gsc_sites(): array
+{
+    [$status, $json] = google_api('GET', 'https://searchconsole.googleapis.com/webmasters/v3/sites');
+    if ($status !== 200) {
+        return ['error' => google_error($status, $json, 'Google Search Console API')];
+    }
+    $sites = [];
+    foreach (($json['siteEntry'] ?? []) as $s) {
+        if (($s['permissionLevel'] ?? '') === 'siteUnverifiedUser') {
+            continue;
+        }
+        $sites[] = ['siteUrl' => $s['siteUrl'], 'permissionLevel' => $s['permissionLevel'] ?? ''];
+    }
+    usort($sites, fn($a, $b) => strcmp($a['siteUrl'], $b['siteUrl']));
+    return ['sites' => $sites];
+}
+
+function ga4_properties(): array
+{
+    $props = [];
+    $pageToken = '';
+    for ($i = 0; $i < 10; $i++) {
+        $url = 'https://analyticsadmin.googleapis.com/v1beta/accountSummaries?pageSize=200' . ($pageToken ? '&pageToken=' . urlencode($pageToken) : '');
+        [$status, $json] = google_api('GET', $url);
+        if ($status !== 200) {
+            return ['error' => google_error($status, $json, 'Google Analytics Admin API'), 'properties' => $props];
+        }
+        foreach (($json['accountSummaries'] ?? []) as $acc) {
+            foreach (($acc['propertySummaries'] ?? []) as $p) {
+                $props[] = [
+                    'propertyId' => str_replace('properties/', '', $p['property']),
+                    'displayName' => $p['displayName'] ?? '',
+                    'account' => $acc['displayName'] ?? '',
+                ];
+            }
+        }
+        $pageToken = $json['nextPageToken'] ?? '';
+        if (!$pageToken) {
+            break;
+        }
+    }
+    return ['properties' => $props];
+}
+
+/** Find the GA4 web stream domain(s) for a property (best effort, used for auto-matching). */
+function ga4_stream_hosts(string $propertyId): array
+{
+    [$status, $json] = google_api('GET', "https://analyticsadmin.googleapis.com/v1beta/properties/{$propertyId}/dataStreams?pageSize=50", null, 20);
+    if ($status !== 200) {
+        return [];
+    }
+    $hosts = [];
+    foreach (($json['dataStreams'] ?? []) as $s) {
+        $u = $s['webStreamData']['defaultUri'] ?? '';
+        if ($u) {
+            $hosts[] = preg_replace('#^www\.#', '', strtolower((string) parse_url(strpos($u, '://') ? $u : 'https://' . $u, PHP_URL_HOST)));
+        }
+    }
+    return $hosts;
+}
+
+/**
+ * Match a domain to a GA4 property through its web streams. Stream hosts are fetched in parallel
+ * (up to 40 properties) and cached for a day, so repeat visits cost no Google calls.
+ */
+function ga4_match_by_stream(array $props, string $domain): ?string
+{
+    $cache = read_json('google-cache.json', []);
+    $hosts = $cache['streams'] ?? [];
+    $fresh = fn($pid) => isset($hosts[$pid]) && ($hosts[$pid]['at'] ?? 0) > time() - 86400;
+    foreach ($props as $p) {
+        if ($fresh($p['propertyId']) && in_array($domain, $hosts[$p['propertyId']]['hosts'], true)) {
+            return $p['propertyId'];
+        }
+    }
+    $todo = array_values(array_filter(array_slice($props, 0, 40), fn($p) => !$fresh($p['propertyId'])));
+    if (!$todo || !function_exists('curl_multi_init')) {
+        return null;
+    }
+    try {
+        $token = google_access_token();
+    } catch (Throwable $e) {
+        return null;
+    }
+    $mh = curl_multi_init();
+    $handles = [];
+    foreach ($todo as $p) {
+        $ch = curl_init("https://analyticsadmin.googleapis.com/v1beta/properties/{$p['propertyId']}/dataStreams?pageSize=50");
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $token]]);
+        curl_multi_add_handle($mh, $ch);
+        $handles[$p['propertyId']] = $ch;
+    }
+    do {
+        $st = curl_multi_exec($mh, $running);
+        if ($running) {
+            curl_multi_select($mh, 1.0);
+        }
+    } while ($running && $st === CURLM_OK);
+    $match = null;
+    foreach ($handles as $pid => $ch) {
+        $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $json = json_decode((string) curl_multi_getcontent($ch), true);
+        curl_multi_remove_handle($mh, $ch);
+        curl_close($ch);
+        if ($code !== 200) {
+            continue;
+        }
+        $list = [];
+        foreach (($json['dataStreams'] ?? []) as $s) {
+            $u = $s['webStreamData']['defaultUri'] ?? '';
+            if ($u) {
+                $list[] = preg_replace('#^www\.#', '', strtolower((string) parse_url(strpos($u, '://') ? $u : 'https://' . $u, PHP_URL_HOST)));
+            }
+        }
+        $hosts[$pid] = ['at' => time(), 'hosts' => $list];
+        if (!$match && in_array($domain, $list, true)) {
+            $match = $pid;
+        }
+    }
+    curl_multi_close($mh);
+    $cache = read_json('google-cache.json', []);
+    $cache['streams'] = $hosts;
+    write_json('google-cache.json', $cache);
+    return $match;
+}
+
+function ga4_run_report(string $propertyId, array $req): array
+{
+    return google_api('POST', "https://analyticsdata.googleapis.com/v1beta/properties/{$propertyId}:runReport", $req, 120);
+}
+
+function gsc_query(string $siteUrl, array $req): array
+{
+    return google_api('POST', 'https://searchconsole.googleapis.com/webmasters/v3/sites/' . rawurlencode($siteUrl) . '/searchAnalytics/query', $req, 120);
+}
+
+/**
+ * Run several Google API calls in parallel with the stored credentials.
+ * $reqs: key => [method, url, body|null, timeout]. Returns key => [status, json].
+ * Falls back to sequential google_api() calls when curl_multi is unavailable; 401s are retried once with a fresh token.
+ */
+function google_api_multi(array $reqs): array
+{
+    if (!$reqs) {
+        return [];
+    }
+    if (!function_exists('curl_multi_init')) {
+        $out = [];
+        foreach ($reqs as $k => [$m, $u, $b, $t]) {
+            $out[$k] = google_api($m, $u, $b, $t);
+        }
+        return $out;
+    }
+    $token = google_access_token();
+    $mh = curl_multi_init();
+    $handles = [];
+    foreach ($reqs as $k => [$m, $u, $b, $t]) {
+        $h = ['Authorization: Bearer ' . $token, 'Accept: application/json'];
+        $ch = curl_init($u);
+        $opts = [CURLOPT_CUSTOMREQUEST => $m, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $t, CURLOPT_CONNECTTIMEOUT => 15, CURLOPT_FOLLOWLOCATION => false];
+        if ($b !== null) {
+            $h[] = 'Content-Type: application/json';
+            $opts[CURLOPT_POSTFIELDS] = is_string($b) ? $b : json_encode($b);
+        }
+        $opts[CURLOPT_HTTPHEADER] = $h;
+        curl_setopt_array($ch, $opts);
+        curl_multi_add_handle($mh, $ch);
+        $handles[$k] = $ch;
+    }
+    do {
+        $st = curl_multi_exec($mh, $running);
+        if ($running) {
+            curl_multi_select($mh, 1.0);
+        }
+    } while ($running && $st === CURLM_OK);
+    $out = [];
+    $retry = [];
+    foreach ($handles as $k => $ch) {
+        $raw = curl_multi_getcontent($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $err = curl_error($ch);
+        curl_multi_remove_handle($mh, $ch);
+        curl_close($ch);
+        if ($code === 401) {
+            $retry[] = $k;
+            continue;
+        }
+        $json = json_decode((string) $raw, true);
+        if ($code === 0 && !is_array($json)) {
+            $json = ['error' => ['message' => $err ?: 'network error']];
+        }
+        $out[$k] = [$code, $json];
+    }
+    curl_multi_close($mh);
+    if ($retry) {
+        google_access_token(true);
+        foreach ($retry as $k) {
+            [$m, $u, $b, $t] = $reqs[$k];
+            $out[$k] = google_api($m, $u, $b, $t);
+        }
+    }
+    return $out;
+}
+
+function gsc_query_url(string $siteUrl): string
+{
+    return 'https://searchconsole.googleapis.com/webmasters/v3/sites/' . rawurlencode($siteUrl) . '/searchAnalytics/query';
+}
+
+function ga4_report_url(string $propertyId): string
+{
+    return "https://analyticsdata.googleapis.com/v1beta/properties/{$propertyId}:runReport";
+}
+
+/**
+ * Fetch GSC + GA4 data for one website and return compact rows.
+ * Returns the response array, or ['__error' => [status, code, message]] when the request cannot run.
+ * GSC rows: [date, query, page, clicks, impressions, ctr, position]
+ * GSC pages: [page, clicks, impressions, ctr, position]
+ * GA4 rows: [date, pagePath, channelGroup, sessions, users, engagedSessions, engagementRate, keyEvents]
+ */
+function google_fetch_data(array $b): array
+{
+    try {
+        google_access_token();
+    } catch (Throwable $e) {
+        return ['__error' => [400, 'NOT_CONNECTED', $e->getMessage()]];
+    }
+    $days = max(7, min(480, (int) ($b['days'] ?? 90)));
+    $end = gmdate('Y-m-d', strtotime('-1 day'));
+    $start = gmdate('Y-m-d', strtotime("-{$days} days"));
+    $out = ['startDate' => $start, 'endDate' => $end];
+
+    $site = trim((string) ($b['siteUrl'] ?? ''));
+    if ($site !== '') {
+        $rows = [];
+        $err = null;
+        for ($startRow = 0; $startRow < 50000; $startRow += 25000) {
+            [$status, $json] = gsc_query($site, [
+                'startDate' => $start, 'endDate' => $end,
+                'dimensions' => ['date', 'query', 'page'],
+                'rowLimit' => 25000, 'startRow' => $startRow, 'dataState' => 'all',
+            ]);
+            if ($status !== 200) {
+                $err = google_error($status, $json, 'Google Search Console API');
+                break;
+            }
+            foreach (($json['rows'] ?? []) as $r) {
+                $rows[] = [$r['keys'][0], $r['keys'][1], $r['keys'][2], (int) $r['clicks'], (int) $r['impressions'], round((float) $r['ctr'], 4), round((float) $r['position'], 1)];
+            }
+            if (count($json['rows'] ?? []) < 25000) {
+                break;
+            }
+        }
+        $pages = [];
+        if (!$err) {
+            [$status, $json] = gsc_query($site, ['startDate' => $start, 'endDate' => $end, 'dimensions' => ['page'], 'rowLimit' => 25000, 'dataState' => 'all']);
+            if ($status === 200) {
+                foreach (($json['rows'] ?? []) as $r) {
+                    $pages[] = [$r['keys'][0], (int) $r['clicks'], (int) $r['impressions'], round((float) $r['ctr'], 4), round((float) $r['position'], 1)];
+                }
+            }
+        }
+        $out['gsc'] = $err ? ['error' => $err] : ['rows' => $rows, 'pages' => $pages];
+    }
+
+    $pid = clean_property_id((string) ($b['propertyId'] ?? ''));
+    if ($pid !== '') {
+        $metricSets = [['sessions', 'totalUsers', 'engagedSessions', 'engagementRate', 'keyEvents'], ['sessions', 'totalUsers', 'engagedSessions', 'engagementRate', 'conversions']];
+        $rows = [];
+        $err = null;
+        foreach ($metricSets as $metrics) {
+            $rows = [];
+            $err = null;
+            for ($offset = 0; $offset < 100000; $offset += 50000) {
+                [$status, $json] = ga4_run_report($pid, [
+                    'dateRanges' => [['startDate' => $start, 'endDate' => $end]],
+                    'dimensions' => [['name' => 'date'], ['name' => 'pagePath'], ['name' => 'sessionDefaultChannelGroup']],
+                    'metrics' => array_map(fn($m) => ['name' => $m], $metrics),
+                    'limit' => 50000, 'offset' => $offset,
+                ]);
+                if ($status !== 200) {
+                    $err = google_error($status, $json, 'Google Analytics Data API');
+                    break;
+                }
+                foreach (($json['rows'] ?? []) as $r) {
+                    $d = $r['dimensionValues'];
+                    $m = $r['metricValues'];
+                    $date = $d[0]['value'];
+                    $rows[] = [substr($date, 0, 4) . '-' . substr($date, 4, 2) . '-' . substr($date, 6, 2), $d[1]['value'], $d[2]['value'], (int) $m[0]['value'], (int) $m[1]['value'], (int) $m[2]['value'], round((float) $m[3]['value'], 4), (float) $m[4]['value']];
+                }
+                if (($json['rowCount'] ?? 0) <= $offset + 50000) {
+                    break;
+                }
+            }
+            if (!$err || stripos($err['message'], 'keyEvents') === false) {
+                break;
+            }
+        }
+        $out['ga4'] = $err ? ['error' => $err] : ['rows' => $rows];
+    }
+    return $out;
+}
+
+/**
+ * AI & search visibility data that the main sync does not cover.
+ * aiReferrals.rows: [date, sessionSource, landingPage, sessions, engagedSessions, keyEvents]   (GA4)
+ * searchTypes[type]: [date, clicks, impressions, position|null]   (Search Console, type = discover, googleNews, news, image, video, webMultimodal)
+ * branded.rows: [date, 'BRANDED'|'NON_BRANDED', clicks, impressions, position]   (Search Console brandedClassification)
+ * Returns the response array, or ['__error' => [status, code, message]] on a validation / connection error.
+ * The Search Console queries and the first GA4 query run in parallel.
+ */
+function google_extras_data(array $b): array
+{
+    foreach (['siteUrl', 'propertyId'] as $k) {
+        if (isset($b[$k]) && !is_string($b[$k])) {
+            return ['__error' => [422, 'BAD_REQUEST', "{$k} must be a string."]];
+        }
+    }
+    if (isset($b['days']) && !is_numeric($b['days'])) {
+        return ['__error' => [422, 'BAD_REQUEST', 'days must be a number.']];
+    }
+    $site = trim((string) ($b['siteUrl'] ?? ''));
+    $pid = clean_property_id((string) ($b['propertyId'] ?? ''));
+    if ($site === '' && $pid === '') {
+        return ['__error' => [422, 'MISSING_SOURCE', 'Choose a Search Console property and/or GA4 property for this website first.']];
+    }
+    if (strlen($site) > 300) {
+        return ['__error' => [422, 'BAD_REQUEST', 'siteUrl is too long.']];
+    }
+    try {
+        google_access_token();
+    } catch (Throwable $e) {
+        return ['__error' => [400, 'NOT_CONNECTED', $e->getMessage()]];
+    }
+    $days = max(7, min(480, (int) ($b['days'] ?? 90)));
+    $end = gmdate('Y-m-d', strtotime('-1 day'));
+    $start = gmdate('Y-m-d', strtotime("-{$days} days"));
+    $out = ['startDate' => $start, 'endDate' => $end];
+
+    $types = ['discover', 'googleNews', 'news', 'image', 'video', 'webMultimodal'];
+    $reqs = [];
+    if ($site !== '') {
+        $url = gsc_query_url($site);
+        foreach ($types as $t) {
+            $reqs['type:' . $t] = ['POST', $url, ['startDate' => $start, 'endDate' => $end, 'dimensions' => ['date'], 'type' => $t, 'dataState' => 'all', 'rowLimit' => 25000], 120];
+        }
+        $reqs['branded'] = ['POST', $url, ['startDate' => $start, 'endDate' => $end, 'dimensions' => ['date', 'brandedClassification'], 'type' => 'web', 'dataState' => 'all', 'rowLimit' => 25000], 120];
+        // Rank estimates per country and device: the tracked keywords only, last 28 days, split by country/device/page.
+        $segStart = gmdate('Y-m-d', strtotime($end . ' -27 days'));
+        foreach (gsc_keyword_regex_chunks($b['keywords'] ?? []) as $i => $rx) {
+            $reqs['seg:' . $i] = ['POST', $url, [
+                'startDate' => $segStart, 'endDate' => $end, 'type' => 'web', 'dataState' => 'all', 'rowLimit' => 25000,
+                'dimensions' => ['query', 'country', 'device', 'page'],
+                'dimensionFilterGroups' => [['filters' => [['dimension' => 'query', 'operator' => 'includingRegex', 'expression' => $rx]]]],
+            ], 120];
+        }
+    }
+
+    // GA4: AI Assistant channel OR ai-assistant medium OR a known AI referrer domain (sessionSource).
+    $aiRegex = '^(chatgpt\.com|chat\.openai\.com|openai\.com|perplexity\.ai|www\.perplexity\.ai|gemini\.google\.com|bard\.google\.com|copilot\.microsoft\.com|copilot\.cloud\.microsoft|claude\.ai|chat\.deepseek\.com|deepseek\.com|grok\.com|x\.ai|meta\.ai|chat\.mistral\.ai|you\.com|phind\.com|poe\.com)$';
+    $ga4Valid = $pid !== '' && preg_match('/^\d+$/', $pid);
+    $clauses = [
+        'sessionDefaultChannelGroup' => ['EXACT', 'AI Assistant'],
+        'sessionMedium' => ['EXACT', 'ai-assistant'],
+        'sessionSource' => ['FULL_REGEXP', $aiRegex],
+    ];
+    $metricSets = [['sessions', 'engagedSessions', 'keyEvents'], ['sessions', 'engagedSessions', 'conversions']];
+    $ms = 0;
+    $ga4Req = function () use (&$clauses, &$ms, $metricSets, $start, $end, $pid): array {
+        $expr = [];
+        foreach ($clauses as $field => [$match, $value]) {
+            $expr[] = ['filter' => ['fieldName' => $field, 'stringFilter' => ['matchType' => $match, 'value' => $value]]];
+        }
+        return ['POST', ga4_report_url($pid), [
+            'dateRanges' => [['startDate' => $start, 'endDate' => $end]],
+            'dimensions' => [['name' => 'date'], ['name' => 'sessionSource'], ['name' => 'landingPage']],
+            'metrics' => array_map(fn($m) => ['name' => $m], $metricSets[$ms]),
+            'dimensionFilter' => ['orGroup' => ['expressions' => $expr]],
+            'orderBys' => [['dimension' => ['dimensionName' => 'date'], 'desc' => true]],
+            'limit' => 25000,
+        ], 120];
+    };
+    if ($ga4Valid) {
+        $reqs['ga4'] = $ga4Req();
+    }
+
+    $res = google_api_multi($reqs);
+
+    if ($pid !== '') {
+        if (!$ga4Valid) {
+            $out['aiReferrals'] = ['error' => ['message' => preg_match('/^G-/i', $pid) ? "\"{$pid}\" is a Measurement ID, not the numeric GA4 Property ID." : 'The GA4 Property ID must be numeric.', 'actionUrl' => null, 'reason' => null, 'status' => 422]];
+        } else {
+            [$status, $json] = $res['ga4'];
+            for ($attempt = 0; $status === 400 && $attempt < 4; $attempt++) {
+                $msg = (string) (is_array($json['error'] ?? null) ? ($json['error']['message'] ?? '') : ($json['error'] ?? ''));
+                if ($ms === 0 && stripos($msg, 'keyEvents') !== false) {
+                    $ms = 1;
+                } else {
+                    $drop = null;
+                    foreach ($clauses as $field => [, $value]) {
+                        if (stripos($msg, $field) !== false || stripos($msg, $value) !== false) {
+                            $drop = $field;
+                            break;
+                        }
+                    }
+                    if ($drop === null || count($clauses) < 2) {
+                        break;
+                    }
+                    unset($clauses[$drop]);
+                }
+                [$m, $u, $body, $t] = $ga4Req();
+                [$status, $json] = google_api($m, $u, $body, $t);
+            }
+            if ($status !== 200) {
+                $out['aiReferrals'] = ['error' => google_error($status, $json, 'Google Analytics Data API')];
+            } else {
+                $rows = [];
+                foreach (($json['rows'] ?? []) as $r) {
+                    $d = $r['dimensionValues'];
+                    $mv = $r['metricValues'];
+                    $date = $d[0]['value'];
+                    $rows[] = [substr($date, 0, 4) . '-' . substr($date, 4, 2) . '-' . substr($date, 6, 2), $d[1]['value'], $d[2]['value'], (int) $mv[0]['value'], (int) $mv[1]['value'], round((float) $mv[2]['value'], 2)];
+                }
+                $out['aiReferrals'] = ['rows' => $rows];
+            }
+        }
+    }
+
+    if ($site !== '') {
+        $out['searchTypes'] = [];
+        $typeErrors = [];
+        foreach ($types as $t) {
+            [$status, $json] = $res['type:' . $t];
+            if ($status === 400) {
+                continue; // search type not supported for this property / API version
+            }
+            if ($status !== 200) {
+                $typeErrors[] = ['type' => $t] + google_error($status, $json, 'Google Search Console API');
+                continue;
+            }
+            $noPos = in_array($t, ['discover', 'googleNews'], true);
+            $list = [];
+            foreach (($json['rows'] ?? []) as $r) {
+                $list[] = [$r['keys'][0], (int) $r['clicks'], (int) $r['impressions'], $noPos || !isset($r['position']) ? null : round((float) $r['position'], 1)];
+            }
+            $out['searchTypes'][$t] = $list;
+        }
+        if ($typeErrors) {
+            $out['searchTypesErrors'] = $typeErrors;
+        }
+        $out['searchTypes'] = (object) $out['searchTypes'];
+
+        [$status, $json] = $res['branded'];
+        if ($status === 400) {
+            $out['branded'] = ['eligible' => false, 'rows' => []];
+        } elseif ($status !== 200) {
+            $out['branded'] = ['error' => google_error($status, $json, 'Google Search Console API')];
+        } else {
+            $rows = [];
+            foreach (($json['rows'] ?? []) as $r) {
+                $cls = strtoupper((string) ($r['keys'][1] ?? ''));
+                if ($cls !== 'BRANDED' && $cls !== 'NON_BRANDED') {
+                    continue;
+                }
+                $rows[] = [$r['keys'][0], $cls, (int) $r['clicks'], (int) $r['impressions'], round((float) ($r['position'] ?? 0), 1)];
+            }
+            $out['branded'] = ['eligible' => (bool) $rows, 'rows' => $rows];
+        }
+
+        $segKeys = array_values(array_filter(array_keys($res), fn($k) => strpos((string) $k, 'seg:') === 0));
+        if ($segKeys) {
+            $segRows = [];
+            $segErr = null;
+            foreach ($segKeys as $k) {
+                [$status, $json] = $res[$k];
+                if ($status !== 200) {
+                    $segErr = google_error($status, $json, 'Google Search Console API');
+                    continue;
+                }
+                foreach (($json['rows'] ?? []) as $r) {
+                    // [query, country (ISO alpha-3, lower case), device (MOBILE/DESKTOP/TABLET), page, clicks, impressions, position]
+                    $segRows[] = [(string) $r['keys'][0], strtolower((string) $r['keys'][1]), strtoupper((string) $r['keys'][2]), (string) $r['keys'][3], (int) $r['clicks'], (int) $r['impressions'], round((float) ($r['position'] ?? 0), 1)];
+                }
+            }
+            $out['rankSegments'] = $segErr && !$segRows
+                ? ['error' => $segErr]
+                : ['startDate' => gmdate('Y-m-d', strtotime($end . ' -27 days')), 'endDate' => $end, 'rows' => $segRows];
+        }
+    }
+    return $out;
+}
+
+/**
+ * Turn tracked keywords into Search Console query regexes (RE2, exact match, case-insensitive like GSC's
+ * lower-cased queries), split so each expression stays well under the API's length limit.
+ * @return string[]
+ */
+function gsc_keyword_regex_chunks($keywords): array
+{
+    if (!is_array($keywords)) {
+        return [];
+    }
+    $terms = [];
+    foreach (array_slice($keywords, 0, 1000) as $k) {
+        if (!is_string($k)) {
+            continue;
+        }
+        $k = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $k)));
+        if ($k !== '' && mb_strlen($k) <= 200) {
+            $terms[$k] = addcslashes($k, '\\.+*?[](){}^$|');
+        }
+    }
+    $chunks = [];
+    $cur = [];
+    $len = 0;
+    foreach ($terms as $t) {
+        if ($cur && $len + strlen($t) + 1 > 3500) {
+            $chunks[] = '^(' . implode('|', $cur) . ')$';
+            $cur = [];
+            $len = 0;
+        }
+        $cur[] = $t;
+        $len += strlen($t) + 1;
+    }
+    if ($cur) {
+        $chunks[] = '^(' . implode('|', $cur) . ')$';
+    }
+    return array_slice($chunks, 0, 10);
+}
+
