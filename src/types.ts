@@ -651,6 +651,39 @@ export interface ReportConfig {
   exclusions?: ReportExclusions;
   /** Default PDF layout for this report. */
   pdf?: ReportPdfOptions;
+  /** 'positive' leaves out negative points (see ReportPositiveOptions). Default 'standard'. */
+  tone?: ReportTone;
+  /** What 'positive' tone leaves out. Missing = all true. */
+  positive?: ReportPositiveOptions;
+  /**
+   * Manual text and number edits made in the report builder, keyed by the renderer's edit keys
+   * (the data-edit attribute on editable elements). The value replaces the rendered text.
+   */
+  edits?: Record<string, string>;
+  /** Last instruction given to the built-in AI per section (shown again in the builder). */
+  aiPrompts?: Partial<Record<ReportSectionId, string>>;
+}
+
+export type ReportTone = 'standard' | 'positive';
+
+export interface ReportPositiveOptions {
+  /** Leave out keyword losers, lost keywords and the declining pages section. */
+  hideDeclines: boolean;
+  /** Show no negative changes (red arrows / minus deltas) on KPI cards and tables. */
+  hideNegativeChanges: boolean;
+  /** Leave out summary highlights about drops. */
+  hideNegativeHighlights: boolean;
+}
+
+/** One editable piece of text or number in a rendered report (for inline editing and the section AI). */
+export interface ReportEditable {
+  key: string;
+  section: ReportSectionId | 'cover';
+  /** Human label, e.g. "Sessions value" or "Highlight 2". */
+  label: string;
+  kind: 'text' | 'number';
+  /** Text as rendered now (after edits). */
+  text: string;
 }
 
 /** current / previous value; null = no data for that period. */
