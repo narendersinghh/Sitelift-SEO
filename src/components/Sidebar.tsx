@@ -22,6 +22,7 @@ import {
   X
 } from 'lucide-react';
 import { Website } from '../types';
+import { isFullAdmin } from '../services/permissions';
 import { storage } from '../services/storage';
 import { LogoMark, Wordmark } from './ui/Logo';
 import type { AppTab } from '../utils/router';
@@ -258,7 +259,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
 
             <div className="space-y-1">
-              {group.items.map(item => {
+              {group.items.filter(item => item.id !== 'deployment' || isFullAdmin()).map(item => {
                 const Icon = item.icon;
                 const isActive = activeTab === item.id;
 

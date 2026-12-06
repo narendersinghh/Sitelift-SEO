@@ -5,6 +5,7 @@ import { DashboardView } from './components/DashboardView';
 import { Website, DecliningPageItem, NavTab } from './types';
 import { storage } from './services/storage';
 import { initAutomationRunner } from './services/automationRunner';
+import './services/permissions';
 import { getCurrentRoute, navigateToRoute, AppTab } from './utils/router';
 import { SaveIndicator } from './components/ui/SaveIndicator';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';

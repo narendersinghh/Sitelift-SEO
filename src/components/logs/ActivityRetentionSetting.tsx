@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { History, Loader2, Check } from 'lucide-react';
 import { api, errorMessage } from '../../services/api';
-import { isFullAdmin } from './logsShared';
+import { isFullAdmin } from '../../services/permissions';
 
 const MIN = 7;
 const MAX = 730;

@@ -166,6 +166,10 @@ class StorageService {
   private versions = new Map<string, number>();
   private failed = new Set<string>();
   public lastSaveError = '';
+  private writeGuard: ((key: string) => boolean) | null = null;
+  public setWriteGuard(fn: (key: string) => boolean): void {
+    this.writeGuard = fn;
+  }
 
   private snapshot(v: any): Snapshot | null {
     const kind = shapeOf(v);
@@ -297,6 +301,8 @@ class StorageService {
     }
     this.cache[key] = value;
     if (MEMORY_KEYS.has(key)) return;
+    // Collections this user's access level may not change stay local (the API would refuse them).
+    if (this.writeGuard && !this.writeGuard(key)) return;
     this.versions.set(key, (this.versions.get(key) || 0) + 1);
     this.schedule(key);
   }

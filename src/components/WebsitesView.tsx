@@ -12,6 +12,7 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import { Website, WebsiteStatus } from '../types';
+import { can } from '../services/permissions';
 import { storage } from '../services/storage';
 import { googleApi } from '../services/google';
 import { ALL_TIMEZONES } from '../data/geoConstants';
@@ -71,6 +72,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
   onCreated,
   onOpenConnections
 }) => {
+  const canProjects = can('projects');
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingSite, setEditingSite] = useState<Website | null>(null);
 
@@ -208,7 +210,8 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap pt-2 border-t border-slate-100">
-          <button
+          {!canProjects && <p className="text-[11px] text-slate-500">View only: your access level cannot add, edit or delete projects.</p>}
+          {canProjects && <button
             onClick={() => {
               setEditingSite(null);
               setName('');
@@ -223,7 +226,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Project</span>
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -237,7 +240,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
           <p className="text-xs text-slate-500 max-w-md mx-auto">
             You currently have no website projects configured. Add a new website or property to start tracking keywords, SERP positions, and organic analytics.
           </p>
-          <button
+          {canProjects && <button
             onClick={() => {
               setEditingSite(null);
               setName('');
@@ -252,7 +255,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Your First Project</span>
-          </button>
+          </button>}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -383,7 +386,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                     <span className="text-xs text-blue-700 font-bold">Currently Selected</span>
                   )}
 
-                  <div className="flex items-center gap-1">
+                  {canProjects && <div className="flex items-center gap-1">
                     <button
                       onClick={() => handleOpenEdit(site)}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:text-blue-700 hover:bg-blue-50 border border-slate-200 rounded-xl transition-colors"
@@ -399,7 +402,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                  </div>
+                  </div>}
                 </div>
 
               </div>
