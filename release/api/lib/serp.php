@@ -55,6 +55,17 @@ function serp_search(array $cfg, string $q, string $country, string $lang, strin
         foreach (($j['organic'] ?? []) as $o) {
             $organic[] = [(int) ($o['position'] ?? count($organic) + 1), $o['link'] ?? '', $o['title'] ?? ''];
         }
+        // Since Sept 2025 Google ignores num=100, so Serper may return only the first 10. Fetch page 2 for a
+        // reliable top 20 (1 more credit). Deeper positions come from the built-in Search Console estimate.
+        if ($num > 10 && count($organic) >= 8 && count($organic) <= 10) {
+            [$st2, $j2] = http_request('POST', 'https://google.serper.dev/search', ['X-API-KEY' => $cfg['apiKey'], 'Content-Type' => 'application/json'], ['q' => $q, 'gl' => $country, 'hl' => $lang, 'num' => 10, 'page' => 2], 60);
+            if ($st2 === 200 && is_array($j2)) {
+                $base = count($organic);
+                foreach (($j2['organic'] ?? []) as $i => $o) {
+                    $organic[] = [$base + $i + 1, $o['link'] ?? '', $o['title'] ?? ''];
+                }
+            }
+        }
     } elseif ($p === 'serpapi') {
         $url = 'https://serpapi.com/search.json?' . http_build_query(['engine' => 'google', 'q' => $q, 'gl' => $country, 'hl' => $lang, 'num' => $num, 'device' => $device, 'api_key' => $cfg['apiKey']]);
         [$st, $j] = http_request('GET', $url, [], null, 60);
