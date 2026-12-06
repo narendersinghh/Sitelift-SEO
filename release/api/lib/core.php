@@ -77,10 +77,34 @@ function json_out($data, int $status = 200): void
     if (function_exists('logs_flush_deferred')) {
         logs_flush_deferred($status, $data);
     }
+    json_send((string) json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $status);
+}
+
+/**
+ * Send an already encoded JSON body and stop. API responses are never cached, never rendered as a page
+ * and never framed. Bodies over 2 KB are gzip-compressed here when the web server does not do it already
+ * (PHP's zlib.output_compression), so large workspace loads stay small on hosts without mod_deflate.
+ */
+function json_send(string $json, int $status = 200): void
+{
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
-    echo json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    header('X-Content-Type-Options: nosniff');
+    header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'");
+    header('Referrer-Policy: no-referrer');
+    if (strlen($json) > 2048 && !headers_sent() && function_exists('gzencode') && !ini_get('zlib.output_compression')
+        && preg_match('/(^|[\s,])gzip($|[\s,;])/i', (string) ($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''))) {
+        $gz = gzencode($json, 5);
+        if ($gz !== false) {
+            header('Content-Encoding: gzip');
+            header('Vary: Accept-Encoding');
+            header('Content-Length: ' . strlen($gz));
+            echo $gz;
+            exit;
+        }
+    }
+    echo $json;
     exit;
 }
 
@@ -131,6 +155,46 @@ function is_https(): bool
         || (($_SERVER['SERVER_PORT'] ?? '') === '443');
 }
 
+/**
+ * Cross-site request forgery guard for state-changing requests (POST, PUT, PATCH, DELETE).
+ * 1. The body must be declared exactly as application/json. Browsers cannot send that type cross-origin
+ *    without a CORS preflight (which this API never approves), unlike text/plain or form posts; the media
+ *    type is compared exactly, so "text/plain; x=application/json" is refused too.
+ * 2. Browsers mark every request with Sec-Fetch-Site and send Origin on POSTs: a request started by
+ *    another site (or a sibling subdomain) is refused. Requests without these headers (scripts, cron
+ *    services, very old browsers) fall back to rule 1 and the SameSite=Lax session cookie.
+ */
+function csrf_check(string $method): void
+{
+    if (!in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
+        return;
+    }
+    $type = strtolower(trim(explode(';', (string) ($_SERVER['CONTENT_TYPE'] ?? ''))[0]));
+    if ($type !== 'application/json') {
+        json_error(415, 'JSON_REQUIRED', 'Requests must be sent as application/json.');
+    }
+    $site = strtolower((string) ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? ''));
+    if ($site === 'cross-site' || $site === 'same-site') {
+        json_error(403, 'CROSS_SITE', 'This request came from another website and was blocked.');
+    }
+    $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
+    if ($origin === '') {
+        $ref = (string) ($_SERVER['HTTP_REFERER'] ?? '');
+        $origin = $ref !== '' ? (string) preg_replace('#^([a-z][a-z0-9+.-]*://[^/?\#]+).*$#i', '$1', $ref) : '';
+    }
+    if ($origin !== '') {
+        $host = strtolower((string) parse_url($origin, PHP_URL_HOST));
+        $port = parse_url($origin, PHP_URL_PORT);
+        $scheme = strtolower((string) parse_url($origin, PHP_URL_SCHEME));
+        $seen = $host . ($port && !(($scheme === 'https' && (int) $port === 443) || ($scheme === 'http' && (int) $port === 80)) ? ':' . $port : '');
+        $hosts = [(string) ($_SERVER['HTTP_HOST'] ?? ''), trim(explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_HOST'] ?? ''))[0])];
+        $hosts = array_map(fn($h) => strtolower((string) preg_replace('/:(80|443)$/', '', $h)), array_filter($hosts, fn($h) => $h !== ''));
+        if ($origin === 'null' || $host === '' || !in_array($seen, $hosts, true)) {
+            json_error(403, 'CROSS_SITE', 'This request came from another website and was blocked.');
+        }
+    }
+}
+
 /** Public base URL of the app (scheme + host + folder), without trailing slash. */
 function base_url(): string
 {
@@ -146,26 +210,37 @@ function base_url(): string
  */
 function http_request(string $method, string $url, array $headers = [], $body = null, int $timeout = 60): array
 {
-    $ch = curl_init($url);
+    // One handle per request: curl_reset() keeps its open connections, DNS and TLS session caches, so
+    // repeated calls to the same API (Google pages, SERP checks) skip the TCP + TLS handshake.
+    static $ch = null;
+    if ($ch === null) {
+        $ch = curl_init();
+    } else {
+        curl_reset($ch);
+    }
     $h = [];
     foreach ($headers as $k => $v) {
         $h[] = $k . ': ' . $v;
     }
     curl_setopt_array($ch, [
+        CURLOPT_URL => $url,
         CURLOPT_CUSTOMREQUEST => $method,
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_TIMEOUT => $timeout,
         CURLOPT_CONNECTTIMEOUT => 15,
         CURLOPT_HTTPHEADER => $h,
         CURLOPT_FOLLOWLOCATION => false,
+        // Accept gzip/deflate (decoded by cURL): Google and SERP APIs answer with much smaller bodies.
+        CURLOPT_ENCODING => '',
+        CURLOPT_USERAGENT => 'Sitelift/' . SITELIFT_VERSION . ' (gzip)',
     ]);
+    curl_setopt($ch, ...(defined('CURLOPT_PROTOCOLS_STR') ? [CURLOPT_PROTOCOLS_STR, 'http,https'] : [CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS]));
     if ($body !== null) {
         curl_setopt($ch, CURLOPT_POSTFIELDS, is_string($body) ? $body : json_encode($body));
     }
     $raw = curl_exec($ch);
     $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
     $err = curl_error($ch);
-    curl_close($ch);
     if ($raw === false) {
         return [0, null, $err ?: 'Network error'];
     }
@@ -202,15 +277,29 @@ function cookie_name(): string
     return 'sitelift_session';
 }
 
+/** URL path of the app folder ("/" or "/seo/"): the session cookie is scoped to it, not to the whole domain. */
+function cookie_path(): string
+{
+    $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? '/api/index.php'));
+    $folder = rtrim(dirname(dirname($script)), '/');
+    return preg_match('#^[A-Za-z0-9/._~-]*$#', $folder) ? $folder . '/' : '/';
+}
+
 function set_session_cookie(string $value, int $expires): void
 {
+    $path = cookie_path();
+    // SameSite=Lax (not Strict): the Google sign-in returns through a top-level redirect from accounts.google.com.
     setcookie(cookie_name(), $value, [
         'expires' => $expires,
-        'path' => '/',
+        'path' => $path,
         'secure' => is_https(),
         'httponly' => true,
         'samesite' => 'Lax',
     ]);
+    // Older versions scoped the cookie to "/" (sent to every app on the domain): remove that copy.
+    if ($path !== '/' && isset($_COOKIE[cookie_name()])) {
+        setcookie(cookie_name(), '', ['expires' => time() - 3600, 'path' => '/', 'secure' => is_https(), 'httponly' => true, 'samesite' => 'Lax']);
+    }
 }
 
 /** Run $fn while holding an exclusive lock, so concurrent requests cannot lose each other's writes. */
@@ -232,10 +321,15 @@ function with_lock(string $name, callable $fn)
 
 function create_session(array $user, bool $remember): void
 {
+    // Always a fresh random token (no session fixation); a token this browser held before is revoked.
     $token = bin2hex(random_bytes(32));
+    $previous = (string) ($_COOKIE[cookie_name()] ?? '');
     $ttl = $remember ? 60 * 60 * 24 * 30 : 60 * 60 * 12;
-    with_lock('sessions', function () use ($token, $ttl, $user, $remember) {
+    with_lock('sessions', function () use ($token, $ttl, $user, $remember, $previous) {
         $all = sessions();
+        if ($previous !== '') {
+            unset($all[hash('sha256', $previous)]);
+        }
         $all[hash('sha256', $token)] = ['uid' => $user['id'], 'exp' => time() + $ttl, 'remember' => $remember];
         write_json('sessions.json', $all);
     });
@@ -320,26 +414,37 @@ function throttle_hit(string $key): void
     });
 }
 
+/**
+ * Each key keeps its own window (stored under "__w"), so a short-window check (logins, 10 minutes) no
+ * longer drops the hits an hourly limit (SERP, site scans, scheduler URL) still has to count.
+ */
 function throttle_locked(string $key, int $limit, int $window, bool $record): void
 {
     $all = read_json('throttle.json', []);
+    $win = is_array($all['__w'] ?? null) ? $all['__w'] : [];
+    unset($all['__w']);
+    $win[$key] = $window;
     $now = time();
     foreach ($all as $k => $times) {
-        $all[$k] = array_values(array_filter($times, fn($t) => $t > $now - $window));
+        $w = (int) ($win[$k] ?? 3600);
+        $all[$k] = array_values(array_filter((array) $times, fn($t) => $t > $now - $w));
         if (!$all[$k]) {
-            unset($all[$k]);
+            unset($all[$k], $win[$k]);
         }
     }
+    $win = array_intersect_key($win, $all + [$key => 1]);
     $hits = $all[$key] ?? [];
     if (count($hits) >= $limit) {
-        write_json('throttle.json', $all);
-        json_error(429, 'TOO_MANY_ATTEMPTS', 'Too many attempts. Please wait a few minutes and try again.');
+        write_json('throttle.json', $all + ['__w' => $win]);
+        $wait = max(1, (int) ceil(((int) min($hits) + $window - $now) / 60));
+        header('Retry-After: ' . ((int) min($hits) + $window - $now));
+        json_error(429, 'TOO_MANY_ATTEMPTS', 'Too many attempts. Please wait ' . ($wait === 1 ? 'a minute' : $wait . ' minutes') . ' and try again.');
     }
     if ($record) {
         $hits[] = $now;
         $all[$key] = $hits;
     }
-    write_json('throttle.json', $all);
+    write_json('throttle.json', $all + ['__w' => $win]);
 }
 
 function new_id(string $prefix): string

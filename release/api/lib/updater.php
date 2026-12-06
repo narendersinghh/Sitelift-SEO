@@ -105,7 +105,7 @@ function upd_http(array $c, string $method, string $url, $body = null, int $time
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $timeout, CURLOPT_CONNECTTIMEOUT => 10,
-            CURLOPT_HTTPHEADER => $h, CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_HTTPHEADER => $h, CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP,
             CURLOPT_HEADERFUNCTION => function ($r, $line) use (&$location) {
                 if (stripos($line, 'Location:') === 0) {
                     $location = trim(substr($line, 9));
@@ -262,6 +262,7 @@ function upd_download(array $c, string $url, string $dest, string $accept): void
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_FILE => $fp, CURLOPT_HTTPHEADER => $h, CURLOPT_FOLLOWLOCATION => false, CURLOPT_TIMEOUT => 240, CURLOPT_CONNECTTIMEOUT => 15,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP,
             CURLOPT_NOPROGRESS => false,
             CURLOPT_PROGRESSFUNCTION => function ($r, $dlTotal, $dl) {
                 return $dl > UPD_MAX_BYTES ? 1 : 0;
@@ -529,7 +530,8 @@ function updates_route(string $r1, string $r2, string $method): void
     }
     if ($r1 === 'rollback' && $method === 'POST') {
         $id = (string) (body()['id'] ?? '');
-        if (!preg_match('/^[A-Za-z0-9._-]+$/', $id) || !is_dir(data_dir() . '/backups/' . $id)) {
+        // A backup folder name: no leading dot, so "." and ".." can never point outside backups/.
+        if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/', $id) || !is_dir(data_dir() . '/backups/' . $id)) {
             json_error(404, 'NO_BACKUP', 'That backup no longer exists.');
         }
         $dir = data_dir() . '/backups/' . $id;
