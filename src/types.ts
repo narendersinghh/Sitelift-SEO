@@ -148,6 +148,9 @@ export type NavTab =
   | 'users'
   | 'settings'
   | 'code_package'
+  | 'audit'
+  | 'competitors'
+  | 'market'
   | 'installer';
 
 export type PageIndexStatus =
@@ -981,6 +984,8 @@ export interface GlobalSettings {
   emailNotifications: boolean;
   notificationEmail: string;
   aiSettings?: AiSettings;
+  /** Feature modules switched on or off in Settings > Modules (missing = on). */
+  modules?: Partial<Record<string, boolean>>;
 }
 
 export type SerpProvider = 'built_in' | 'brightdata' | 'serper' | 'serpapi' | 'dataforseo' | 'custom';

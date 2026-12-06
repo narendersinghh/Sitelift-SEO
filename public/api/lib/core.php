@@ -348,3 +348,22 @@ function new_id(string $prefix): string
 }
 
 require_once __DIR__ . '/logs.php';
+
+/** Whether a feature module is switched on in Settings > Modules (modules missing from the map are on). */
+function module_enabled(string $id): bool
+{
+    static $map = null;
+    if ($map === null) {
+        $s = read_json('state/sitelift_global_settings.json', []);
+        $map = is_array($s['modules'] ?? null) ? $s['modules'] : [];
+    }
+    return ($map[$id] ?? true) !== false;
+}
+
+/** Stop the request with 403 when a module is switched off. */
+function require_module(string $id, string $label): void
+{
+    if (!module_enabled($id)) {
+        json_error(403, 'MODULE_OFF', $label . ' is turned off in Settings > Modules.');
+    }
+}

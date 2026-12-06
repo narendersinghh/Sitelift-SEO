@@ -657,6 +657,7 @@ switch ($r0) {
         }
         if ($r1 === 'rank' && $method === 'POST') {
             require_perm(current_user(), 'sync');
+            require_module('keywords', 'Keyword tracking');
             throttle('serp:' . (current_user()['id'] ?? ''), 600, 3600);
             serp_rank(body());
         }

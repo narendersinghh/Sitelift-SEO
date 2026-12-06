@@ -5,11 +5,12 @@ import { DashboardView } from './components/DashboardView';
 import { Website, DecliningPageItem, NavTab } from './types';
 import { storage } from './services/storage';
 import { initAutomationRunner } from './services/automationRunner';
-import './services/permissions';
+import { can } from './services/permissions';
+import { isTabEnabled, moduleOfTab, moduleLabel } from './services/modules';
 import { getCurrentRoute, navigateToRoute, AppTab } from './utils/router';
 import { SaveIndicator } from './components/ui/SaveIndicator';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
-import { CheckCircle2, AlertCircle, Globe, Loader2 } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Globe, Loader2, PowerOff } from 'lucide-react';
 // Screens load on demand so the first page opens faster.
 const OptimizationPipelineView = lazy(() => import('./components/OptimizationPipelineView').then(m => ({ default: m.OptimizationPipelineView })));
 const DecliningPagesView = lazy(() => import('./components/DecliningPagesView').then(m => ({ default: m.DecliningPagesView })));
@@ -26,6 +27,9 @@ const LogsView = lazy(() => import('./components/logs/LogsView').then(m => ({ de
 const UsersView = lazy(() => import('./components/UsersView').then(m => ({ default: m.UsersView })));
 const SettingsView = lazy(() => import('./components/SettingsView').then(m => ({ default: m.SettingsView })));
 const UpdatesView = lazy(() => import('./components/UpdatesView').then(m => ({ default: m.UpdatesView })));
+const AuditView = lazy(() => import('./components/audit/AuditView').then(m => ({ default: m.AuditView })));
+const CompetitorsView = lazy(() => import('./components/competitors/CompetitorsView').then(m => ({ default: m.CompetitorsView })));
+const MarketView = lazy(() => import('./components/market/MarketView').then(m => ({ default: m.MarketView })));
 const PageDetailModal = lazy(() => import('./components/PageDetailModal').then(m => ({ default: m.PageDetailModal })));
 
 
@@ -62,6 +66,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
     });
   };
 
+  const viewTab: AppTab | null = isTabEnabled(activeTab) ? activeTab : null;
   const activeWebsite = websites.find(w => w.id === activeSiteId) || websites[0];
 
   // URL Sync Handler
@@ -97,6 +102,10 @@ export function App({ onLogout }: { onLogout: () => void }) {
       window.removeEventListener('popstate', handleUrlChange);
     };
   }, [activeSiteId, activeTab]);
+
+  // Re-render when a module is switched on or off in Settings.
+  const [, setModulesVersion] = useState(0);
+  useEffect(() => { const f = () => setModulesVersion(v => v + 1); window.addEventListener('sitelift:modules', f); return () => window.removeEventListener('sitelift:modules', f) }, []);
 
   // Self-running background automation runner (Zero configuration needed)
   useEffect(() => {
@@ -182,8 +191,20 @@ export function App({ onLogout }: { onLogout: () => void }) {
           {/* One boundary per screen (reset when the screen changes): a broken screen keeps the menu and header working. */}
           <ErrorBoundary key={activeTab} label="This screen">
           <Suspense fallback={<div className="py-24 flex justify-center text-slate-400" role="status" aria-label="Loading"><Loader2 className="w-6 h-6 animate-spin" /></div>}>
+          {!viewTab && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs max-w-xl mx-auto text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto"><PowerOff className="w-6 h-6" /></div>
+              <h2 className="text-lg font-bold text-slate-900">{moduleLabel(moduleOfTab(activeTab)!)} is turned off</h2>
+              <p className="text-sm text-slate-500">This module is switched off for the workspace. Its saved data is kept.</p>
+              <div className="flex justify-center gap-2 flex-wrap">
+                {can('settings') && <button onClick={() => { window.location.hash = '#/settings?section=modules'; }} className="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#101ec5] hover:bg-blue-800 text-white transition">Open Settings &gt; Modules</button>}
+                <button onClick={() => handleNavigateToTab('dashboard')} className="px-3.5 py-2 rounded-xl text-xs font-bold bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 transition">Go to Overview</button>
+              </div>
+            </div>
+          )}
+
           {/* If no website exists yet and user is on a website-specific tab */}
-          {!activeWebsite && !['websites', 'settings', 'users', 'deployment', 'sync_logs'].includes(activeTab) && (
+          {viewTab && !activeWebsite && !['websites', 'settings', 'users', 'deployment', 'sync_logs'].includes(viewTab as string) && (
             <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs max-w-2xl mx-auto space-y-6">
               <div className="text-center space-y-1.5">
                 <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
@@ -218,7 +239,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
             </div>
           )}
 
-          {activeTab === 'dashboard' && activeWebsite && (
+          {viewTab === 'dashboard' && activeWebsite && (
             <DashboardView
               website={activeWebsite}
               websites={websites}
@@ -233,7 +254,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
             />
           )}
 
-          {activeTab === 'optimization_pipeline' && activeWebsite && (
+          {viewTab === 'optimization_pipeline' && activeWebsite && (
             <OptimizationPipelineView
               website={activeWebsite}
               onOpenPageDetail={item => setSelectedDecliningItem(item)}
@@ -242,14 +263,14 @@ export function App({ onLogout }: { onLogout: () => void }) {
             />
           )}
 
-          {activeTab === 'declining_pages' && activeWebsite && (
+          {viewTab === 'declining_pages' && activeWebsite && (
             <DecliningPagesView
               website={activeWebsite}
               onOpenPageDetail={item => setSelectedDecliningItem(item)}
             />
           )}
 
-          {activeTab === 'all_pages' && activeWebsite && (
+          {viewTab === 'all_pages' && activeWebsite && (
             <AllPagesView
               website={activeWebsite}
               onOpenActivityPlanner={() => handleNavigateToTab('activities')}
@@ -258,36 +279,36 @@ export function App({ onLogout }: { onLogout: () => void }) {
             />
           )}
 
-          {activeTab === 'keywords' && activeWebsite && (
+          {viewTab === 'keywords' && activeWebsite && (
             <KeywordsView
               website={activeWebsite}
               onRefresh={refreshAllData}
             />
           )}
 
-          {activeTab === 'insights' && activeWebsite && (
+          {viewTab === 'insights' && activeWebsite && (
             <InsightsView
               website={activeWebsite}
               onNavigateToActivities={() => handleNavigateToTab('activities')}
             />
           )}
 
-          {activeTab === 'ai_visibility' && activeWebsite && (
+          {viewTab === 'ai_visibility' && activeWebsite && (
             <AiVisibilityView
               website={activeWebsite}
               onNavigateToConnections={() => handleNavigateToTab('connections')}
             />
           )}
 
-          {activeTab === 'activities' && activeWebsite && (
+          {viewTab === 'activities' && activeWebsite && (
             <ActivitiesView website={activeWebsite} />
           )}
 
-          {activeTab === 'reports' && activeWebsite && (
+          {viewTab === 'reports' && activeWebsite && (
             <ReportsView website={activeWebsite} />
           )}
 
-          {activeTab === 'connections' && activeWebsite && (
+          {viewTab === 'connections' && activeWebsite && (
             <ConnectionsView
               website={activeWebsite}
               onRefresh={refreshAllData}
@@ -295,7 +316,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
             />
           )}
 
-          {activeTab === 'websites' && (
+          {viewTab === 'websites' && (
             <WebsitesView
               websites={websites}
               activeWebsite={activeWebsite}
@@ -306,24 +327,27 @@ export function App({ onLogout }: { onLogout: () => void }) {
             />
           )}
 
-          {activeTab === 'category_rules' && activeWebsite && (
+          {viewTab === 'category_rules' && activeWebsite && (
             <CategoryRulesView
               website={activeWebsite}
               onRefresh={refreshAllData}
             />
           )}
 
-          {activeTab === 'sync_logs' && <LogsView website={activeWebsite} onRefresh={refreshAllData} />}
+          {viewTab === 'sync_logs' && <LogsView website={activeWebsite} onRefresh={refreshAllData} />}
 
-          {activeTab === 'users' && (
+          {viewTab === 'users' && (
             <UsersView onRefresh={refreshAllData} />
           )}
 
-          {activeTab === 'settings' && (
+          {viewTab === 'settings' && (
             <SettingsView onRefresh={refreshAllData} />
           )}
 
-          {activeTab === 'deployment' && <UpdatesView />}
+          {viewTab === 'deployment' && <UpdatesView />}
+          {viewTab === 'audit' && activeWebsite && <AuditView website={activeWebsite} />}
+          {viewTab === 'competitors' && activeWebsite && <CompetitorsView website={activeWebsite} />}
+          {viewTab === 'market' && activeWebsite && <MarketView website={activeWebsite} />}
           </Suspense>
           </ErrorBoundary>
         </main>
