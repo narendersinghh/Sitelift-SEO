@@ -1,0 +1,1 @@
+import{j as t}from"./index-CFz3BrlP.js";import"./react-CYSfZuHu.js";const r=({website:e})=>t.jsxs("div",{className:"bg-white border border-slate-200 rounded-2xl p-6 shadow-xs text-sm text-slate-600",children:["Site audit for ",e.name," is being set up."]});export{r as AuditView};
