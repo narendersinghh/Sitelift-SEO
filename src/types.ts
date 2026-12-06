@@ -228,8 +228,28 @@ export interface Keyword {
   rankSource?: RankSource;
   /** What the rank covers, e.g. "India, Mobile" or "All countries and devices" (estimate fallback). */
   rankScope?: string;
+  /** Monthly search volume from Settings > Integrations (Google Ads or Bing Webmaster). */
+  volume?: KeywordVolume;
   lastTrackedAt: string | null;
   createdAt: string;
+}
+
+/** Stored search volume for a tracked keyword (see docs/INTEGRATIONS.md). */
+export interface KeywordVolume {
+  /** Average monthly searches; null when the source has no data. */
+  value: number | null;
+  source: 'google_ads' | 'bing';
+  /** Full label, e.g. "Third party: Google Ads (rounded)". */
+  label: string;
+  competition?: string | null;
+  competitionIndex?: number | null;
+  lowTopOfPageBid?: number | null;
+  highTopOfPageBid?: number | null;
+  /** Last months, oldest first, "YYYY-MM". */
+  monthly?: { month: string; searches: number | null }[];
+  country: string;
+  language: string;
+  fetchedAt: string;
 }
 
 export type RankSource = 'estimate' | 'live';
