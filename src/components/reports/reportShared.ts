@@ -1,4 +1,4 @@
-import { CompanyProfile, MonthlyReport, ReportMetricPair, ReportSectionId, ReportTrendPoint, Website } from '../../types';
+import { CompanyProfile, MonthlyReport, ReportExclusions, ReportMetricPair, ReportSectionId, ReportTrendPoint, Website } from '../../types';
 import { fmt, signed, compact } from '../ui/metrics';
 import { defaultIntro } from '../../services/reportGenerator';
 
@@ -216,7 +216,15 @@ export const dataNotes = (report: MonthlyReport) => {
       : '';
   const rankInfo = ds.rankSource === 'latest' ? 'No dated rank history is stored, so the latest rank check is shown.' : '';
   const prevRanks = s.keywords.checked && s.keywords.buckets.every(b => b.prevCount === null) ? 'No rank check exists for the previous month, so movement cannot be shown yet.' : '';
-  return { ga, gsc, ranks, rankInfo, prevRanks };
+  const srcs = new Set(s.keywords.all.filter(k => k.checked && k.source).map(k => k.source));
+  const rankLegend = !srcs.size
+    ? ''
+    : srcs.has('estimate') && srcs.has('live')
+      ? "Est. = average Google position from Search Console over 28 days for the keyword's country and device. Live = position checked directly in Google search results."
+      : srcs.has('live')
+        ? "Positions were checked directly in Google search results for each keyword's country and device."
+        : "Est.: positions are the average Google position from Search Console over 28 days for each keyword's country and device, so they can differ from a single live search by a few places.";
+  return { ga, gsc, ranks, rankInfo, prevRanks, rankLegend };
 };
 
 /** Short per-section "why it's empty" text. Returns '' when the section has content. */
@@ -253,7 +261,16 @@ export const trendChartSvg = (opts: {
   pick: 'sessions' | 'clicks';
   color: string;
   ariaLabel: string;
+  /** Theme colours (defaults suit a white page). */
+  gridColor?: string;
+  textColor?: string;
+  prevColor?: string;
+  fontFamily?: string;
 }): string => {
+  const gridC = safeColor(opts.gridColor || '#e2e8f0');
+  const textC = safeColor(opts.textColor || '#64748b');
+  const prevC = safeColor(opts.prevColor || '#94a3b8');
+  const ff = opts.fontFamily ? ` font-family="${esc(opts.fontFamily)}"` : '';
   const W = 600;
   const H = 210;
   const L = 44;
@@ -297,17 +314,17 @@ export const trendChartSvg = (opts: {
   const grid = [0, 1, 2, 3, 4]
     .map(g => {
       const v = step * g;
-      return `<line x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="#e2e8f0" stroke-width="1"/><text x="${L - 6}" y="${(y(v) + 3.5).toFixed(1)}" text-anchor="end" font-size="10" fill="#64748b">${esc(compact(v))}</text>`;
+      return `<line x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="${gridC}" stroke-width="1"/><text x="${L - 6}" y="${(y(v) + 3.5).toFixed(1)}" text-anchor="end" font-size="10" fill="${textC}"${ff}>${esc(compact(v))}</text>`;
     })
     .join('');
   const ticks = [1, 8, 15, 22, 29]
     .filter(d => d <= n)
-    .map(d => `<text x="${x(d - 1).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10" fill="#64748b">${d}</text>`)
+    .map(d => `<text x="${x(d - 1).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10" fill="${textC}"${ff}>${d}</text>`)
     .join('');
   const color = safeColor(opts.color);
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(opts.ariaLabel)}" xmlns="http://www.w3.org/2000/svg" style="display:block;max-width:100%;height:auto">${grid}${ticks}${
     area ? `<path d="${area}" fill="${color}" fill-opacity="0.08"/>` : ''
-  }<path d="${path(prev)}" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="4 3" stroke-linejoin="round"/><path d="${path(cur)}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+  }<path d="${path(prev)}" fill="none" stroke="${prevC}" stroke-width="1.6" stroke-dasharray="4 3" stroke-linejoin="round"/><path d="${path(cur)}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
 };
 
 /** Totals for the chart legend. */
@@ -321,6 +338,9 @@ export const positionChangeText = (cur: number, prev: number) => {
   const g = Number((prev - cur).toFixed(1));
   return g === 0 ? '=' : g > 0 ? `▲${fmt(g, 1)}` : `▼${fmt(Math.abs(g), 1)}`;
 };
+/** Small "Est." / "Live" tag after a rank (HTML, already escaped). Empty for unchecked rows or older reports. */
+export const rankSourceTag = (k: { checked: boolean; source?: 'estimate' | 'live'; scope?: string }) =>
+  k.checked && k.source ? ` <span class="src src-${k.source}" title="${esc(k.scope || '')}">${k.source === 'live' ? 'Live' : 'Est.'}</span>` : '';
 export const rankText = (r: number | null, checked = true) => (!checked ? 'not checked' : r === null ? 'not ranking' : `#${r}`);
 export const rankMove = (rank: number | null, prev: number | null, checked = true, prevChecked = true) => {
   const R = (n: number | null) => (n === null ? 101 : n);
@@ -330,3 +350,100 @@ export const rankMove = (rank: number | null, prev: number | null, checked = tru
   const d = R(prev) - R(rank);
   return { text: d === 0 ? '=' : signed(d), tone: d === 0 ? ('flat' as Tone) : d > 0 ? ('good' as Tone) : ('bad' as Tone) };
 };
+
+
+/* ------------------------------------------------------------------ */
+/* Exclusions (applied at render time; the snapshot keeps everything)  */
+/* ------------------------------------------------------------------ */
+/** Lower-cased, trimmed text used to match keywords and queries. */
+export const exclusionText = (t: string) => (t || '').trim().toLowerCase().replace(/\s+/g, ' ');
+/** Page path used to match pages: no origin, query or fragment, no trailing slash (except "/"), lower case. */
+export const exclusionPath = (p: string) => {
+  let s = (p || '').trim().replace(/^https?:\/\/[^/]+/i, '').split(/[?#]/)[0];
+  if (!s.startsWith('/')) s = '/' + s;
+  if (s.length > 1) s = s.replace(/\/+$/, '') || '/';
+  return s.toLowerCase();
+};
+
+export interface ExclusionSets {
+  metrics: Set<string>;
+  keywords: Set<string>;
+  pages: Set<string>;
+  queries: Set<string>;
+  any: boolean;
+}
+export const exclusionSets = (ex?: Partial<ReportExclusions> | null): ExclusionSets => {
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x.trim()) : []);
+  const metrics = new Set(list(ex?.metrics).map(x => x.trim()));
+  const keywords = new Set(list(ex?.keywords).map(exclusionText));
+  const pages = new Set(list(ex?.pages).map(exclusionPath));
+  const queries = new Set(list(ex?.queries).map(exclusionText));
+  return { metrics, keywords, pages, queries, any: metrics.size + keywords.size + pages.size + queries.size > 0 };
+};
+
+export interface HiddenCounts {
+  metrics: number;
+  keywords: number;
+  pages: number;
+  queries: number;
+}
+
+/**
+ * A copy of the report with excluded keyword, page and query rows removed from every table
+ * (top pages, queries, keyword gainers / losers / appendix, declining pages, optimization results, AI landing pages).
+ * Totals, KPI values and distribution counts are left unchanged. `hidden` counts the distinct items left out.
+ */
+export const applyExclusions = (report: MonthlyReport): { report: MonthlyReport; hidden: HiddenCounts; sets: ExclusionSets } => {
+  const ex = exclusionSets(report.config.exclusions);
+  const hidden: HiddenCounts = { metrics: 0, keywords: 0, pages: 0, queries: 0 };
+  if (!ex.any) return { report, hidden, sets: ex };
+  const seen = { keywords: new Set<string>(), pages: new Set<string>(), queries: new Set<string>() };
+  const keep = <T>(rows: T[] | undefined, kind: 'keywords' | 'pages' | 'queries', key: (r: T) => string): T[] =>
+    (rows || []).filter(r => {
+      const k = kind === 'pages' ? exclusionPath(key(r)) : exclusionText(key(r));
+      if (!ex[kind].has(k)) return true;
+      seen[kind].add(k);
+      return false;
+    });
+  const s = report.snapshotData;
+  const a = s.aiVisibility;
+  const snapshotData = {
+    ...s,
+    topPages: keep(s.topPages, 'pages', r => r.path),
+    topQueries: keep(s.topQueries, 'queries', r => r.query),
+    topNonBrandedQueries: keep(s.topNonBrandedQueries, 'queries', r => r.query),
+    topBrandedQueries: keep(s.topBrandedQueries, 'queries', r => r.query),
+    keywords: s.keywords
+      ? { ...s.keywords, gainers: keep(s.keywords.gainers, 'keywords', r => r.keyword), losers: keep(s.keywords.losers, 'keywords', r => r.keyword), all: keep(s.keywords.all, 'keywords', r => r.keyword) }
+      : s.keywords,
+    declining: keep(s.declining, 'pages', r => r.path),
+    pipelineWins: keep(s.pipelineWins, 'pages', r => r.path),
+    aiVisibility: a ? { ...a, referrals: { ...a.referrals, pages: keep(a.referrals.pages, 'pages', r => r.path) } } : a
+  };
+  const cardKeys = new Set(kpiCards(report).map(k => k.key));
+  hidden.metrics = [...ex.metrics].filter(k => cardKeys.has(k)).length;
+  hidden.keywords = seen.keywords.size;
+  hidden.pages = seen.pages.size;
+  hidden.queries = seen.queries.size;
+  return { report: { ...report, snapshotData }, hidden, sets: ex };
+};
+
+/** KPI cards without the metrics excluded in the report config. */
+export const reportKpiCards = (report: MonthlyReport): KpiCard[] => {
+  const ex = exclusionSets(report.config.exclusions);
+  return kpiCards(report).filter(k => !ex.metrics.has(k.key));
+};
+
+/** "2 pages, 1 keyword" summary of what an exclusion list hides ('' when nothing). */
+export const hiddenSummary = (h: HiddenCounts) =>
+  (
+    [
+      [h.metrics, 'metric', 'metrics'],
+      [h.pages, 'page', 'pages'],
+      [h.queries, 'query', 'queries'],
+      [h.keywords, 'keyword', 'keywords']
+    ] as [number, string, string][]
+  )
+    .filter(([n]) => n > 0)
+    .map(([n, one, many]) => `${n} ${n === 1 ? one : many}`)
+    .join(', ');
