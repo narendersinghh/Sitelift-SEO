@@ -860,6 +860,8 @@ export interface ReportSnapshotData {
     completedTasks: number;
   };
   narrative: string[];
+  /** Direction of each narrative item (same order); positive tone leaves out 'down' items. Missing in older reports. */
+  narrativeTone?: ('up' | 'down' | 'neutral')[];
   aiSummary?: string;
   trend: { cur: ReportTrendPoint[]; prev: ReportTrendPoint[] };
   channels: { channel: string; sessions: number; prevSessions: number; sharePct: number }[];
@@ -1037,7 +1039,8 @@ export interface AuthUser {
   id: string;
   email: string;
   name: string;
-  role: 'admin' | 'viewer' | 'manager';
+  role: UserRole;
+  permissions?: string[];
   loggedInAt?: string;
   expiresAt?: string | null;
   keepLoggedIn?: boolean;
@@ -1055,14 +1058,17 @@ export interface AppVersionState {
   snapshots: ReleaseSnapshot[];
 }
 
-export type UserRole = 'admin';
+/** Access level (see services/permissions.ts). Accounts from older versions are 'admin'. */
+export type UserRole = 'admin' | 'manager' | 'editor' | 'viewer' | 'custom';
 export type UserStatus = 'active' | 'inactive';
 
 export interface UserAccount {
   id: string;
   name: string;
   email: string;
-  role: 'admin';
+  role: UserRole;
+  /** For role 'custom': what the user may change (projects, reports, settings, connections, keywords, sync, logs). */
+  permissions?: string[];
   status: UserStatus;
   avatarUrl?: string;
   title?: string;

@@ -7,6 +7,7 @@ import {
   Pencil
 } from 'lucide-react';
 import { Website } from '../types';
+import { can } from '../services/permissions';
 import { storage } from '../services/storage';
 import type { AppTab } from '../utils/router';
 
@@ -249,7 +250,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                     ))}
                   </div>
                   <div className="border-t border-slate-100 pt-2 px-1 space-y-0.5">
-                    {activeWebsite && (
+                    {activeWebsite && can('projects') && (
                       <button
                         onClick={() => {
                           sessionStorage.setItem('sl_edit_site', activeWebsite.id);

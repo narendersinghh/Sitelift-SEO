@@ -18,7 +18,8 @@ import {
   Power,
   FolderKanban,
 } from 'lucide-react';
-import { UserAccount, UserStatus, Website } from '../types';
+import { UserAccount, UserRole, UserStatus, Website } from '../types';
+import { ACCESS_LEVELS, PERMISSIONS, Permission, isFullAdmin, levelOf, levelLabel, permsOf } from '../services/permissions';
 import { storage } from '../services/storage';
 import { th, td } from './ui/metrics';
 
@@ -36,6 +37,7 @@ export const UsersView: React.FC<UsersViewProps> = ({ onRefresh }) => {
 };
 
 const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
+  const admin = isFullAdmin();
   const [users, setUsers] = useState<UserAccount[]>(() => storage.getUsers());
   const [websites, setWebsites] = useState<Website[]>(() => storage.getWebsites());
   const [searchTerm, setSearchTerm] = useState('');
@@ -56,7 +58,9 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
     status: 'active' as UserStatus,
     scopeType: 'all' as 'all' | 'custom', // 'all' projects by default
     selectedProjectIds: [] as string[],
-    password: ''
+    password: '',
+    role: 'admin' as UserRole,
+    permissions: [] as Permission[]
   });
   const [isSaving, setIsSaving] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
@@ -112,7 +116,9 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
       status: 'active',
       scopeType: 'all', // all projects by default
       selectedProjectIds: websites.map(w => w.id),
-      password: ''
+      password: '',
+      role: 'editor',
+      permissions: ['reports', 'keywords', 'sync']
     });
     setFormErrors({});
     setIsModalOpen(true);
@@ -129,7 +135,9 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
       status: user.status,
       scopeType: hasAll ? 'all' : 'custom',
       selectedProjectIds: hasAll ? websites.map(w => w.id) : [...user.assignedWebsiteIds],
-      password: ''
+      password: '',
+      role: levelOf(user),
+      permissions: permsOf(user)
     });
     setFormErrors({});
     setIsModalOpen(true);
@@ -175,7 +183,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
       u => u.email.toLowerCase() === formData.email.trim().toLowerCase() && u.id !== editingUserId
     );
     if (existing) {
-      errors.email = 'An admin account with this email already exists';
+      errors.email = 'A user with this email already exists';
     }
 
     if (!editingUserId && formData.password.length < 8) {
@@ -203,6 +211,8 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
         title: formData.title.trim(),
         status: formData.status,
         assignedWebsiteIds,
+        role: formData.role,
+        permissions: formData.role === 'custom' ? formData.permissions : [],
         ...(formData.password ? { password: formData.password } : {})
       };
       if (editingUserId) {
@@ -227,7 +237,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
     if (!deleteConfirmUser) return;
 
     if (users.length <= 1) {
-      showToast('Cannot delete the only remaining Admin account.', 'error');
+      showToast('Cannot delete the only remaining user account.', 'error');
       setDeleteConfirmUser(null);
       return;
     }
@@ -279,30 +289,30 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
               <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
                 <span>Users</span>
                 <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-800 border border-teal-200">
-                  {users.length} Admins
+                  {users.length} {users.length === 1 ? 'User' : 'Users'}
                 </span>
               </h1>
               <p className="text-xs text-slate-500 mt-1 max-w-2xl leading-relaxed">
-                Manage administrators and configure project-level access scopes. Admins can have access to all projects or selected client projects.
+                Add users, choose their access level (what they may change) and which projects they can see.
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap sm:shrink-0">
-            <button
+            {admin && <button
               onClick={handleOpenCreateModal}
               className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-all"
             >
               <UserPlus className="w-4 h-4" />
-              <span>Add Admin</span>
-            </button>
+              <span>Add user</span>
+            </button>}
           </div>
         </div>
 
         {/* Summary Stats Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-100">
           <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">Total Admins</span>
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">Total Users</span>
             <div className="text-xl font-bold text-slate-900 mt-0.5">{stats.total}</div>
           </div>
           <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
@@ -382,13 +392,13 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
         </div>
       </div>
 
-      {/* Admins Table */}
+      {/* Users Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200">
-                <th className={th}>Admin</th>
+                <th className={th}>User</th>
                 <th className={`${th} hidden md:table-cell`}>Project access</th>
                 <th className={`${th} hidden sm:table-cell`}>Status</th>
                 <th className={`${th} text-right`}><span className="sr-only">Actions</span></th>
@@ -422,6 +432,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                           <div className="min-w-0">
                             <div className="font-bold text-slate-900 truncate flex items-center gap-1.5">
                               <span className="truncate">{user.name}</span>
+                              <span className={`whitespace-nowrap shrink-0 text-[10px] px-1.5 py-0.5 rounded-full font-bold border ${levelOf(user) === 'admin' ? 'bg-[#101ec5]/10 text-[#101ec5] border-[#101ec5]/20' : levelOf(user) === 'viewer' ? 'bg-slate-100 text-slate-600 border-slate-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`} title={levelOf(user) === 'custom' ? 'Can change: ' + (permsOf(user).join(', ') || 'nothing (view only)') : ACCESS_LEVELS.find(l => l.id === levelOf(user))?.desc}>{levelLabel(user)}</span>
                               <span className={`sm:hidden w-1.5 h-1.5 rounded-full shrink-0 ${active ? 'bg-emerald-500' : 'bg-slate-400'}`} title={active ? 'Active' : 'Inactive'} />
                             </div>
                             <div className="text-slate-500 text-[11px] truncate" title={user.email}>{user.email}{user.title ? ` · ${user.title}` : ''}</div>
@@ -447,15 +458,22 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                       </td>
                       <td className={`${td} text-right whitespace-nowrap`}>
                         <div className="flex items-center justify-end gap-0.5">
-                          <button onClick={() => handleToggleStatus(user)} className="p-1.5 rounded-lg hover:bg-slate-100 transition" title={active ? 'Deactivate admin' : 'Activate admin'} aria-label={active ? 'Deactivate admin' : 'Activate admin'}>
+                          {!admin && user.id === storage.getAuthUser()?.id && (
+                            <button onClick={() => handleOpenEditModal(user)} className="p-1.5 hover:bg-slate-100 rounded-lg transition" title="Edit my profile" aria-label="Edit my profile">
+                              <Edit2 className="w-4 h-4 text-[#101ec5]" />
+                            </button>
+                          )}
+                          {admin && <>
+                          <button onClick={() => handleToggleStatus(user)} className="p-1.5 rounded-lg hover:bg-slate-100 transition" title={active ? 'Deactivate user' : 'Activate user'} aria-label={active ? 'Deactivate user' : 'Activate user'}>
                             <Power className={`w-4 h-4 ${active ? 'text-emerald-600' : 'text-slate-400'}`} />
                           </button>
-                          <button onClick={() => handleOpenEditModal(user)} className="p-1.5 hover:bg-slate-100 rounded-lg transition" title="Edit admin" aria-label="Edit admin">
+                          <button onClick={() => handleOpenEditModal(user)} className="p-1.5 hover:bg-slate-100 rounded-lg transition" title="Edit user" aria-label="Edit user">
                             <Edit2 className="w-4 h-4 text-[#101ec5]" />
                           </button>
-                          <button onClick={() => setDeleteConfirmUser(user)} disabled={users.length <= 1} className="p-1.5 hover:bg-rose-50 rounded-lg transition disabled:opacity-25 disabled:hover:bg-transparent" title={users.length <= 1 ? 'You cannot delete the only admin' : 'Delete admin'} aria-label="Delete admin">
+                          <button onClick={() => setDeleteConfirmUser(user)} disabled={users.length <= 1} className="p-1.5 hover:bg-rose-50 rounded-lg transition disabled:opacity-25 disabled:hover:bg-transparent" title={users.length <= 1 ? 'You cannot delete the only user' : 'Delete user'} aria-label="Delete user">
                             <Trash2 className="w-4 h-4 text-rose-500" />
                           </button>
+                          </>}
                         </div>
                       </td>
                     </tr>
@@ -480,7 +498,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-white">
-                    {editingUserId ? 'Edit Admin' : 'Add New Admin'}
+                    {editingUserId ? 'Edit User' : 'Add New User'}
                   </h3>
                   <p className="text-xs text-slate-300">
                     Configure details and assign project access scope
@@ -585,6 +603,58 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                 </div>
               </div>
 
+              {/* ACCESS LEVEL */}
+              <div className="pt-2 border-t border-slate-100">
+                <label className="block text-xs font-bold text-slate-800 mb-2">Access level</label>
+                {editingUserId === storage.getAuthUser()?.id && (
+                  <p className="text-[11px] text-slate-500 mb-2">You cannot lower your own access level. Another administrator can.</p>
+                )}
+                <div className="grid sm:grid-cols-2 gap-2">
+                  {ACCESS_LEVELS.map(l => (
+                    <label key={l.id} className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${formData.role === l.id ? 'bg-blue-50/60 border-[#101ec5]/40 ring-1 ring-[#101ec5]/20' : 'bg-slate-50 border-slate-200 hover:bg-slate-100'} ${editingUserId === storage.getAuthUser()?.id && l.id !== 'admin' ? 'opacity-50 pointer-events-none' : ''}`}>
+                      <input
+                        type="radio"
+                        name="accessLevel"
+                        checked={formData.role === l.id}
+                        onChange={() => setFormData({ ...formData, role: l.id, permissions: l.id === 'custom' ? (formData.role === 'custom' ? formData.permissions : permsOf({ role: formData.role })) : l.perms })}
+                        className="mt-0.5 accent-[#101ec5]"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-bold text-slate-900">{l.label}</span>
+                        <span className="block text-[11px] text-slate-500 leading-snug">{l.desc}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <div className="mt-2.5 rounded-xl border border-slate-200 divide-y divide-slate-100">
+                  {PERMISSIONS.map(p => {
+                    const on = formData.role === 'custom' ? formData.permissions.includes(p.id) : permsOf({ role: formData.role }).includes(p.id);
+                    return (
+                      <label key={p.id} className={`flex items-start gap-2.5 px-3 py-2 ${formData.role === 'custom' ? 'cursor-pointer hover:bg-slate-50' : 'cursor-default'}`}>
+                        <input
+                          type="checkbox"
+                          checked={on}
+                          disabled={formData.role !== 'custom'}
+                          onChange={() => setFormData({ ...formData, permissions: on ? formData.permissions.filter(x => x !== p.id) : [...formData.permissions, p.id] })}
+                          className="mt-0.5 accent-[#101ec5] disabled:opacity-60"
+                        />
+                        <span className="min-w-0">
+                          <span className="block text-xs font-semibold text-slate-800">{p.label}</span>
+                          <span className="block text-[11px] text-slate-500 leading-snug">{p.desc}</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                  <div className="px-3 py-2 text-[11px] text-slate-500 bg-slate-50 rounded-b-xl">
+                    {formData.role === 'admin'
+                      ? 'Administrators with access to all projects also manage users, app updates, Google credentials and the scheduler.'
+                      : formData.role === 'custom'
+                        ? 'Tick what this user may change. Everything else is view only.'
+                        : 'Choose Custom to pick permissions one by one. Everything not ticked is view only.'}
+                  </div>
+                </div>
+              </div>
+
               {/* PROJECT SCOPE SECTION */}
               <div className="pt-2 border-t border-slate-100">
                 <label className="block text-xs font-bold text-slate-800 mb-2">
@@ -613,7 +683,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                         <span>All Projects (Default)</span>
                       </div>
                       <p className="text-[11px] text-slate-500 mt-0.5">
-                        This admin has full access to all current ({websites.length}) and future projects.
+                        This user has full access to all current ({websites.length}) and future projects.
                       </p>
                     </div>
                   </label>
@@ -639,7 +709,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                         <span>Specific Projects (1 or Multiple)</span>
                       </div>
                       <p className="text-[11px] text-slate-500 mt-0.5">
-                        Restrict this admin's access only to selected client projects.
+                        Restrict this user's access only to selected client projects.
                       </p>
                     </div>
                   </label>
@@ -710,7 +780,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                   className="disabled:opacity-60 px-5 py-2 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-all"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  <span>{editingUserId ? 'Save Changes' : 'Create Admin'}</span>
+                  <span>{editingUserId ? 'Save Changes' : 'Create User'}</span>
                 </button>
               </div>
             </form>
@@ -728,9 +798,9 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
             </div>
 
             <div className="text-center space-y-1.5">
-              <h3 className="text-base font-bold text-slate-900">Delete Admin Account</h3>
+              <h3 className="text-base font-bold text-slate-900">Delete User Account</h3>
               <p className="text-xs text-slate-600">
-                Are you sure you want to permanently delete the admin account for{' '}
+                Are you sure you want to permanently delete the account for{' '}
                 <strong className="text-slate-900">{deleteConfirmUser.name}</strong> ({deleteConfirmUser.email})?
               </p>
             </div>
@@ -748,7 +818,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                 onClick={handleConfirmDelete}
                 className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl text-xs shadow-xs transition"
               >
-                Delete Admin
+                Delete User
               </button>
             </div>
           </div>

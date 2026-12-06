@@ -28,6 +28,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { API_BASE } from '../../services/api';
+import { can, allProjects } from '../../services/permissions';
 import { storage } from '../../services/storage';
 
 /* ------------------------------ Types ------------------------------ */
@@ -71,14 +72,9 @@ export interface ErrorEntry {
 
 /* ------------------------------ Access ------------------------------ */
 
-/** Logs are for administrators with access to every project (same rule as the API). */
+/** Activity and error logs: the Logs permission plus access to every project (same rule as the API). */
 export function isFullAdmin(): boolean {
-  const me: any = storage.getAuthUser();
-  if (!me) return false;
-  const full: any = storage.getUsers().find(u => u.id === me.id) || me;
-  const ids: string[] | undefined = full.assignedWebsiteIds;
-  const role = full.role || 'admin';
-  return role === 'admin' && (!Array.isArray(ids) || ids.length === 0 || ids.includes('all'));
+  return can('logs') && allProjects();
 }
 
 /* ------------------------------ Formatting ------------------------------ */
