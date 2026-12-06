@@ -1,0 +1,1 @@
+import{j as s}from"./index-BEaGMlYo.js";import"./react-CYSfZuHu.js";const r=({website:e})=>s.jsxs("div",{className:"bg-white border border-slate-200 rounded-2xl p-6 shadow-xs text-sm text-slate-600",children:["Competitor analysis for ",e.name," is being set up."]});export{r as CompetitorsView};
