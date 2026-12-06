@@ -45,6 +45,7 @@ import { triggerAutomatedRun, getAutomationStatus } from '../services/automation
 import { GoogleConnectionPanel } from './GoogleConnectionPanel';
 import { CapsuleTabs } from './ui/CapsuleTabs';
 import { CompanyProfileSettings } from './reports/CompanyProfileSettings';
+import { ActivityRetentionSetting } from './logs/ActivityRetentionSetting';
 
 interface SettingsViewProps {
   onRefresh: () => void;
@@ -55,7 +56,7 @@ type TabType = 'google' | 'company' | 'ai' | 'automation' | 'retention' | 'maint
 /** `#/settings?section=company` opens the Company tab directly (used by the Reports page). */
 const initialSettingsTab = (): TabType => {
   const q = new URLSearchParams((window.location.hash.split('?')[1] || '') as string);
-  return q.get('section') === 'company' ? 'company' : 'google';
+  return q.get('section') === 'company' ? 'company' : q.get('section') === 'retention' ? 'retention' : 'google';
 };
 
 /** Allowed retention window for every data type (days). */
@@ -897,6 +898,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                 />
               </label>
             </div>
+
+            <ActivityRetentionSetting />
           </div>
         </div>
       )}

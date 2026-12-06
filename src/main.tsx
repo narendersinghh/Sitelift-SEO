@@ -6,6 +6,11 @@ import { storage } from './services/storage';
 import { api, setUnauthorizedHandler } from './services/api';
 import { LoginView } from './components/LoginView';
 import { AuthUser } from './types';
+import { installErrorReporter, setReporterAppVersion } from './services/errorReporter';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
+
+// Report uncaught errors, failed API calls and failed saves to Users → Error Logs.
+installErrorReporter();
 
 type Phase = 'loading' | 'setup' | 'login' | 'ready' | 'error';
 
@@ -22,7 +27,8 @@ function Root() {
   const boot = async () => {
     setPhase('loading');
     try {
-      const s = await api<{ setupRequired: boolean; user: AuthUser | null }>('auth/status', { silent401: true });
+      const s = await api<{ setupRequired: boolean; user: AuthUser | null; version?: string }>('auth/status', { silent401: true });
+      setReporterAppVersion(s.version);
       if (s.setupRequired) setPhase('setup');
       else if (s.user) await enter(s.user);
       else setPhase('login');
@@ -76,6 +82,8 @@ function Root() {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Root />
+    <ErrorBoundary variant="page" label="Sitelift">
+      <Root />
+    </ErrorBoundary>
   </StrictMode>
 );

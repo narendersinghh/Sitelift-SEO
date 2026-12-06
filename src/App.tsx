@@ -7,6 +7,7 @@ import { storage } from './services/storage';
 import { initAutomationRunner } from './services/automationRunner';
 import { getCurrentRoute, navigateToRoute, AppTab } from './utils/router';
 import { SaveIndicator } from './components/ui/SaveIndicator';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { CheckCircle2, AlertCircle, Globe, Loader2 } from 'lucide-react';
 // Screens load on demand so the first page opens faster.
 const OptimizationPipelineView = lazy(() => import('./components/OptimizationPipelineView').then(m => ({ default: m.OptimizationPipelineView })));
@@ -177,6 +178,8 @@ export function App({ onLogout }: { onLogout: () => void }) {
 
         {/* Main View Container */}
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+          {/* One boundary per screen (reset when the screen changes): a broken screen keeps the menu and header working. */}
+          <ErrorBoundary key={activeTab} label="This screen">
           <Suspense fallback={<div className="py-24 flex justify-center text-slate-400" role="status" aria-label="Loading"><Loader2 className="w-6 h-6 animate-spin" /></div>}>
           {/* If no website exists yet and user is on a website-specific tab */}
           {!activeWebsite && !['websites', 'settings', 'users', 'deployment'].includes(activeTab) && (
@@ -326,11 +329,13 @@ export function App({ onLogout }: { onLogout: () => void }) {
 
           {activeTab === 'deployment' && <UpdatesView />}
           </Suspense>
+          </ErrorBoundary>
         </main>
         <SaveIndicator />
 
         {/* Declining Page Deep Diagnosis & Action Planning Modal */}
         {selectedDecliningItem && activeWebsite && (
+          <ErrorBoundary label="The page details">
           <Suspense fallback={null}>
           <PageDetailModal
             item={selectedDecliningItem}
@@ -342,6 +347,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
             }}
           />
           </Suspense>
+          </ErrorBoundary>
         )}
 
       </div>

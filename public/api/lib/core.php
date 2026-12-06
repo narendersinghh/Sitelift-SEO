@@ -73,6 +73,10 @@ function write_json(string $file, $data): void
 
 function json_out($data, int $status = 200): void
 {
+    // Activity queued with log_activity_on_success() is written only for successful responses.
+    if (function_exists('logs_flush_deferred')) {
+        logs_flush_deferred($status, $data);
+    }
     http_response_code($status);
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
@@ -82,6 +86,18 @@ function json_out($data, int $status = 200): void
 
 function json_error(int $status, string $code, string $message, array $extra = []): void
 {
+    // Server-side failures go to Users → Error Logs (the exception handler logs its own, richer entry first).
+    if ($status >= 500 && empty($GLOBALS['__sl_error_logged']) && function_exists('log_error_event')) {
+        $caller = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3);
+        $root = dirname(__DIR__, 2) . '/';
+        $where = [];
+        foreach ($caller as $f) {
+            if (isset($f['file'])) {
+                $where[] = str_replace($root, '', $f['file']) . ':' . ($f['line'] ?? '?') . ' ' . ($f['function'] ?? '') . '()';
+            }
+        }
+        log_error_event('api', "HTTP {$status} {$code}: {$message}", implode("\n", $where));
+    }
     json_out(array_merge(['success' => false, 'error' => $code, 'message' => $message], $extra), $status);
 }
 
@@ -330,3 +346,5 @@ function new_id(string $prefix): string
 {
     return $prefix . '-' . base_convert((string) time(), 10, 36) . '-' . bin2hex(random_bytes(3));
 }
+
+require_once __DIR__ . '/logs.php';

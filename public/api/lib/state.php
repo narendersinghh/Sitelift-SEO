@@ -217,6 +217,7 @@ function state_route(string $r1, string $method): void
             @copy($f, $bk . '/' . basename($f));
             @unlink($f);
         }
+        log_activity('workspace_reset', 'Deleted all workspace data (a backup was kept on the server)', null, $me);
         json_out(['success' => true]);
     }
     if (!preg_match('/^sitelift_[a-z0-9_]{1,60}$/', $r1)) {
@@ -239,18 +240,27 @@ function state_route(string $r1, string $method): void
         $value = $envelope ? ($body['value'] ?? null) : $body;
         $deleted = $envelope && is_array($body['deleted'] ?? null) ? $body['deleted'] : [];
         $replace = $envelope ? !empty($body['replace']) : $scope === null;
-        $merged = with_lock('state-' . $r1, function () use ($r1, $value, $deleted, $replace, $scope) {
+        $before = null;
+        $stored = null;
+        $merged = with_lock('state-' . $r1, function () use ($r1, $value, $deleted, $replace, $scope, &$before, &$stored) {
             $siteIds = state_site_ids();
-            $merged = state_merge($r1, state_read($r1), $value, $deleted, $replace, $scope, $siteIds);
+            $before = state_read($r1);
+            $merged = state_merge($r1, $before, $value, $deleted, $replace, $scope, $siteIds);
             write_raw('state/' . $r1 . '.json', json_encode($merged, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+            $stored = $merged;
             return state_filter($r1, $merged, $scope, $r1 === STATE_WEBSITES_KEY ? state_site_ids() : $siteIds);
         });
+        // Activity Log: one human-readable summary per save (no-op saves and machine data are skipped or condensed).
+        if (function_exists('log_state_save')) {
+            log_state_save($r1, $before, $stored, $me);
+        }
         // Only send the merged copy back when it differs from what the browser sent (saves bandwidth on big collections).
         json_out(['success' => true] + ($merged === $value ? [] : ['value' => $merged]));
     }
     if ($method === 'DELETE') {
         require_full_admin();
         @unlink($dir . '/' . $r1 . '.json');
+        log_activity('data_cleared', 'Cleared ' . (function_exists('logs_state_labels') ? (logs_state_labels()[$r1][0] ?? $r1) : $r1), null, $me);
         json_out(['success' => true]);
     }
     json_error(405, 'METHOD', 'Method not allowed.');
