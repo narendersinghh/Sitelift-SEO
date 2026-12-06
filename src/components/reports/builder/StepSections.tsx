@@ -1,17 +1,21 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronUp, FlaskConical, GripVertical, Loader2, MessageSquare, RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronUp, GripVertical, Loader2, MessageSquare, RefreshCw } from 'lucide-react';
 import { ReportSectionId } from '../../../types';
-import { REPORT_SECTIONS, RESEARCH_PRESET_SECTIONS, RESEARCH_SECTIONS, normalizeReportConfig, researchPresetSections, sectionLabel } from '../../../services/reportGenerator';
-import { hasResearchData, sectionUnavailable } from '../reportShared';
+import { REPORT_SECTIONS, normalizeReportConfig, sectionLabel } from '../../../services/reportGenerator';
+import { sectionUnavailable } from '../reportShared';
 import { inputCls, labelCls } from '../brandingControls';
 import { Callout, btn } from '../reportUi';
 import { ReportDraft } from './useReportDraft';
+import { PresetPicker } from './PresetPicker';
 
 /** "Rows per table" choices, including a stored value that is not one of the presets. */
 const rowChoices = (current?: number) => [...new Set([5, 10, 15, 20, 25, ...(current ? [current] : [])])].sort((a, b) => a - b);
 
-/** Step 2: switch sections on and off, reorder them (drag or arrows), commentary per section, rows per table. */
-export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
+/**
+ * Step 2: presets, switch sections on and off, reorder them (drag, arrows, or Alt+Up / Alt+Down on a row), commentary
+ * per section, rows per table. Toggling or moving a section scrolls the live preview to it (`onReveal`).
+ */
+export const StepSections: React.FC<{ draft: ReportDraft; onReveal?: (id: ReportSectionId) => void }> = ({ draft, onReveal }) => {
   const cfg = draft.state.config;
   const [dragId, setDragId] = useState<ReportSectionId | null>(null);
   const [noteOpen, setNoteOpen] = useState<ReportSectionId | null>(null);
@@ -21,55 +25,68 @@ export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
   const hiddenIds = new Set(hidden.map(x => x.id));
   const listed = cfg.sectionOrder.filter(id => !hiddenIds.has(id));
   const shownCount = listed.filter(id => cfg.sections[id]).length;
-  // "Research report": offered when at least one research module has data in this report.
-  const researchReady = RESEARCH_SECTIONS.some(id => !hiddenIds.has(id) && hasResearchData(id, snap));
-  const presetOn = cfg.sectionOrder.every(id => !!cfg.sections[id] === RESEARCH_PRESET_SECTIONS.includes(id));
+  /** Screen-reader announcement of the last move or toggle. */
+  const [said, setSaid] = useState('');
 
   const moveSection = (id: ReportSectionId, to: number) => {
     const order = cfg.sectionOrder.filter(x => x !== id);
     order.splice(Math.max(0, Math.min(order.length, to)), 0, id);
     draft.patch({ sectionOrder: order });
+    onReveal?.(id);
   };
   /** Move one place up or down among the listed sections (hidden ones are skipped). */
-  const step = (id: ReportSectionId, dir: -1 | 1) => {
+  const step = (id: ReportSectionId, dir: -1 | 1, focusRow = false) => {
     const at = listed.indexOf(id);
     const target = listed[at + dir];
     if (!target) return;
     const order = cfg.sectionOrder.filter(x => x !== id);
     order.splice(order.indexOf(target) + (dir > 0 ? 1 : 0), 0, id);
     draft.patch({ sectionOrder: order });
+    setSaid(`${sectionLabel(id)} moved to position ${at + dir + 1} of ${listed.length}.`);
+    onReveal?.(id);
+    if (focusRow) requestAnimationFrame(() => document.querySelector<HTMLElement>(`li[data-section="${id}"] input[type=checkbox]`)?.focus());
+  };
+  const toggle = (id: ReportSectionId, on: boolean) => {
+    draft.patch({ sections: { ...cfg.sections, [id]: on } });
+    setSaid(`${sectionLabel(id)} ${on ? 'shown' : 'left out'}.`);
+    if (on) onReveal?.(id);
+  };
+  const setAll = (on: boolean) => {
+    const next = { ...cfg.sections };
+    listed.forEach(id => (next[id] = on));
+    draft.patch({ sections: next });
+    setSaid(on ? 'All sections shown.' : 'All sections left out.');
   };
   const resetSections = () => {
     const d = normalizeReportConfig(null);
     draft.patch({ sections: d.sections, sectionOrder: d.sectionOrder });
+    setSaid('Sections reset to the default.');
   };
 
   return (
     <div className="space-y-5">
-      {researchReady && (
-        <div className="rounded-xl border border-slate-200 bg-white p-3 flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="research-preset">
-          <FlaskConical className="w-4 h-4 text-[#101ec5] shrink-0" aria-hidden="true" />
-          <div className="min-w-0 flex-1 basis-56">
-            <p className="text-xs font-bold text-slate-900 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span>Research report</span>
-              {presetOn && <span className="inline-flex items-center whitespace-nowrap shrink-0 rounded-full border border-[#f5d708] bg-[#f5d708]/30 px-1.5 text-[10px] font-semibold leading-4 text-slate-900">In use</span>}
-            </p>
-            <p className="text-[11px] text-slate-500">{RESEARCH_PRESET_SECTIONS.map(sectionLabel).join(', ')} only. Every other section is switched off.</p>
-          </div>
-          <button type="button" className={btn('secondary', 'sm')} onClick={() => draft.patch({ sections: researchPresetSections() })} disabled={presetOn} data-testid="research-preset-apply">
-            Use research report
-          </button>
-        </div>
-      )}
+      <PresetPicker draft={draft} />
       <div className="space-y-2">
-        <div className="flex flex-wrap items-baseline gap-x-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <h3 className="text-xs font-bold text-slate-800">Sections</h3>
-          <span className="text-[11px] text-slate-500 whitespace-nowrap">
+          <span className="text-xs text-slate-500 whitespace-nowrap shrink-0" data-testid="sections-count">
             {shownCount} of {listed.length} shown
           </span>
+          <span className="flex-1" />
+          <button type="button" className="text-xs font-semibold text-blue-700 hover:underline disabled:opacity-40 disabled:no-underline" disabled={shownCount === listed.length} onClick={() => setAll(true)}>
+            Show all
+          </button>
+          <button type="button" className="text-xs font-semibold text-blue-700 hover:underline disabled:opacity-40 disabled:no-underline" disabled={shownCount === 0} onClick={() => setAll(false)}>
+            Hide all
+          </button>
         </div>
-        <p className="text-[11px] text-slate-500">Untick to leave a section out. Drag or use the arrows to reorder. Commentary appears under the section heading.</p>
-        <ul className="border border-slate-200 rounded-xl divide-y divide-slate-100 bg-white" aria-label="Report sections">
+        <p className="text-xs text-slate-500" id="rb-sections-help">
+          Untick to leave a section out. Drag, use the arrows, or press Alt+Up and Alt+Down on a row to reorder. Commentary appears under the section heading.
+        </p>
+        <p className="sr-only" aria-live="polite" data-testid="sections-announce">
+          {said}
+        </p>
+        <ul className="border border-slate-200 rounded-xl divide-y divide-slate-100 bg-white" aria-label="Report sections" aria-describedby="rb-sections-help">
           {listed.map((id, idx) => {
             const meta = REPORT_SECTIONS.find(s => s.id === id);
             const label = meta?.label || id;
@@ -101,23 +118,28 @@ export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
                   setDragId(null);
                 }}
                 onDragEnd={() => setDragId(null)}
+                onKeyDown={e => {
+                  if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+                  e.preventDefault();
+                  step(id, e.key === 'ArrowUp' ? -1 : 1, true);
+                }}
                 className={`first:rounded-t-xl last:rounded-b-xl ${dragId === id ? 'opacity-50' : ''}`}
                 data-section={id}
               >
-                <div className="flex items-center gap-1.5 px-2 py-2 text-xs">
+                <div className="flex items-center gap-1 px-2 py-1.5 text-xs">
                   <GripVertical className="w-3.5 h-3.5 text-slate-400 cursor-grab shrink-0 max-lg:hidden" aria-hidden="true" />
                   <label className={`min-w-0 flex-1 flex items-center gap-2 cursor-pointer ${on ? '' : 'opacity-60'}`}>
                     <input
                       type="checkbox"
                       checked={on}
-                      onChange={e => draft.patch({ sections: { ...cfg.sections, [id]: e.target.checked } })}
+                      onChange={e => toggle(id, e.target.checked)}
                       className="w-4 h-4 rounded border-slate-300 accent-blue-600 shrink-0"
                     />
                     <span className="min-w-0">
                       <span className="block font-semibold text-slate-900 truncate">{label}</span>
-                      <span className="block text-[10px] text-slate-500 truncate">{note ? 'Has commentary' : meta?.description}</span>
+                      <span className="block text-xs text-slate-500 truncate">{note ? 'Has commentary' : meta?.description}</span>
                       {unavailable && (
-                        <span className="block text-[10px] text-amber-800 whitespace-normal" data-testid="market-note">
+                        <span className="block text-xs text-amber-800 whitespace-normal" data-testid="market-note">
                           {unavailable}
                         </span>
                       )}
@@ -126,7 +148,7 @@ export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
                   <button
                     type="button"
                     onClick={() => setNoteOpen(noteOpen === id ? null : id)}
-                    className={`p-1.5 rounded-lg hover:bg-slate-100 shrink-0 ${note ? 'text-blue-700' : 'text-slate-400'}`}
+                    className={`w-8 h-8 inline-flex items-center justify-center rounded-lg hover:bg-slate-100 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${note ? 'text-blue-700' : 'text-slate-500'}`}
                     aria-label={`Commentary for ${label}`}
                     aria-expanded={noteOpen === id}
                     title={note ? 'Edit commentary' : 'Add commentary'}
@@ -137,7 +159,7 @@ export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
                     type="button"
                     onClick={() => step(id, -1)}
                     disabled={idx === 0}
-                    className="p-1 rounded-lg hover:bg-slate-100 disabled:opacity-30 shrink-0"
+                    className="w-8 h-8 inline-flex items-center justify-center rounded-lg hover:bg-slate-100 disabled:opacity-30 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                     aria-label={`Move ${label} up`}
                   >
                     <ChevronUp className="w-4 h-4" aria-hidden="true" />
@@ -146,7 +168,7 @@ export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
                     type="button"
                     onClick={() => step(id, 1)}
                     disabled={idx === listed.length - 1}
-                    className="p-1 rounded-lg hover:bg-slate-100 disabled:opacity-30 shrink-0"
+                    className="w-8 h-8 inline-flex items-center justify-center rounded-lg hover:bg-slate-100 disabled:opacity-30 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                     aria-label={`Move ${label} down`}
                   >
                     <ChevronDown className="w-4 h-4" aria-hidden="true" />
@@ -171,7 +193,7 @@ export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
           })}
         </ul>
         {hidden.length > 0 && (
-          <ul className="space-y-1 text-[11px] text-amber-800" aria-label="Hidden sections" data-testid="hidden-sections">
+          <ul className="space-y-1 text-xs text-amber-800 rounded-xl bg-amber-50 border border-amber-200 p-2.5" aria-label="Hidden sections" data-testid="hidden-sections">
             {hidden.map(x => (
               <li key={x.id} data-hidden-section={x.id}>
                 <span className="font-semibold">{sectionLabel(x.id)}.</span> {x.why}
@@ -179,7 +201,7 @@ export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
             ))}
           </ul>
         )}
-        <button type="button" onClick={resetSections} className="text-[11px] font-semibold text-blue-700 hover:underline">
+        <button type="button" onClick={resetSections} className="text-xs font-semibold text-blue-700 hover:underline">
           Reset sections to default
         </button>
       </div>
@@ -208,7 +230,7 @@ export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
             The tables show {draft.state.snapshotTopLimit} rows until the data is refreshed.
           </Callout>
         ) : (
-          <p className="text-[11px] text-slate-500">Top pages, queries and keyword tables.</p>
+          <p className="text-xs text-slate-500">Top pages, queries and keyword tables.</p>
         )}
       </div>
     </div>

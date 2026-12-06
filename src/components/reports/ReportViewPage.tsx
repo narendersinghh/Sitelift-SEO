@@ -66,7 +66,7 @@ export const ReportViewPage: React.FC<{
               ))}
             </span>
           </h1>
-          <p className="text-[11px] text-slate-500 truncate">{cleanTitle(report.title)}</p>
+          <p className="text-xs text-slate-500 truncate">{cleanTitle(report.title)}</p>
         </div>
         {current && (
           <div className="flex items-center gap-2 max-sm:w-full">

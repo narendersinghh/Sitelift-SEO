@@ -1,6 +1,38 @@
-import { Website, Activity, DecliningPageItem, Keyword, Insight, MonthlyReport } from '../types';
+import { Website, Activity, DecliningPageItem, Keyword, Insight, MonthlyReport, AiSettings } from '../types';
 import { businessContext } from './businessAi';
 import { storage } from './storage';
+import { ApiError, api } from './api';
+
+/** Set once a browser call was blocked: later calls in this session go straight to the server relay. */
+let preferRelay = false;
+
+const providerName = (ai: any) =>
+  (ai?.customEndpoint || '').trim() && ai?.provider !== 'gemini'
+    ? 'The custom AI endpoint'
+    : ({ gemini: 'Gemini', anthropic: 'Anthropic', openrouter: 'OpenRouter', openai: 'OpenAI', custom: 'The custom AI endpoint' } as Record<string, string>)[ai?.provider] || 'The AI provider';
+
+/** True when `ai` is the saved configuration (same provider, key and endpoint), so the server relay sends the same request. */
+const matchesSaved = (ai: any): boolean => {
+  const saved = storage.getGlobalSettings().aiSettings as AiSettings | undefined;
+  if (!saved || !ai) return false;
+  const t = (v: unknown) => String(v || '').trim();
+  return saved.provider === ai.provider && t(saved.apiKey) === t(ai.apiKey) && t(saved.customEndpoint) === t(ai.customEndpoint);
+};
+
+/**
+ * Why the built-in AI cannot be used right now, in words for the screen ('' when it can).
+ * A custom endpoint without a key counts as set up (some self-hosted endpoints need no key).
+ */
+export const aiSetupProblem = (ai?: Partial<AiSettings> | null): string => {
+  const hasKey = !!String(ai?.apiKey || '').trim();
+  const hasEndpoint = !!String(ai?.customEndpoint || '').trim() && ai?.provider !== 'gemini';
+  if (!ai || (!hasKey && !hasEndpoint)) return 'The built-in AI is not set up yet: add an AI provider and its API key in Settings, AI.';
+  if (!ai.enabled) return 'The built-in AI is switched off. Turn it on in Settings, AI.';
+  return '';
+};
+
+/** Settings, AI tab. */
+export const AI_SETTINGS_HREF = '#/settings?section=ai';
 
 export interface AiTaskGenerationParams {
   website: Website;
@@ -31,55 +63,101 @@ export interface AiReportSummaryParams {
  * Raw metrics, positions, and logs remain 100% computed from GA4, GSC, and Bright Data APIs.
  */
 export class AiService {
-  /** Send one prompt to the configured provider and return the text response. */
+  /**
+   * Send one prompt to the configured provider and return the text response.
+   *
+   * The browser calls the provider directly. When that call cannot leave the browser (a network or
+   * Content-Security-Policy block: fetch rejects with a TypeError) the request goes through the server relay
+   * (POST api/ai/complete), which reads the provider and key from the saved settings. A custom endpoint always goes
+   * through the relay: the page's CSP only allows the four big providers. The relay is used only when `aiConfig`
+   * matches the saved settings (Settings, AI can test unsaved values; those stay browser-only).
+   */
   public async callModel(aiConfig: any, system: string, prompt: string): Promise<string> {
+    const relayOk = matchesSaved(aiConfig);
+    const custom = !!(aiConfig?.customEndpoint || '').trim() && aiConfig?.provider !== 'gemini';
+    if (relayOk && (custom || preferRelay)) return this.relay(aiConfig, system, prompt);
+    try {
+      return await this.direct(aiConfig, system, prompt);
+    } catch (err) {
+      if (!(err instanceof TypeError) && !(err instanceof DOMException && err.name === 'AbortError')) throw err;
+      const name = providerName(aiConfig);
+      if (!relayOk) throw new Error(`${name} could not be reached from the browser (blocked by the browser or the network). Save the AI settings so the Sitelift server can send the request, then try again.`);
+      preferRelay = true;
+      return this.relay(aiConfig, system, prompt);
+    }
+  }
+
+  /** The same request sent by the Sitelift server (the key is read there from the saved settings). */
+  private async relay(aiConfig: any, system: string, prompt: string): Promise<string> {
+    try {
+      const r = await api<{ text?: string }>('ai/complete', {
+        body: { system, prompt, temperature: aiConfig?.temperature ?? 0.7, model: aiConfig?.model || '' },
+        noReport: true
+      });
+      return r?.text || '';
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) throw new Error(`${providerName(aiConfig)} could not be reached from the browser, and this Sitelift server has no AI relay yet. Update Sitelift, then try again.`);
+      throw e;
+    }
+  }
+
+  /** The browser's own call to the provider. */
+  private async direct(aiConfig: any, system: string, prompt: string): Promise<string> {
     const key = (aiConfig.apiKey || '').trim();
     const temperature = aiConfig.temperature ?? 0.7;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 120000);
+    const post = (url: string, headers: Record<string, string>, body: unknown) =>
+      fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: ctrl.signal });
     const fail = async (name: string, res: Response) => {
       let detail = '';
       try {
         const d = await res.json();
-        detail = d?.error?.message || d?.message || '';
+        detail = d?.error?.message || d?.message || (typeof d?.error === 'string' ? d.error : '');
       } catch {
         /* ignore */
       }
       throw new Error(`${name} returned HTTP ${res.status}${detail ? ': ' + detail : ''}`);
     };
-    if (aiConfig.provider === 'gemini') {
-      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${aiConfig.model || 'gemini-2.5-flash'}:generateContent?key=${encodeURIComponent(key)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature } })
+    try {
+      if (aiConfig.provider === 'gemini') {
+        const res = await post(
+          `https://generativelanguage.googleapis.com/v1beta/models/${aiConfig.model || 'gemini-2.5-flash'}:generateContent?key=${encodeURIComponent(key)}`,
+          { 'Content-Type': 'application/json' },
+          { systemInstruction: { parts: [{ text: system }] }, contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature } }
+        );
+        if (!res.ok) await fail('Gemini', res);
+        const data = await res.json();
+        return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      }
+      if (aiConfig.provider === 'anthropic') {
+        const res = await post(
+          aiConfig.customEndpoint?.trim() || 'https://api.anthropic.com/v1/messages',
+          { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+          { model: aiConfig.model || 'claude-sonnet-5-5', max_tokens: 2000, system, messages: [{ role: 'user', content: prompt }], temperature }
+        );
+        if (!res.ok) await fail('Anthropic', res);
+        const data = await res.json();
+        return (data.content || []).map((c: any) => c.text || '').join('');
+      }
+      const isOpenRouter = aiConfig.provider === 'openrouter';
+      const endpoint = aiConfig.customEndpoint?.trim() || (isOpenRouter ? 'https://openrouter.ai/api/v1/chat/completions' : 'https://api.openai.com/v1/chat/completions');
+      const headers: Record<string, string> = { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` };
+      if (isOpenRouter) {
+        headers['HTTP-Referer'] = window.location.origin;
+        headers['X-Title'] = 'Sitelift SEO';
+      }
+      const res = await post(endpoint, headers, {
+        model: aiConfig.model || (isOpenRouter ? 'openai/gpt-4o-mini' : 'gpt-4o-mini'),
+        messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
+        temperature
       });
-      if (!res.ok) await fail('Gemini', res);
+      if (!res.ok) await fail(providerName(aiConfig), res);
       const data = await res.json();
-      return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      return data.choices?.[0]?.message?.content || '';
+    } finally {
+      clearTimeout(timer);
     }
-    if (aiConfig.provider === 'anthropic') {
-      const res = await fetch(aiConfig.customEndpoint?.trim() || 'https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-        body: JSON.stringify({ model: aiConfig.model || 'claude-sonnet-5-5', max_tokens: 2000, system, messages: [{ role: 'user', content: prompt }], temperature })
-      });
-      if (!res.ok) await fail('Anthropic', res);
-      const data = await res.json();
-      return (data.content || []).map((c: any) => c.text || '').join('');
-    }
-    const isOpenRouter = aiConfig.provider === 'openrouter';
-    const endpoint = aiConfig.customEndpoint?.trim() || (isOpenRouter ? 'https://openrouter.ai/api/v1/chat/completions' : 'https://api.openai.com/v1/chat/completions');
-    const headers: Record<string, string> = { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` };
-    if (isOpenRouter) {
-      headers['HTTP-Referer'] = window.location.origin;
-      headers['X-Title'] = 'Sitelift SEO';
-    }
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ model: aiConfig.model || (isOpenRouter ? 'openai/gpt-4o-mini' : 'gpt-4o-mini'), messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }], temperature })
-    });
-    if (!res.ok) await fail(isOpenRouter ? 'OpenRouter' : 'OpenAI', res);
-    const data = await res.json();
-    return data.choices?.[0]?.message?.content || '';
   }
 
   public async testConnection(aiConfig: any): Promise<string> {

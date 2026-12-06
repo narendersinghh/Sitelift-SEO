@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Building2, FilePen, Plus, Search, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Building2, FilePen, LayoutGrid, List, Plus, Search, X, Zap } from 'lucide-react';
 import { MonthlyReport, Website } from '../../types';
 import { isCurrentReport } from '../../services/reportGenerator';
 import { monthLabel } from '../../utils/dates';
@@ -12,12 +12,25 @@ import { ReportEmptyState } from './ReportStates';
 import { DeleteReportDialog } from './DeleteReportDialog';
 import { inputCls } from './brandingControls';
 import { Callout, btn } from './reportUi';
+import { lastReportOf } from './builder/useReportDraft';
+import { prevMonth } from '../../utils/dates';
 
 type ToneFilter = 'all' | 'standard' | 'positive';
+type ListLayout = 'cards' | 'table';
+const LAYOUT_KEY = 'sl_reports_layout';
+const readLayout = (): ListLayout => {
+  try {
+    return localStorage.getItem(LAYOUT_KEY) === 'table' ? 'table' : 'cards';
+  } catch {
+    return 'cards';
+  }
+};
 
-/** Shown when the user left the builder with unsaved changes (the draft is kept in memory). */
+/** Shown when the user left the builder with unsaved changes (the draft is kept in this browser). */
 export interface UnsavedDraftInfo {
   label: string;
+  /** When the draft was last saved (ISO). */
+  savedAt?: string | null;
   onResume: () => void;
   onDiscard: () => void;
 }
@@ -27,6 +40,8 @@ export const ReportListPage: React.FC<{
   website: Website;
   api: MonthlyReportsApi;
   onCreate: () => void;
+  /** A complete report with the last report's settings, opened on Review & edit. */
+  onQuickCreate: () => void;
   onView: (rep: MonthlyReport) => void;
   onEdit: (rep: MonthlyReport) => void;
   unsavedDraft?: UnsavedDraftInfo | null;
@@ -34,7 +49,15 @@ export const ReportListPage: React.FC<{
   canEdit: boolean;
   /** The user may change company profiles. */
   canSettings: boolean;
-}> = ({ website, api, onCreate, onView, onEdit, unsavedDraft, canEdit, canSettings }) => {
+}> = ({ website, api, onCreate, onQuickCreate, onView, onEdit, unsavedDraft, canEdit, canSettings }) => {
+  const [layout, setLayout] = useState<ListLayout>(readLayout);
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAYOUT_KEY, layout);
+    } catch {
+      /* storage unavailable */
+    }
+  }, [layout]);
   const [query, setQuery] = useState('');
   const [tone, setTone] = useState<ToneFilter>('all');
   const [toDelete, setToDelete] = useState<MonthlyReport | null>(null);
@@ -52,6 +75,9 @@ export const ReportListPage: React.FC<{
   const defaultProfile = api.profiles.find(p => p.isDefault) || api.profiles[0];
   const companyEmpty = api.profiles.length <= 1 && !!defaultProfile && !defaultProfile.name.trim() && !defaultProfile.logoUrl.trim();
   const positiveCount = reports.filter(r => isCurrentReport(r) && r.config.tone === 'positive').length;
+  const last = lastReportOf(reports);
+  const quickMonth = monthLabel(prevMonth());
+  const quickHint = last ? `${quickMonth}, with the settings of the ${monthLabel(last.month)} report` : `${quickMonth}, with the default settings`;
 
   const actions: ReportRowActions = {
     onView,
@@ -66,23 +92,34 @@ export const ReportListPage: React.FC<{
     <div className="space-y-5 min-w-0">
       <header className="flex flex-col sm:flex-row sm:items-end gap-3">
         <div className="min-w-0 flex-1">
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">Monthly reports</h1>
+          <h1 className="font-heading text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">Monthly reports</h1>
           <p className="text-sm text-slate-500 mt-1">
             {canEdit
               ? `Client-ready SEO reports for ${website.domain}. Create one, customize what it shows, then view or download it.`
               : `Client-ready SEO reports for ${website.domain}. Open a report to view or download it.`}
           </p>
           {!canEdit && (
-            <p className="text-[11px] text-slate-400 mt-1" data-testid="view-only-hint">
+            <p className="text-xs text-slate-500 mt-1" data-testid="view-only-hint">
               View only: your access level cannot change reports.
             </p>
           )}
         </div>
         {canEdit && (
-          <button type="button" onClick={onCreate} className={`${btn('primary')} max-sm:w-full`} data-testid="create-report">
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            Create report
-          </button>
+          <div className="flex flex-col sm:items-end gap-1 max-sm:w-full">
+            <div className="flex flex-wrap gap-2 max-sm:grid max-sm:grid-cols-2">
+              <button type="button" onClick={onQuickCreate} className={`${btn('secondary')} max-sm:w-full`} data-testid="quick-create" aria-describedby="rl-quick-hint">
+                <Zap className="w-4 h-4 text-[#101ec5]" aria-hidden="true" />
+                Quick create
+              </button>
+              <button type="button" onClick={onCreate} className={`${btn('primary')} max-sm:w-full`} data-testid="create-report">
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                Create report
+              </button>
+            </div>
+            <p id="rl-quick-hint" className="text-xs text-slate-500 sm:text-right">
+              Quick create: {quickHint}, then review.
+            </p>
+          </div>
         )}
       </header>
 
@@ -107,7 +144,8 @@ export const ReportListPage: React.FC<{
             </>
           }
         >
-          {unsavedDraft.label} was left without saving.
+          {unsavedDraft.label} was left without saving
+          {unsavedDraft.savedAt ? ` (draft kept on this device, ${new Date(unsavedDraft.savedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })})` : ''}.
         </Callout>
       )}
       {companyEmpty && canSettings && (
@@ -151,6 +189,27 @@ export const ReportListPage: React.FC<{
                 { id: 'positive', label: 'Positive', count: positiveCount || undefined }
               ]}
             />
+            <div className="sm:ml-auto flex items-center gap-1 p-0.5 rounded-xl border border-slate-200 bg-white self-start sm:self-auto" role="group" aria-label="Layout">
+              {(
+                [
+                  ['cards', 'Cards', LayoutGrid],
+                  ['table', 'Table', List]
+                ] as const
+              ).map(([id, label, Icon]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={layout === id}
+                  onClick={() => setLayout(id)}
+                  className={`h-8 px-2.5 inline-flex items-center gap-1.5 rounded-lg text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                    layout === id ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
           {shown.length ? (
             <ReportList
@@ -162,6 +221,7 @@ export const ReportListPage: React.FC<{
               rebuilding={api.rebuilding}
               actions={actions}
               canEdit={canEdit}
+              layout={layout}
             />
           ) : (
             <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-3">

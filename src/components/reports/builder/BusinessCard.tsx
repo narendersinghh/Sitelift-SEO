@@ -3,7 +3,9 @@ import { Briefcase, ExternalLink, Loader2, Sparkles } from 'lucide-react';
 import { BusinessProfile, Website } from '../../../types';
 import { storage } from '../../../services/storage';
 import { can } from '../../../services/permissions';
-import { analyzeBusiness, businessAiAvailable, hasBusiness } from '../../../services/businessAi';
+import { businessAiProblem, hasBusiness } from '../../../services/businessAi';
+import { AI_SETTINGS_HREF } from '../../../services/aiService';
+import { BusinessAnalysisFeedback, analyzeLabel, useBusinessAnalysis } from '../../projects/businessAnalysis';
 import { btn } from '../reportUi';
 import { ReportDraft } from './useReportDraft';
 
@@ -18,32 +20,28 @@ const join = (v?: string[]) => (v || []).filter(Boolean).join(', ');
  */
 export const BusinessCard: React.FC<{ draft: ReportDraft; website: Website }> = ({ draft, website }) => {
   const [business, setBusiness] = useState<BusinessProfile | undefined>(() => freshSite(website).business || website.business);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const analysis = useBusinessAnalysis();
+  const busy = analysis.busy;
   const has = hasBusiness(business);
   const use = draft.state.config.useBusiness !== false;
-  const canAnalyze = can('projects') && businessAiAvailable();
+  const canEditProjects = can('projects');
+  const aiProblem = businessAiProblem();
 
-  const analyze = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      const site = freshSite(website);
-      const next = await analyzeBusiness({ name: site.name, domain: site.domain, websiteId: site.id, current: hasBusiness(site.business) ? site.business : undefined });
-      storage.saveWebsite({ ...site, business: next, updatedAt: new Date().toISOString() });
+  // Always clickable for people who can edit projects: problems (AI not set up, site not readable, AI errors) show below.
+  const analyze = () => {
+    const site = freshSite(website);
+    void analysis.run({ name: site.name, domain: site.domain, websiteId: site.id, current: hasBusiness(site.business) ? site.business : undefined }, next => {
+      const latest = freshSite(website);
+      storage.saveWebsite({ ...latest, business: next, updatedAt: new Date().toISOString() });
       setBusiness(next);
       // a report whose data is already built picks the new profile up with fresh data
       if (draft.state.snapshot) void draft.generate();
-    } catch (err: unknown) {
-      setError((err as Error)?.message || 'The business profile could not be analysed.');
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   const row = (label: string, text: string) =>
     text ? (
-      <p className="text-[11px] text-slate-600 min-w-0 line-clamp-1">
+      <p className="text-xs text-slate-600 min-w-0 line-clamp-1">
         <span className="font-semibold text-slate-800">{label}:</span> {text}
       </p>
     ) : null;
@@ -56,13 +54,13 @@ export const BusinessCard: React.FC<{ draft: ReportDraft; website: Website }> = 
           Business profile
         </h3>
         <span
-          className={`text-[10px] font-bold rounded-full px-2 py-0.5 border whitespace-nowrap shrink-0 ${
+          className={`text-[11px] font-bold rounded-full px-2 py-0.5 border whitespace-nowrap shrink-0 ${
             has ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-slate-600 bg-slate-50 border-slate-200'
           }`}
         >
           {has ? 'Set' : 'Not set'}
         </span>
-        <a href="#/websites" className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0">
+        <a href="#/websites" className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0">
           Edit in project
           <ExternalLink className="w-3 h-3" aria-hidden="true" />
         </a>
@@ -71,32 +69,36 @@ export const BusinessCard: React.FC<{ draft: ReportDraft; website: Website }> = 
       {has && business ? (
         <div className="space-y-1 min-w-0" data-testid="business-summary">
           {business.industry && <p className="text-xs font-semibold text-slate-900 min-w-0 truncate">{business.industry}</p>}
-          {business.summary && <p className="text-[11px] text-slate-600 line-clamp-2">{business.summary}</p>}
+          {business.summary && <p className="text-xs text-slate-600 line-clamp-2">{business.summary}</p>}
           {row('Audience', join(business.targetAudience))}
           {row('Goals', join(business.goals))}
         </div>
       ) : (
         <div className="space-y-2">
-          <p className="text-[11px] text-slate-600">
+          <p className="text-xs text-slate-600">
             No business profile for this project yet. With one, AI rewrites speak to the client's audience and goals, and the report can show a Business & market context section.
           </p>
-          {canAnalyze ? (
-            <button type="button" onClick={() => void analyze()} disabled={busy} className={btn('secondary', 'sm')} data-testid="business-analyze">
-              {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Sparkles className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />}
-              {busy ? 'Analysing the website' : 'Analyze with AI'}
-            </button>
+          {canEditProjects ? (
+            <>
+              <button type="button" onClick={analyze} disabled={busy} className={btn('secondary', 'sm')} data-testid="business-analyze" aria-describedby={aiProblem ? 'rb-business-why' : undefined}>
+                {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Sparkles className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />}
+                {analyzeLabel(analysis, false)}
+              </button>
+              {aiProblem && !analysis.error && (
+                <p id="rb-business-why" className="text-xs text-amber-900" data-testid="business-analyze-why">
+                  {aiProblem}{' '}
+                  <a href={AI_SETTINGS_HREF} className="font-bold text-[#101ec5] underline underline-offset-2">
+                    Open Settings, AI
+                  </a>
+                </p>
+              )}
+            </>
           ) : (
-            <p className="text-[11px] text-slate-500">
-              {can('projects') ? 'Set up the built-in AI in Settings, AI to analyse the website, or fill the profile in the project.' : 'Ask someone who can edit projects to fill it in.'}
-            </p>
+            <p className="text-xs text-slate-500">Ask someone who can edit projects to fill it in.</p>
           )}
         </div>
       )}
-      {error && (
-        <p className="text-[11px] text-rose-700" role="alert">
-          {error}
-        </p>
-      )}
+      <BusinessAnalysisFeedback state={analysis} onDismiss={analysis.clear} />
 
       <label className={`flex items-center gap-2 pt-2 border-t border-slate-100 text-xs font-semibold text-slate-800 ${has ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'}`}>
         <input
@@ -110,7 +112,7 @@ export const BusinessCard: React.FC<{ draft: ReportDraft; website: Website }> = 
         />
         Use business profile in this report
       </label>
-      <p className="text-[11px] text-slate-500 -mt-1">AI rewrites use it, and so does the optional Business & market context section. Numbers never change.</p>
+      <p className="text-xs text-slate-500 -mt-1">AI rewrites use it, and so does the optional Business & market context section. Numbers never change.</p>
     </section>
   );
 };

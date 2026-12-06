@@ -77,7 +77,7 @@ export const AskAiCard: React.FC<{
           <h3 id={headingId} className="text-sm font-bold text-slate-900">
             Ask AI
           </h3>
-          <p className="text-[11px] text-slate-500 truncate">Section: {label}</p>
+          <p className="text-xs text-slate-500 truncate">Section: {label}</p>
         </div>
         <button type="button" onClick={onClose} className={`${btn('ghost', 'iconSm')} -mr-1 -mt-1`} aria-label="Close Ask AI">
           <X className="w-4 h-4" aria-hidden="true" />
@@ -101,20 +101,20 @@ export const AskAiCard: React.FC<{
             <div className="max-h-64 overflow-y-auto space-y-2 text-xs">
               {status.result.notes !== undefined && (
                 <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Commentary</div>
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Commentary</div>
                   <p className="text-slate-800 whitespace-pre-wrap break-words">{status.result.notes || 'n/a'}</p>
                 </div>
               )}
               {edits.map(([k, v]) => (
                 <div key={k} className="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">{editLabel(k, editables)}</div>
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">{editLabel(k, editables)}</div>
                   <p className="text-slate-800 break-words">{v}</p>
                 </div>
               ))}
             </div>
           )}
           {!!status.result.skipped?.length && (
-            <details className="text-[11px] text-slate-600">
+            <details className="text-xs text-slate-600">
               <summary className="cursor-pointer font-semibold">
                 {status.result.skipped.length} {status.result.skipped.length === 1 ? 'suggestion was' : 'suggestions were'} left out
               </summary>
@@ -184,7 +184,7 @@ export const AskAiCard: React.FC<{
                 disabled={status.kind === 'running'}
                 aria-pressed={prompt === q.prompt}
                 title={q.prompt}
-                className={`px-2.5 py-1 rounded-full border text-[11px] font-semibold whitespace-nowrap ${
+                className={`px-2.5 py-1 rounded-full border text-xs font-semibold whitespace-nowrap ${
                   prompt === q.prompt ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                 }`}
               >
