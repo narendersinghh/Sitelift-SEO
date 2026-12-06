@@ -10,7 +10,13 @@ declare(strict_types=1);
 function sitescan_public_ip(string $host): ?string
 {
     $ips = filter_var($host, FILTER_VALIDATE_IP) ? [$host] : (gethostbynamel($host) ?: []);
+    // Test-only: local fixture sites (php -S 127.0.0.1:...) may be fetched when SITELIFT_ALLOW_LOCAL_FETCH=1.
+    // Production never sets this variable, so loopback, private and reserved addresses stay blocked there.
+    $allowLoopback = getenv('SITELIFT_ALLOW_LOCAL_FETCH') === '1';
     foreach ($ips as $ip) {
+        if ($allowLoopback && str_starts_with($ip, '127.')) {
+            continue;
+        }
         if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
             return null;
         }
