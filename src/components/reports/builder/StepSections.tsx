@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronUp, GripVertical, Loader2, MessageSquare, RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronUp, FlaskConical, GripVertical, Loader2, MessageSquare, RefreshCw } from 'lucide-react';
 import { ReportSectionId } from '../../../types';
-import { REPORT_SECTIONS, normalizeReportConfig } from '../../../services/reportGenerator';
+import { REPORT_SECTIONS, RESEARCH_PRESET_SECTIONS, RESEARCH_SECTIONS, normalizeReportConfig, researchPresetSections, sectionLabel } from '../../../services/reportGenerator';
+import { hasResearchData, sectionUnavailable } from '../reportShared';
 import { inputCls, labelCls } from '../brandingControls';
 import { Callout, btn } from '../reportUi';
 import { ReportDraft } from './useReportDraft';
@@ -14,11 +15,28 @@ export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
   const cfg = draft.state.config;
   const [dragId, setDragId] = useState<ReportSectionId | null>(null);
   const [noteOpen, setNoteOpen] = useState<ReportSectionId | null>(null);
-  const shownCount = cfg.sectionOrder.filter(id => cfg.sections[id]).length;
+  const snap = draft.state.snapshot;
+  // Sections whose module is off, and research sections without data, are left out of the list (with a note below it).
+  const hidden = cfg.sectionOrder.map(id => ({ id, why: sectionUnavailable(id, snap) })).filter(x => x.why);
+  const hiddenIds = new Set(hidden.map(x => x.id));
+  const listed = cfg.sectionOrder.filter(id => !hiddenIds.has(id));
+  const shownCount = listed.filter(id => cfg.sections[id]).length;
+  // "Research report": offered when at least one research module has data in this report.
+  const researchReady = RESEARCH_SECTIONS.some(id => !hiddenIds.has(id) && hasResearchData(id, snap));
+  const presetOn = cfg.sectionOrder.every(id => !!cfg.sections[id] === RESEARCH_PRESET_SECTIONS.includes(id));
 
   const moveSection = (id: ReportSectionId, to: number) => {
     const order = cfg.sectionOrder.filter(x => x !== id);
     order.splice(Math.max(0, Math.min(order.length, to)), 0, id);
+    draft.patch({ sectionOrder: order });
+  };
+  /** Move one place up or down among the listed sections (hidden ones are skipped). */
+  const step = (id: ReportSectionId, dir: -1 | 1) => {
+    const at = listed.indexOf(id);
+    const target = listed[at + dir];
+    if (!target) return;
+    const order = cfg.sectionOrder.filter(x => x !== id);
+    order.splice(order.indexOf(target) + (dir > 0 ? 1 : 0), 0, id);
     draft.patch({ sectionOrder: order });
   };
   const resetSections = () => {
@@ -28,16 +46,31 @@ export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
 
   return (
     <div className="space-y-5">
+      {researchReady && (
+        <div className="rounded-xl border border-slate-200 bg-white p-3 flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="research-preset">
+          <FlaskConical className="w-4 h-4 text-[#101ec5] shrink-0" aria-hidden="true" />
+          <div className="min-w-0 flex-1 basis-56">
+            <p className="text-xs font-bold text-slate-900 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span>Research report</span>
+              {presetOn && <span className="inline-flex items-center whitespace-nowrap shrink-0 rounded-full border border-[#f5d708] bg-[#f5d708]/30 px-1.5 text-[10px] font-semibold leading-4 text-slate-900">In use</span>}
+            </p>
+            <p className="text-[11px] text-slate-500">{RESEARCH_PRESET_SECTIONS.map(sectionLabel).join(', ')} only. Every other section is switched off.</p>
+          </div>
+          <button type="button" className={btn('secondary', 'sm')} onClick={() => draft.patch({ sections: researchPresetSections() })} disabled={presetOn} data-testid="research-preset-apply">
+            Use research report
+          </button>
+        </div>
+      )}
       <div className="space-y-2">
         <div className="flex flex-wrap items-baseline gap-x-2">
           <h3 className="text-xs font-bold text-slate-800">Sections</h3>
           <span className="text-[11px] text-slate-500 whitespace-nowrap">
-            {shownCount} of {cfg.sectionOrder.length} shown
+            {shownCount} of {listed.length} shown
           </span>
         </div>
         <p className="text-[11px] text-slate-500">Untick to leave a section out. Drag or use the arrows to reorder. Commentary appears under the section heading.</p>
         <ul className="border border-slate-200 rounded-xl divide-y divide-slate-100 bg-white" aria-label="Report sections">
-          {cfg.sectionOrder.map((id, idx) => {
+          {listed.map((id, idx) => {
             const meta = REPORT_SECTIONS.find(s => s.id === id);
             const label = meta?.label || id;
             const on = cfg.sections[id];
@@ -64,7 +97,7 @@ export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
                 }}
                 onDrop={e => {
                   e.preventDefault();
-                  if (dragId && dragId !== id) moveSection(dragId, cfg.sectionOrder.filter(x => x !== dragId).indexOf(id) + (cfg.sectionOrder.indexOf(dragId) < idx ? 1 : 0));
+                  if (dragId && dragId !== id) moveSection(dragId, cfg.sectionOrder.filter(x => x !== dragId).indexOf(id) + (cfg.sectionOrder.indexOf(dragId) < cfg.sectionOrder.indexOf(id) ? 1 : 0));
                   setDragId(null);
                 }}
                 onDragEnd={() => setDragId(null)}
@@ -102,7 +135,7 @@ export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => moveSection(id, idx - 1)}
+                    onClick={() => step(id, -1)}
                     disabled={idx === 0}
                     className="p-1 rounded-lg hover:bg-slate-100 disabled:opacity-30 shrink-0"
                     aria-label={`Move ${label} up`}
@@ -111,8 +144,8 @@ export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => moveSection(id, idx + 1)}
-                    disabled={idx === cfg.sectionOrder.length - 1}
+                    onClick={() => step(id, 1)}
+                    disabled={idx === listed.length - 1}
                     className="p-1 rounded-lg hover:bg-slate-100 disabled:opacity-30 shrink-0"
                     aria-label={`Move ${label} down`}
                   >
@@ -137,6 +170,15 @@ export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
             );
           })}
         </ul>
+        {hidden.length > 0 && (
+          <ul className="space-y-1 text-[11px] text-amber-800" aria-label="Hidden sections" data-testid="hidden-sections">
+            {hidden.map(x => (
+              <li key={x.id} data-hidden-section={x.id}>
+                <span className="font-semibold">{sectionLabel(x.id)}.</span> {x.why}
+              </li>
+            ))}
+          </ul>
+        )}
         <button type="button" onClick={resetSections} className="text-[11px] font-semibold text-blue-700 hover:underline">
           Reset sections to default
         </button>

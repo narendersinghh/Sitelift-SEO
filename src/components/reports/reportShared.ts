@@ -1,6 +1,7 @@
-import { CompanyProfile, MonthlyReport, ReportConfig, ReportExclusions, ReportKeywordRow, ReportMetricPair, ReportSectionId, ReportTrendPoint, Website } from '../../types';
+import { CompanyProfile, MonthlyReport, ReportConfig, ReportExclusions, ReportKeywordRow, ReportMetricPair, ReportSectionId, ReportSnapshotData, ReportTrendPoint, Website } from '../../types';
 import { fmt, signed, compact } from '../ui/metrics';
-import { defaultIntro } from '../../services/reportGenerator';
+import { defaultIntro, SECTION_MODULES, sectionModuleOff } from '../../services/reportGenerator';
+import { moduleLabel } from '../../services/modules';
 
 /** Reports never show em dashes: titles get a colon, other text a comma. */
 export const cleanTitle = (t: string) => (t || '').replace(/\s*\u2014\s*/g, ': ');
@@ -128,16 +129,52 @@ export const kpiCards = (report: MonthlyReport): KpiCard[] => {
 /* Visible sections                                                    */
 /* ------------------------------------------------------------------ */
 export const AI_SECTION_MISSING = 'AI & search visibility is not available for this report: it was generated before this section existed. Regenerate the report to include it.';
-/** Sections that are switched on and have data in this report (older reports have no AI snapshot, so that section is left out; positive tone leaves out Declining pages). */
+/** Research section ids and the snapshot field holding their data. */
+export const RESEARCH_DATA_KEY = { site_audit: 'siteAudit', competitors: 'competitors', market_analysis: 'marketAnalysis' } as const;
+const RESEARCH_MISSING: Record<keyof typeof RESEARCH_DATA_KEY, string> = {
+  site_audit: 'Hidden: no finished site audit was found when the data was built. Run an audit, then refresh the data.',
+  competitors: 'Hidden: no competitor analysis run was found when the data was built. Run the analysis, then refresh the data.',
+  market_analysis: 'Hidden: no market analysis data was found when the data was built. Sync Search Console for the project, then refresh the data.'
+};
+/** True when the report data holds data for a research section. */
+export const hasResearchData = (id: ReportSectionId, snap: ReportSnapshotData | null | undefined): boolean =>
+  id in RESEARCH_DATA_KEY ? !!snap?.[RESEARCH_DATA_KEY[id as keyof typeof RESEARCH_DATA_KEY]] : false;
+
+/**
+ * Why a section cannot be shown, or '' when it can: its module is switched off (Settings, Modules), or it is a
+ * research section without data in the report snapshot. (Business context and tone rules are checked by visibleSections.)
+ */
+export const sectionUnavailable = (id: ReportSectionId, snap: ReportSnapshotData | null | undefined): string => {
+  const m = SECTION_MODULES[id];
+  if (m && sectionModuleOff(id)) return `Hidden: the ${moduleLabel(m)} module is switched off (Settings, Modules).`;
+  if (id in RESEARCH_DATA_KEY && snap && !hasResearchData(id, snap)) return RESEARCH_MISSING[id as keyof typeof RESEARCH_DATA_KEY];
+  return '';
+};
+
+/**
+ * Sections that are switched on and have data in this report: older reports have no AI snapshot, so that section is
+ * left out; positive tone leaves out Declining pages; sections of modules that are off and research sections
+ * without data are left out.
+ */
 export const visibleSections = (report: MonthlyReport): ReportSectionId[] => {
   const hideDeclining = toneFlags(report.config).hideDeclines;
   return report.config.sectionOrder.filter(
     id =>
       report.config.sections[id] &&
+      !sectionUnavailable(id, report.snapshotData) &&
       (id !== 'aiVisibility' || !!report.snapshotData.aiVisibility) &&
       (id !== 'declining' || !hideDeclining) &&
       (id !== 'market' || (!!report.snapshotData.business && report.config.useBusiness !== false))
   );
+};
+
+/** The recommendations as shown: the report's own, then the research next steps of research sections that are shown. */
+export const reportRecommendations = (report: MonthlyReport): string[] => {
+  const s = report.snapshotData;
+  const extra = s.researchRecs || [];
+  if (!extra.length) return s.recommendations;
+  const shown = new Set(visibleSections(report));
+  return [...s.recommendations, ...extra.filter(x => shown.has(x.section) && !s.recommendations.includes(x.text)).map(x => x.text)];
 };
 
 /* ------------------------------------------------------------------ */
@@ -426,8 +463,12 @@ export const applyExclusions = (report: MonthlyReport): { report: MonthlyReport;
       : s.keywords,
     declining: keep(s.declining, 'pages', r => r.path),
     pipelineWins: keep(s.pipelineWins, 'pages', r => r.path),
-    aiVisibility: a ? { ...a, referrals: { ...a.referrals, pages: keep(a.referrals.pages, 'pages', r => r.path) } } : a
+    aiVisibility: a ? { ...a, referrals: { ...a.referrals, pages: keep(a.referrals.pages, 'pages', r => r.path) } } : a,
+    competitors: s.competitors
+      ? { ...s.competitors, topGaps: keep(s.competitors.topGaps, 'keywords', r => r.keyword), topWins: keep(s.competitors.topWins, 'keywords', r => r.keyword) }
+      : s.competitors
   };
+  if (!snapshotData.competitors) delete snapshotData.competitors;
   const cardKeys = new Set(kpiCards(report).map(k => k.key));
   hidden.metrics = [...ex.metrics].filter(k => cardKeys.has(k)).length;
   hidden.keywords = seen.keywords.size;
@@ -440,8 +481,10 @@ export const applyExclusions = (report: MonthlyReport): { report: MonthlyReport;
 export const reportKpiCards = (report: MonthlyReport): KpiCard[] => {
   const ex = exclusionSets(report.config.exclusions);
   const flags = toneFlags(report.config);
+  // keyword and task cards follow their modules (Settings, Modules)
+  const off = new Set<string>([...(sectionModuleOff('keywords') ? ['top3', 'top10'] : []), ...(sectionModuleOff('work') ? ['tasks'] : [])]);
   return kpiCards(report)
-    .filter(k => !ex.metrics.has(k.key))
+    .filter(k => !ex.metrics.has(k.key) && !off.has(k.key))
     .map(k => toneCard(k, flags, report.snapshotData.period.label));
 };
 
@@ -522,7 +565,10 @@ export const applyTone = (report: MonthlyReport): { report: MonthlyReport; flags
       ...snapshotData,
       keywords: k ? { ...k, losers: [], gainers: k.gainers.filter(r => rankMove(r.rank, r.prevRank, r.checked, r.prevChecked).tone !== 'bad'), all: k.all.filter(r => !isLostKeyword(r)) } : k,
       declining: [],
-      pipelineWins: (s.pipelineWins || []).filter(p => p.outcome !== 'negative_regression')
+      pipelineWins: (s.pipelineWins || []).filter(p => p.outcome !== 'negative_regression'),
+      ...(s.marketAnalysis
+        ? { marketAnalysis: { ...s.marketAnalysis, decliningTopics: [], brief: s.marketAnalysis.brief ? { ...s.marketAnalysis.brief, risks: [] } : null } }
+        : {})
     };
   }
   if (flags.hideNegativeHighlights) {
@@ -533,8 +579,11 @@ export const applyTone = (report: MonthlyReport): { report: MonthlyReport; flags
       narrative: s.narrative.filter((_, i) => keep[i]),
       narrativeTone: tags ? tags.filter((_, i) => keep[i]) : undefined,
       aiSummary: positiveProse(s.aiSummary),
-      recommendations: s.recommendations.filter(t => !soundsNegative(t))
+      recommendations: s.recommendations.filter(t => !soundsNegative(t)),
+      ...(s.researchRecs ? { researchRecs: s.researchRecs.filter(x => !soundsNegative(x.text)) } : {})
     };
+    const m = snapshotData.marketAnalysis;
+    if (m?.brief) snapshotData = { ...snapshotData, marketAnalysis: { ...m, brief: { ...m.brief, summary: positiveProse(m.brief.summary) || '' } } };
   }
   // The business context adds nothing negative (e.g. "declining demand") to a positive report.
   const b = s.business;
