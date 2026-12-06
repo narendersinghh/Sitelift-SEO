@@ -72,7 +72,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const navGroups: NavGroup[] = [
     {
-      title: 'SEO Intelligence',
+      title: 'Performance & Insights',
       items: [
         {
           id: 'dashboard',
@@ -96,13 +96,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           iconBg: 'bg-rose-500/10 group-hover:bg-rose-500/20'
         },
         {
-          id: 'optimization_pipeline',
-          label: 'Opt. Pipeline',
-          icon: TrendingUp,
-          iconColor: 'text-purple-400',
-          iconBg: 'bg-purple-500/10 group-hover:bg-purple-500/20'
-        },
-        {
           id: 'keywords',
           label: 'Keyword Tracking',
           icon: KeyRound,
@@ -110,23 +103,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
           iconBg: 'bg-amber-500/10 group-hover:bg-amber-500/20'
         },
         {
-          id: 'insights',
-          label: 'Diagnostic Insights',
-          icon: Sparkles,
-          iconColor: 'text-pink-400',
-          iconBg: 'bg-pink-500/10 group-hover:bg-pink-500/20'
-        },
-        {
           id: 'ai_visibility',
           label: 'AI & Search Visibility',
           icon: Bot,
           iconColor: 'text-yellow-300',
           iconBg: 'bg-yellow-400/10 group-hover:bg-yellow-400/20'
+        },
+        {
+          id: 'insights',
+          label: 'Diagnostic Insights',
+          icon: Sparkles,
+          iconColor: 'text-pink-400',
+          iconBg: 'bg-pink-500/10 group-hover:bg-pink-500/20'
         }
       ]
     },
     {
-      title: 'Execution & Strategy',
+      title: 'Planning & Reporting',
       items: [
         {
           id: 'activities',
@@ -136,6 +129,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           iconBg: 'bg-emerald-500/10 group-hover:bg-emerald-500/20'
         },
         {
+          id: 'optimization_pipeline',
+          label: 'Opt. Pipeline',
+          icon: TrendingUp,
+          iconColor: 'text-purple-400',
+          iconBg: 'bg-purple-500/10 group-hover:bg-purple-500/20'
+        },
+        {
           id: 'reports',
           label: 'Monthly Reports',
           icon: FileText,
@@ -143,16 +143,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
           iconBg: 'bg-sky-500/10 group-hover:bg-sky-500/20'
         },
         {
-          id: 'connections',
-          label: 'API Connection',
-          icon: Radio,
-          iconColor: 'text-cyan-400',
-          iconBg: 'bg-cyan-500/10 group-hover:bg-cyan-500/20'
+          id: 'category_rules',
+          label: 'Category & Classification',
+          icon: Layers,
+          iconColor: 'text-indigo-400',
+          iconBg: 'bg-indigo-500/10 group-hover:bg-indigo-500/20'
         }
       ]
     },
     {
-      title: 'System & Tools',
+      title: 'Setup & Admin',
       items: [
         {
           id: 'websites',
@@ -162,18 +162,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           iconBg: 'bg-violet-500/10 group-hover:bg-violet-500/20'
         },
         {
-          id: 'category_rules',
-          label: 'Category & Classification',
-          icon: Layers,
-          iconColor: 'text-indigo-400',
-          iconBg: 'bg-indigo-500/10 group-hover:bg-indigo-500/20'
-        },
-        {
-          id: 'sync_logs',
-          label: 'Logs',
-          icon: ScrollText,
-          iconColor: 'text-orange-400',
-          iconBg: 'bg-orange-500/10 group-hover:bg-orange-500/20'
+          id: 'connections',
+          label: 'API Connection',
+          icon: Radio,
+          iconColor: 'text-cyan-400',
+          iconBg: 'bg-cyan-500/10 group-hover:bg-cyan-500/20'
         },
         {
           id: 'users',
@@ -181,6 +174,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: UsersIcon,
           iconColor: 'text-teal-400',
           iconBg: 'bg-teal-500/10 group-hover:bg-teal-500/20'
+        },
+        {
+          id: 'sync_logs',
+          label: 'Logs',
+          icon: ScrollText,
+          iconColor: 'text-orange-400',
+          iconBg: 'bg-orange-500/10 group-hover:bg-orange-500/20'
         },
         {
           id: 'deployment',

@@ -3,11 +3,9 @@ import {
   Menu,
   Globe,
   ChevronDown,
-  Plus,
-  Pencil
+  Plus
 } from 'lucide-react';
 import { Website } from '../types';
-import { can } from '../services/permissions';
 import { storage } from '../services/storage';
 import type { AppTab } from '../utils/router';
 
@@ -24,92 +22,92 @@ const TAB_METADATA: Record<AppTab, { title: string; subtitle: string; category: 
   dashboard: {
     title: 'Overview Dashboard',
     subtitle: 'High-level traffic, organic clicks, SERP ranks, and urgent action items',
-    category: 'SEO Intelligence'
+    category: 'Performance & Insights'
   },
   optimization_pipeline: {
     title: 'Optimization Pipeline',
     subtitle: 'Track optimized pages, multi-activity milestone dates, and verify before-and-after traffic lift',
-    category: 'SEO Intelligence'
+    category: 'Planning & Reporting'
   },
   declining_pages: {
     title: 'Declining Pages Analysis',
     subtitle: 'Decay detection, root cause diagnostics, and traffic recovery planner',
-    category: 'SEO Intelligence'
+    category: 'Performance & Insights'
   },
   all_pages: {
     title: 'All Submitted Pages',
     subtitle: 'Google Search Console index coverage, crawl diagnostics, and zero-traffic discovery',
-    category: 'SEO Intelligence'
+    category: 'Performance & Insights'
   },
   keywords: {
     title: 'Keyword Tracking & SERP',
     subtitle: 'Keyword tracking API rank updates, position trends, and search features',
-    category: 'SEO Intelligence'
+    category: 'Performance & Insights'
   },
   insights: {
     title: 'Diagnostic Insights',
     subtitle: 'Automated heuristics identifying quick-win pages and keyword cannibalization',
-    category: 'SEO Intelligence'
+    category: 'Performance & Insights'
   },
   ai_visibility: {
     title: 'AI & Search Visibility',
     subtitle: 'AI Overviews & AI Mode, visits from AI assistants, branded search and Discover, News, Image & Video',
-    category: 'SEO Intelligence'
+    category: 'Performance & Insights'
   },
   activities: {
     title: 'Monthly Activity Planner',
     subtitle: 'Actionable SEO sprints, content refreshes, and technical fixes',
-    category: 'Execution & Strategy'
+    category: 'Planning & Reporting'
   },
   reports: {
     title: 'Executive Monthly Reports',
     subtitle: 'Executive summaries, traffic matrices, and printable HTML snapshots',
-    category: 'Execution & Strategy'
+    category: 'Planning & Reporting'
   },
   connections: {
     title: 'Google API Integrations',
     subtitle: 'Google Analytics 4 & Search Console credentials and sync status',
-    category: 'Execution & Strategy'
+    category: 'Setup & Admin'
   },
   websites: {
     title: 'Website Portfolio',
     subtitle: 'Manage monitored domains, decay thresholds, country & device settings',
-    category: 'System & Tools'
+    category: 'Setup & Admin'
   },
   category_rules: {
     title: 'Category & Classification Rules',
     subtitle: 'Assign regex, glob wildcards, and custom page classifications',
-    category: 'System & Tools'
+    category: 'Planning & Reporting'
   },
   sync_logs: {
     title: 'Logs',
     subtitle: 'Sync and scheduler runs, user activity and errors in one place',
-    category: 'System & Tools'
+    category: 'Setup & Admin'
   },
   deployment: {
     title: 'App Updates',
     subtitle: 'Update Sitelift from a GitHub release or commit, with automatic backup and one-click rollback',
-    category: 'System & Tools'
+    category: 'Setup & Admin'
   },
   users: {
     title: 'User Management',
     subtitle: 'Manage team access, role-based permissions, website assignments, and credentials',
-    category: 'System & Tools'
+    category: 'Setup & Admin'
   },
   code_package: {
     title: 'PHP 8.2+ Deployment Package',
     subtitle: 'Pure PHP 8.2+ backend source code, migrations, and zero-dependency ZIP',
-    category: 'System & Tools'
+    category: 'Setup & Admin'
   },
   settings: {
     title: 'System Settings',
     subtitle: 'Global timezone, AI tool API credentials, email alerts, and data retention',
-    category: 'System & Tools'
+    category: 'Setup & Admin'
   },
   installer: {
     title: 'Web Installer Wizard',
     subtitle: 'Step-by-step shared hosting environment verification and database bootstrap',
-    category: 'System & Tools'
+    category: 'Setup & Admin'
   }
 };
 
@@ -249,21 +247,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                       </button>
                     ))}
                   </div>
-                  <div className="border-t border-slate-100 pt-2 px-1 space-y-0.5">
-                    {activeWebsite && can('projects') && (
-                      <button
-                        onClick={() => {
-                          sessionStorage.setItem('sl_edit_site', activeWebsite.id);
-                          onNavigateToTab('websites');
-                          setShowSiteMenu(false);
-                          setTimeout(() => window.dispatchEvent(new Event('sl-edit-site')), 0);
-                        }}
-                        className="w-full text-left px-2.5 py-1.5 text-xs text-slate-700 hover:text-blue-700 hover:bg-blue-50 rounded-lg font-semibold transition-colors flex items-center gap-1.5"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                        <span>Edit project details (name, domain)</span>
-                      </button>
-                    )}
+                  <div className="border-t border-slate-100 pt-2 px-1">
                     <button
                       onClick={() => {
                         onNavigateToTab('websites');
