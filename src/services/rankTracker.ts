@@ -1,7 +1,8 @@
 import { api } from './api';
 import { storage } from './storage';
-import { Keyword, KeywordRankSnapshot, Website } from '../types';
+import { Keyword, KeywordRankSnapshot, RankSource, SearchExtras, Website } from '../types';
 import { addDays, dataEndDate, today } from '../utils/dates';
+import { ALL_MARKETS, countryIso3, marketLabel } from '../data/countryIso3';
 
 export interface RankCheckResult {
   checked: number;
@@ -34,6 +35,33 @@ function estimateFromGsc(websiteId: string, keyword: string, siteEnd: string): {
   return { rank: Math.max(1, Math.round(w / imp)), url };
 }
 
+type Estimate = { rank: number | null; url?: string; scope: string; asOf: string };
+
+/**
+ * Market-specific estimate from the country/device split synced with the search extras: rows for this exact query in
+ * the keyword's country and on its device. Used when that split was fetched after the keyword was added and is
+ * not older than the main Search Console data; otherwise null, and the blended estimate is used instead.
+ */
+function estimateFromSegments(seg: SearchExtras['rankSegments'], k: Keyword, siteEnd: string): Estimate | null {
+  if (!seg?.rows || !seg.endDate || seg.endDate < addDays(siteEnd, -3) || (k.createdAt && seg.fetchedAt < k.createdAt)) return null;
+  const iso = countryIso3(k.country);
+  if (!iso) return null;
+  const q = k.keyword.trim().toLowerCase().replace(/\s+/g, ' ');
+  const dev = k.device === 'desktop' ? 'DESKTOP' : 'MOBILE';
+  let imp = 0, w = 0;
+  const pages: Record<string, number> = {};
+  for (const r of seg.rows) {
+    if (r[0] !== q || r[1] !== iso || r[2] !== dev || !(r[6] > 0)) continue;
+    const i = Math.max(1, r[5]);
+    imp += i;
+    w += r[6] * i;
+    pages[r[3]] = (pages[r[3]] || 0) + i;
+  }
+  const scope = marketLabel(k.country, k.device);
+  if (!imp) return { rank: null, scope, asOf: seg.endDate };
+  return { rank: Math.max(1, Math.round(w / imp)), url: Object.entries(pages).sort((a, b) => b[1] - a[1])[0]?.[0], scope, asOf: seg.endDate };
+}
+
 /** Keep at most one snapshot per keyword per day: replace that day's snapshot. */
 function saveDailySnapshot(snap: KeywordRankSnapshot) {
   storage.upsertRankSnapshot(snap);
@@ -48,7 +76,7 @@ export async function checkKeywordRanks(website: Website, keywords: Keyword[], o
   const active = keywords.filter(k => k.status === 'active');
 
   /** `asOf` = the date the rank describes (today for live SERP checks, the GSC data end date for estimates). */
-  const apply = (k: Keyword, rank: number | null, url: string | undefined, asOf: string) => {
+  const apply = (k: Keyword, rank: number | null, url: string | undefined, asOf: string, source: RankSource, scope: string) => {
     // "Previous" = the rank of the latest earlier day. A re-check for the same day replaces that day's
     // snapshot and keeps its previous rank instead of comparing the day against itself.
     const snaps = storage.getKeywordRankSnapshots(website.id, k.id); // newest first
@@ -62,6 +90,8 @@ export async function checkKeywordRanks(website: Website, keywords: Keyword[], o
       currentRank: rank,
       bestRank: rank !== null ? (k.bestRank ? Math.min(k.bestRank, rank) : rank) : k.bestRank,
       rankedUrl, // empty when not ranking; never the target URL
+      rankSource: source,
+      rankScope: scope,
       lastTrackedAt: new Date().toISOString()
     });
     saveDailySnapshot({
@@ -77,7 +107,9 @@ export async function checkKeywordRanks(website: Website, keywords: Keyword[], o
       country: k.country || 'IN',
       language: k.language || 'en',
       device: k.device || 'mobile',
-      serpFeatures: k.serpFeatures
+      serpFeatures: k.serpFeatures,
+      source,
+      scope
     });
     result.checked++;
     if (rank !== null) result.ranked++;
@@ -86,12 +118,17 @@ export async function checkKeywordRanks(website: Website, keywords: Keyword[], o
   if (provider === 'built_in' || provider === 'custom') {
     const gscDates = storage.getGscMetrics(website.id).map(r => r.date);
     if (!gscDates.length) {
-      result.errors.push('No Search Console data yet — connect Search Console for this website (or add a SERP API key in Settings) to get positions.');
+      result.errors.push('No Search Console data yet. Connect Search Console for this website (or add a SERP API key in Settings) to get positions.');
     } else {
       const siteEnd = dataEndDate(gscDates);
+      const seg = storage.getSearchExtras(website.id)?.rankSegments;
       active.forEach((k, i) => {
-        const e = estimateFromGsc(website.id, k.keyword, siteEnd);
-        apply(k, e.rank, e.url, siteEnd);
+        const m = estimateFromSegments(seg, k, siteEnd);
+        if (m) apply(k, m.rank, m.url, m.asOf, 'estimate', m.scope);
+        else {
+          const e = estimateFromGsc(website.id, k.keyword, siteEnd);
+          apply(k, e.rank, e.url, siteEnd, 'estimate', ALL_MARKETS);
+        }
         onProgress?.(i + 1, active.length);
       });
       if (siteEnd < addDays(todayStr, -5)) {
@@ -109,7 +146,7 @@ export async function checkKeywordRanks(website: Website, keywords: Keyword[], o
           result.errors.push(r.message || 'Rank check failed.');
           break;
         }
-        apply(k, r.rank, r.url || undefined, todayStr);
+        apply(k, r.rank, r.url || undefined, todayStr, 'live', marketLabel(k.country, k.device));
       } catch (e: any) {
         result.errors.push(e?.message || 'Rank check failed.');
         break;

@@ -1,7 +1,7 @@
 import { api } from './api';
 import { today } from '../utils/dates';
 import { storage } from './storage';
-import { Website, GaConnection, GscConnection, PageMetricDaily, GscQueryMetricDaily, SubmittedPageItem, SyncJob, SearchExtras, AiReferralRow, SearchDaily, ExtraSearchType } from '../types';
+import { Website, GaConnection, GscConnection, PageMetricDaily, GscQueryMetricDaily, SubmittedPageItem, SyncJob, SearchExtras, AiReferralRow, SearchDaily, ExtraSearchType, RankSegmentRow } from '../types';
 
 export interface GoogleStatus {
   mode: 'service_account' | 'oauth';
@@ -398,7 +398,9 @@ export async function syncSearchExtras(website: Website, days = 90): Promise<{ o
 
   let data: any;
   try {
-    data = await api('google/extras', { body: { websiteId: website.id, siteUrl, propertyId, days } });
+    // Tracked keywords: Search Console splits these by country, device and page so rank estimates match each keyword's market.
+    const keywords = siteUrl ? Array.from(new Set(storage.getKeywords(website.id).filter(k => k.status === 'active').map(k => k.keyword.trim().toLowerCase().replace(/\s+/g, ' ')).filter(Boolean))).slice(0, 1000) : [];
+    data = await api('google/extras', { body: { websiteId: website.id, siteUrl, propertyId, days, keywords } });
   } catch (e: any) {
     return { ok: false, errors: [e?.message || 'Could not reach Google.'] };
   }
@@ -461,6 +463,17 @@ export async function syncSearchExtras(website: Website, days = 90): Promise<{ o
           }
         : { eligible: false, branded: prev?.branded?.branded || [], nonBranded: prev?.branded?.nonBranded || [] };
       patch.brandedError = undefined;
+    }
+  }
+
+  if (siteUrl && data.rankSegments) {
+    if (data.rankSegments.error) {
+      patch.rankSegmentsError = data.rankSegments.error.message || 'Search Console request failed.';
+      errors.push('Rank estimates by country and device (Search Console): ' + patch.rankSegmentsError);
+    } else {
+      const rows: RankSegmentRow[] = (data.rankSegments.rows || []).map((r: any[]) => [String(r[0]), String(r[1]), String(r[2]), String(r[3]), Number(r[4]) || 0, Number(r[5]) || 0, Number(r[6]) || 0]);
+      patch.rankSegments = { startDate: data.rankSegments.startDate, endDate: data.rankSegments.endDate, fetchedAt: new Date().toISOString(), rows };
+      patch.rankSegmentsError = undefined;
     }
   }
 

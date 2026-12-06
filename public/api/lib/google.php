@@ -670,6 +670,15 @@ function google_extras_data(array $b): array
             $reqs['type:' . $t] = ['POST', $url, ['startDate' => $start, 'endDate' => $end, 'dimensions' => ['date'], 'type' => $t, 'dataState' => 'all', 'rowLimit' => 25000], 120];
         }
         $reqs['branded'] = ['POST', $url, ['startDate' => $start, 'endDate' => $end, 'dimensions' => ['date', 'brandedClassification'], 'type' => 'web', 'dataState' => 'all', 'rowLimit' => 25000], 120];
+        // Rank estimates per country and device: the tracked keywords only, last 28 days, split by country/device/page.
+        $segStart = gmdate('Y-m-d', strtotime($end . ' -27 days'));
+        foreach (gsc_keyword_regex_chunks($b['keywords'] ?? []) as $i => $rx) {
+            $reqs['seg:' . $i] = ['POST', $url, [
+                'startDate' => $segStart, 'endDate' => $end, 'type' => 'web', 'dataState' => 'all', 'rowLimit' => 25000,
+                'dimensions' => ['query', 'country', 'device', 'page'],
+                'dimensionFilterGroups' => [['filters' => [['dimension' => 'query', 'operator' => 'includingRegex', 'expression' => $rx]]]],
+            ], 120];
+        }
     }
 
     // GA4: AI Assistant channel OR ai-assistant medium OR a known AI referrer domain (sessionSource).
@@ -782,7 +791,65 @@ function google_extras_data(array $b): array
             }
             $out['branded'] = ['eligible' => (bool) $rows, 'rows' => $rows];
         }
+
+        $segKeys = array_values(array_filter(array_keys($res), fn($k) => strpos((string) $k, 'seg:') === 0));
+        if ($segKeys) {
+            $segRows = [];
+            $segErr = null;
+            foreach ($segKeys as $k) {
+                [$status, $json] = $res[$k];
+                if ($status !== 200) {
+                    $segErr = google_error($status, $json, 'Google Search Console API');
+                    continue;
+                }
+                foreach (($json['rows'] ?? []) as $r) {
+                    // [query, country (ISO alpha-3, lower case), device (MOBILE/DESKTOP/TABLET), page, clicks, impressions, position]
+                    $segRows[] = [(string) $r['keys'][0], strtolower((string) $r['keys'][1]), strtoupper((string) $r['keys'][2]), (string) $r['keys'][3], (int) $r['clicks'], (int) $r['impressions'], round((float) ($r['position'] ?? 0), 1)];
+                }
+            }
+            $out['rankSegments'] = $segErr && !$segRows
+                ? ['error' => $segErr]
+                : ['startDate' => gmdate('Y-m-d', strtotime($end . ' -27 days')), 'endDate' => $end, 'rows' => $segRows];
+        }
     }
     return $out;
+}
+
+/**
+ * Turn tracked keywords into Search Console query regexes (RE2, exact match, case-insensitive like GSC's
+ * lower-cased queries), split so each expression stays well under the API's length limit.
+ * @return string[]
+ */
+function gsc_keyword_regex_chunks($keywords): array
+{
+    if (!is_array($keywords)) {
+        return [];
+    }
+    $terms = [];
+    foreach (array_slice($keywords, 0, 1000) as $k) {
+        if (!is_string($k)) {
+            continue;
+        }
+        $k = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $k)));
+        if ($k !== '' && mb_strlen($k) <= 200) {
+            $terms[$k] = addcslashes($k, '\\.+*?[](){}^$|');
+        }
+    }
+    $chunks = [];
+    $cur = [];
+    $len = 0;
+    foreach ($terms as $t) {
+        if ($cur && $len + strlen($t) + 1 > 3500) {
+            $chunks[] = '^(' . implode('|', $cur) . ')$';
+            $cur = [];
+            $len = 0;
+        }
+        $cur[] = $t;
+        $len += strlen($t) + 1;
+    }
+    if ($cur) {
+        $chunks[] = '^(' . implode('|', $cur) . ')$';
+    }
+    return array_slice($chunks, 0, 10);
 }
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useId } from 'react';
+import { RankSourceBadge } from './ui/RankSourceBadge';
 import {
   KeyRound,
   Plus,
@@ -756,14 +757,19 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                       <td className={td}>
                         {kw.currentRank ? (
                           <div className="text-right whitespace-nowrap leading-tight">
-                            <div className={`font-mono font-extrabold text-sm ${kw.currentRank <= 3 ? 'text-emerald-700' : kw.currentRank <= 10 ? 'text-blue-700' : 'text-slate-800'}`}>#{kw.currentRank}</div>
+                            <div className="flex items-center justify-end gap-1">
+                              <RankSourceBadge source={kw.rankSource} scope={kw.rankScope} asOf={kw.lastTrackedAt} />
+                              <span className={`font-mono font-extrabold text-sm ${kw.currentRank <= 3 ? 'text-emerald-700' : kw.currentRank <= 10 ? 'text-blue-700' : 'text-slate-800'}`}>#{kw.currentRank}</span>
+                            </div>
                             <div className="text-[10px] font-mono mt-0.5">
                               {rankChange !== 0 && <span className={`font-semibold ${isGain ? 'text-emerald-700' : 'text-rose-700'}`}>{isGain ? '▲' : '▼'}{Math.abs(rankChange)} </span>}
                               <span className="text-slate-400">{kw.bestRank ? `best #${kw.bestRank}` : ''}</span>
                             </div>
                           </div>
                         ) : (
-                          <div className="text-right text-[11px] text-slate-400 whitespace-nowrap">{kw.lastTrackedAt ? 'Not in top 100' : 'Not checked yet'}</div>
+                          <div className="text-right text-[11px] text-slate-400 whitespace-nowrap" title={kw.rankSource === 'estimate' ? `No Search Console impressions for ${kw.rankScope || 'this keyword'} in the last 28 days` : undefined}>
+                            {!kw.lastTrackedAt ? 'Not checked yet' : kw.rankSource === 'estimate' ? 'No GSC data' : 'Not in top 100'}
+                          </div>
                         )}
                       </td>
                       <td className={td + ' hidden md:table-cell whitespace-nowrap'}>
