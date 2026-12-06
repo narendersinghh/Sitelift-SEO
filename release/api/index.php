@@ -193,7 +193,8 @@ switch ($r0) {
                 'name' => trim((string) ($b['name'] ?? '')) ?: explode('@', $email)[0],
                 'email' => $email,
                 'passwordHash' => password_hash($password, PASSWORD_DEFAULT),
-                'role' => 'admin',
+                'role' => access_input($b)[0],
+                'permissions' => access_input($b)[1],
                 'status' => ($b['status'] ?? 'active') === 'inactive' ? 'inactive' : 'active',
                 'title' => (string) ($b['title'] ?? ''),
                 'phone' => (string) ($b['phone'] ?? ''),
@@ -203,7 +204,7 @@ switch ($r0) {
             ];
             $all[] = $user;
             save_users($all);
-            log_activity('user_created', 'Created user ' . $user['name'] . ' <' . $user['email'] . '>, ' . logs_scope_label($user['assignedWebsiteIds']) . ($user['status'] === 'inactive' ? ', inactive' : ''), null, $me);
+            log_activity('user_created', 'Created user ' . $user['name'] . ' <' . $user['email'] . '>, ' . ucfirst(user_level($user)) . ', ' . logs_scope_label($user['assignedWebsiteIds']) . ($user['status'] === 'inactive' ? ', inactive' : ''), null, $me);
             json_out(['success' => true, 'user' => public_user($user)]);
         }
         if ($r1 !== '') {
@@ -242,7 +243,18 @@ switch ($r0) {
                     }
                     $all[$idx]['status'] = $b['status'] === 'inactive' ? 'inactive' : 'active';
                 }
+                if (isset($b['role']) && is_full_admin($me)) {
+                    [$role, $perms] = access_input($b);
+                    if ($all[$idx]['id'] === $me['id'] && $role !== 'admin') {
+                        json_error(422, 'SELF_LEVEL', 'You cannot lower your own access level. Ask another administrator.');
+                    }
+                    $all[$idx]['role'] = $role;
+                    $all[$idx]['permissions'] = $perms;
+                }
                 if (isset($b['assignedWebsiteIds']) && is_array($b['assignedWebsiteIds']) && is_full_admin($me)) {
+                    if ($all[$idx]['id'] === $me['id'] && $b['assignedWebsiteIds'] && !in_array('all', $b['assignedWebsiteIds'], true)) {
+                        json_error(422, 'SELF_SCOPE', 'You cannot limit your own project access. Ask another administrator.');
+                    }
                     $all[$idx]['assignedWebsiteIds'] = $b['assignedWebsiteIds'] ?: ['all'];
                 }
                 if (!empty($b['password'])) {
@@ -296,6 +308,9 @@ switch ($r0) {
         $siteCtx = is_scalar($siteCtx) ? (string) $siteCtx : '#invalid';
         if ($r1 === 'site') {
             $siteCtx = $r2;
+            if ($method !== 'GET') {
+                require_perm($me, 'connections');
+            }
         }
         if ($siteCtx !== '') {
             if (!preg_match('/^[A-Za-z0-9_.:-]{1,80}$/', $siteCtx) || !state_allowed($siteCtx, user_scope($me))) {
@@ -633,6 +648,7 @@ switch ($r0) {
             serp_test(body());
         }
         if ($r1 === 'rank' && $method === 'POST') {
+            require_perm(current_user(), 'sync');
             throttle('serp:' . (current_user()['id'] ?? ''), 600, 3600);
             serp_rank(body());
         }
@@ -834,8 +850,9 @@ function logs_user_changes(array $before, array $after, bool $passwordSet, array
     if (json_encode($before['assignedWebsiteIds'] ?? ['all']) !== json_encode($after['assignedWebsiteIds'] ?? ['all'])) {
         log_activity('user_access_changed', 'Project access for ' . $who . ' changed from ' . preg_replace('/^access to /', '', logs_scope_label($before['assignedWebsiteIds'] ?? ['all'])) . ' to ' . preg_replace('/^access to /', '', logs_scope_label($after['assignedWebsiteIds'] ?? ['all'])), null, $me);
     }
-    if (($before['role'] ?? 'admin') !== ($after['role'] ?? 'admin')) {
-        log_activity('user_role_changed', 'Role for ' . $who . ' changed from ' . ($before['role'] ?? 'admin') . ' to ' . ($after['role'] ?? 'admin'), null, $me);
+    $lvl = fn($u) => ucfirst(user_level($u)) . (user_level($u) === 'custom' ? ' (' . (implode(', ', user_perms($u)) ?: 'view only') . ')' : '');
+    if ($lvl($before) !== $lvl($after)) {
+        log_activity('user_role_changed', 'Access level for ' . $who . ' changed from ' . $lvl($before) . ' to ' . $lvl($after), null, $me);
     }
     if ($passwordSet) {
         log_activity($self ? 'password_changed' : 'user_password_reset', $self ? 'Changed own password' : 'Set a new password for ' . $who, null, $me);
