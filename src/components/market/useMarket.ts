@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Website } from '../../types';
-import type { IdeasStore, MarketGscData, MarketServerState, MarketSettings } from '../../types/market';
+import type { DemandRun, IdeasStore, KwVolStore, MarketGscData, MarketIntegrations, MarketServerState, MarketSettings } from '../../types/market';
 import { analyze, annotateIdeas, gscQuestions, type IdeaRow, type MarketAnalysis } from '../../services/marketEngine';
 import * as M from '../../services/marketApi';
 import { storage } from '../../services/storage';
@@ -25,6 +25,17 @@ export interface MarketCtx {
   refreshGsc: () => Promise<void>;
   reload: () => Promise<void>;
   patchServer: (p: Partial<MarketServerState>) => void;
+  /** A research website ("Any website"): no Search Console, demand comes from seed keywords. */
+  external: boolean;
+  integrations: MarketIntegrations | null;
+  demand: DemandRun | null;
+  kwvol: KwVolStore | null;
+  demandRunning: boolean;
+  demandError: string | null;
+  /** Start a demand run (seeds omitted = the research website's saved keywords) and step it to the end. */
+  runDemand: (body: { seeds?: string[]; expand?: boolean; ideas?: boolean; wiki?: boolean }) => Promise<void>;
+  continueDemand: () => Promise<void>;
+  stopDemand: () => Promise<void>;
 }
 
 export function useMarket(website: Website): MarketCtx {
@@ -47,7 +58,10 @@ export function useMarket(website: Website): MarketCtx {
     setLoading(true);
     setLoadError(null);
     try {
-      const [st, d] = await Promise.all([M.getMarketState(id), M.loadMarketData(website)]);
+      const [st, d] = await Promise.all([
+        M.getMarketState(id),
+        website.external ? Promise.resolve({ data: null, error: null, brandTermsChanged: false }) : M.loadMarketData(website)
+      ]);
       if (siteRef.current !== id) return;
       setServer(st);
       setData(d.data);
@@ -56,7 +70,7 @@ export function useMarket(website: Website): MarketCtx {
     } catch (e) {
       if (siteRef.current !== id) return;
       setLoadError(errorMessage(e, 'Could not load Market analysis.'));
-      setData(M.localMarketData(website));
+      setData(website.external ? null : M.localMarketData(website));
     } finally {
       if (siteRef.current === id) setLoading(false);
     }
@@ -135,6 +149,51 @@ export function useMarket(website: Website): MarketCtx {
 
   const patchServer = useCallback((p: Partial<MarketServerState>) => setServer(s => (s ? { ...s, ...p } : s)), []);
 
+  // ---- keyword demand run (seeds -> autocomplete / Google Ads ideas -> volumes -> Wikipedia) ----
+  const [demandRunning, setDemandRunning] = useState(false);
+  const [demandError, setDemandError] = useState<string | null>(null);
+  const stopRef = useRef(false);
+  useEffect(() => () => void (stopRef.current = true), []);
+  const loopDemand = useCallback(async () => {
+    const id = website.id;
+    setDemandRunning(true);
+    stopRef.current = false;
+    try {
+      for (let i = 0; i < 120 && !stopRef.current; i++) {
+        const r = await M.stepDemand(id);
+        if (siteRef.current !== id) return;
+        setServer(s => (s ? { ...s, demand: r.demand, kwvol: r.kwvol } : s));
+        if (!r.demand || r.demand.status !== 'running') break;
+      }
+    } catch (e) {
+      setDemandError(errorMessage(e, 'The demand run stopped.'));
+    } finally {
+      if (siteRef.current === id) setDemandRunning(false);
+    }
+  }, [website.id]);
+  const runDemand = useCallback(
+    async (body: { seeds?: string[]; expand?: boolean; ideas?: boolean; wiki?: boolean }) => {
+      setDemandError(null);
+      try {
+        const d = await M.startDemand(website.id, body);
+        setServer(s => (s ? { ...s, demand: d } : s));
+        await loopDemand();
+      } catch (e) {
+        setDemandError(errorMessage(e, 'Could not start the demand run.'));
+      }
+    },
+    [website.id, loopDemand]
+  );
+  const stopDemand = useCallback(async () => {
+    stopRef.current = true;
+    try {
+      const d = await M.cancelDemand(website.id);
+      setServer(s => (s ? { ...s, demand: d } : s));
+    } catch (e) {
+      setDemandError(errorMessage(e));
+    }
+  }, [website.id]);
+
   return {
     website,
     server,
@@ -153,6 +212,15 @@ export function useMarket(website: Website): MarketCtx {
     refreshError,
     refreshGsc,
     reload,
-    patchServer
+    patchServer,
+    external: !!(website.external || server?.external),
+    integrations: server?.integrations || null,
+    demand: server?.demand || null,
+    kwvol: server?.kwvol || null,
+    demandRunning,
+    demandError,
+    runDemand,
+    continueDemand: loopDemand,
+    stopDemand
   };
 }

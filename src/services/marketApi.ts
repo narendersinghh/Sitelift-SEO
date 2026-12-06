@@ -8,6 +8,9 @@ import type { Website } from '../types';
 import type {
   BriefStore,
   DayPoint,
+  DemandRun,
+  KwVolStore,
+  SeedDraft,
   ExpandJobPublic,
   IdeasStore,
   MarketGscData,
@@ -99,7 +102,7 @@ export async function loadMarketData(website: Website): Promise<{ data: MarketGs
 export const saveMarketSettings = (siteId: string, patch: Partial<Omit<MarketSettings, 'dataforseo'>> & { dataforseoLogin?: string; dataforseoPassword?: string; clearDataforseo?: boolean }) =>
   api<{ settings: MarketSettings }>(`${base(siteId)}/settings`, { method: 'POST', body: patch }).then(r => r.settings);
 
-export const startExpansion = (siteId: string, body: { seeds: string[]; az: boolean; questions: boolean; serp: boolean }) =>
+export const startExpansion = (siteId: string, body: { seeds: string[]; az: boolean; questions: boolean; serp: boolean; sources?: string[]; stackexchange?: boolean }) =>
   api<{ job: ExpandJobPublic }>(`${base(siteId)}/expand/start`, { method: 'POST', body }).then(r => r.job);
 
 export const stepExpansion = (siteId: string) => api<{ job: ExpandJobPublic | null; ideas: IdeasStore | null }>(`${base(siteId)}/expand/step`, { method: 'POST', body: {} });
@@ -127,6 +130,43 @@ export const clearBrief = (siteId: string) => api(`${base(siteId)}/brief`, { met
 
 export const saveSnapshot = (siteId: string, summary: MarketSnapshotSummary) =>
   api<{ snapshots: MarketSnapshotMeta[] }>(`${base(siteId)}/snapshot`, { method: 'POST', body: { summary } }).then(r => r.snapshots);
+
+/* ------------------------- Keyword demand (integrations) ------------------------- */
+
+/** Read the website's home page (public addresses only) and suggest seed keywords for review. */
+export const deriveSeeds = (siteId: string) => api<{ seedDraft: SeedDraft }>(`${base(siteId)}/seeds/derive`, { method: 'POST', body: {} }).then(r => r.seedDraft);
+
+/** Start a demand run. Without seeds, a research website uses its saved keywords. */
+export const startDemand = (siteId: string, body: { seeds?: string[]; expand?: boolean; ideas?: boolean; wiki?: boolean }) =>
+  api<{ demand: DemandRun }>(`${base(siteId)}/demand/start`, { method: 'POST', body }).then(r => r.demand);
+
+export const stepDemand = (siteId: string) => api<{ demand: DemandRun | null; kwvol: KwVolStore | null }>(`${base(siteId)}/demand/step`, { method: 'POST', body: {} });
+
+export const cancelDemand = (siteId: string) => api<{ demand: DemandRun | null }>(`${base(siteId)}/demand/cancel`, { method: 'POST', body: {} }).then(r => r.demand);
+
+export interface VolumeLookupResult {
+  kwvol: KwVolStore;
+  pending: string[];
+  error: string | null;
+  hint: string | null;
+  source: string;
+  label: string;
+  fallbackFrom: string | null;
+  fallbackReason: string | null;
+}
+
+/** Google Ads (else Bing) volumes for up to 200 keywords, saved for the website. Repeats while Bing reports pending keywords. */
+export async function lookupVolumes(siteId: string, keywords: string[], onProgress?: (r: VolumeLookupResult) => void): Promise<VolumeLookupResult> {
+  let r = await api<VolumeLookupResult>(`${base(siteId)}/volumes/lookup`, { method: 'POST', body: { keywords: keywords.slice(0, 200) } });
+  onProgress?.(r);
+  for (let i = 0; i < 20 && r.pending.length && !r.error; i++) {
+    const before = r.pending.length;
+    r = await api<VolumeLookupResult>(`${base(siteId)}/volumes/lookup`, { method: 'POST', body: { keywords: r.pending, continue: true } });
+    onProgress?.(r);
+    if (r.pending.length >= before) break;
+  }
+  return r;
+}
 
 /* ------------------------- Competitor coverage (optional) ------------------------- */
 

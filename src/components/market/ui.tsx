@@ -13,13 +13,13 @@ const SOURCE: Record<SourceKind, { label: string; cls: string; title: string }> 
 };
 
 export const SourceBadge: React.FC<{ kind: SourceKind; text?: string; title?: string }> = ({ kind, text, title }) => (
-  <span title={title || SOURCE[kind].title} className={`inline-flex items-center whitespace-nowrap shrink-0 rounded-full border px-1.5 py-px text-[10px] font-semibold ${SOURCE[kind].cls}`}>
+  <span title={title || SOURCE[kind].title} className={`inline-flex items-center whitespace-nowrap shrink-0 rounded-full border px-1.5 py-px text-[11px] font-semibold ${SOURCE[kind].cls}`}>
     {text || SOURCE[kind].label}
   </span>
 );
 
 export const Pill: React.FC<{ className?: string; title?: string; children: React.ReactNode }> = ({ className = '', title, children }) => (
-  <span title={title} className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${className}`}>
+  <span title={title} className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${className}`}>
     {children}
   </span>
 );
@@ -78,14 +78,14 @@ export const Section: React.FC<{ icon: React.FC<{ className?: string }>; title: 
 export const Kpi: React.FC<{ label: string; value: React.ReactNode; source: SourceKind; sub?: React.ReactNode; pill?: React.ReactNode; title?: string }> = ({ label, value, source, sub, pill, title }) => (
   <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 min-w-0" title={title}>
     <div className="flex items-start gap-1.5">
-      <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider leading-tight pt-0.5 min-w-0">{label}</span>
+      <span className="text-xs uppercase font-bold text-slate-500 tracking-wider leading-tight pt-0.5 min-w-0">{label}</span>
       <SourceBadge kind={source} />
     </div>
     <div className="mt-1 flex items-center gap-2 flex-wrap">
       <span className="text-xl sm:text-2xl font-extrabold text-slate-900 font-mono leading-none">{value}</span>
       {pill}
     </div>
-    {sub && <div className="text-[11px] text-slate-500 mt-1.5 leading-snug">{sub}</div>}
+    {sub && <div className="text-xs text-slate-500 mt-1.5 leading-snug">{sub}</div>}
   </div>
 );
 
@@ -138,8 +138,8 @@ export function SortTh<K extends string>({ k, sort, onSort, children, align = 'r
   const active = sort.key === k;
   const Icon = !active ? ArrowUpDown : sort.dir === 'asc' ? ArrowUp : ArrowDown;
   return (
-    <th className={`px-2.5 py-2 text-[10px] uppercase font-bold text-slate-500 tracking-wider whitespace-nowrap ${align === 'right' ? 'text-right' : 'text-left'}`} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} title={title}>
-      <button type="button" onClick={() => onSort({ key: k, dir: active && sort.dir === 'desc' ? 'asc' : 'desc' })} className={`inline-flex items-center gap-1 hover:text-slate-800 ${active ? 'text-slate-800' : ''}`}>
+    <th className={`px-2.5 py-2 text-xs uppercase font-bold text-slate-500 tracking-wider whitespace-nowrap ${align === 'right' ? 'text-right' : 'text-left'}`} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} title={title}>
+      <button type="button" onClick={() => onSort({ key: k, dir: active && sort.dir === 'desc' ? 'asc' : 'desc' })} className={`inline-flex items-center gap-1 uppercase tracking-wider hover:text-slate-800 ${active ? 'text-slate-800' : ''}`}>
         {children}
         <Icon className="w-3 h-3" />
       </button>
@@ -181,7 +181,7 @@ const INTENT_CLS: Record<string, string> = {
 export const IntentBadge: React.FC<{ intent: string; ai?: boolean; title?: string }> = ({ intent, ai, title }) => (
   <Pill className={INTENT_CLS[intent] || INTENT_CLS.unclear} title={title}>
     {INTENT_LABEL[intent] || intent}
-    {ai && <span className="text-[9px] font-bold opacity-70">AI</span>}
+    {ai && <span className="text-[11px] font-bold opacity-70">AI</span>}
   </Pill>
 );
 
@@ -201,7 +201,7 @@ export const TrendBadge: React.FC<{ trend: string; title?: string }> = ({ trend,
 );
 
 export const Select: React.FC<{ value: string; onChange: (v: string) => void; options: { id: string; label: string }[]; label: string; className?: string }> = ({ value, onChange, options, label, className = '' }) => (
-  <label className={`inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 ${className}`}>
+  <label className={`inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 ${className}`}>
     <span className="whitespace-nowrap">{label}</span>
     <select value={value} onChange={e => onChange(e.target.value)} className={inputCls}>
       {options.map(o => (

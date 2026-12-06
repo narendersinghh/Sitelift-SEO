@@ -24,7 +24,7 @@ export const DemandTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-2">
         <Select label="Metric" value={metric} onChange={v => setMetric(v as Metric)} options={[{ id: 'impressions', label: 'Impressions (demand)' }, { id: 'clicks', label: 'Clicks' }]} />
-        <span className="text-[11px] text-slate-500">All tables on this tab use {segLabel} queries.</span>
+        <span className="text-xs text-slate-500">All tables on this tab use {segLabel} queries.</span>
       </div>
 
       <Section icon={TrendingUp} title="90 days vs the 90 days before" badge={<SourceBadge kind="measured" />} subtitle="Slope = least-squares line through the 7-day average, shown as % of the window's daily mean per 30 days. Level = total vs total.">
@@ -35,7 +35,7 @@ export const DemandTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
             <div className="overflow-x-auto">
               <table className="w-full text-xs min-w-[480px]">
                 <thead>
-                  <tr className="text-[10px] uppercase text-slate-500 tracking-wider">
+                  <tr className="text-xs uppercase text-slate-500 tracking-wider">
                     <th className="text-left py-1.5 pr-3">Window</th>
                     <th className="text-right px-3">Total</th>
                     <th className="text-right px-3">Per day</th>
@@ -48,7 +48,7 @@ export const DemandTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
                       <tr key={i}>
                         <td className="py-1.5 pr-3">
                           <div className="font-semibold">{i === 0 ? `Last ${t.days} days` : `${t.days} days before`}</div>
-                          <div className="text-[10px] text-slate-500">{fmtRange(w.from, w.to)}</div>
+                          <div className="text-xs text-slate-500">{fmtRange(w.from, w.to)}</div>
                         </td>
                         <td className="text-right font-mono px-3">{fmtN(w.total)}</td>
                         <td className="text-right font-mono px-3">{fmtN(w.mean, 1)}</td>
@@ -87,7 +87,7 @@ export const DemandTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
           <div className="overflow-x-auto">
             <table className="w-full text-xs min-w-[520px]">
               <thead>
-                <tr className="text-[10px] uppercase text-slate-500 tracking-wider">
+                <tr className="text-xs uppercase text-slate-500 tracking-wider">
                   <th className="text-left py-1.5 pr-3">Window</th>
                   <th className="text-right px-3">Impressions</th>
                   <th className="text-right px-3">Change</th>
@@ -100,7 +100,7 @@ export const DemandTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
                   <tr key={r.label}>
                     <td className="py-1.5 pr-3">
                       <div className="font-semibold">{r.label}</div>
-                      <div className="text-[10px] text-slate-500">{r.imp ? `${fmtRange(r.imp.from, r.imp.to)} vs ${fmtRange(r.imp.prevFrom, r.imp.prevTo)}${r.imp.coverage < 1 ? ` (${Math.round(r.imp.coverage * 100)}% overlap)` : ''}` : 'n/a'}</div>
+                      <div className="text-xs text-slate-500">{r.imp ? `${fmtRange(r.imp.from, r.imp.to)} vs ${fmtRange(r.imp.prevFrom, r.imp.prevTo)}${r.imp.coverage < 1 ? ` (${Math.round(r.imp.coverage * 100)}% overlap)` : ''}` : 'n/a'}</div>
                     </td>
                     <td className="text-right font-mono px-3">{r.imp ? `${fmtN(r.imp.cur)} / ${fmtN(r.imp.prev)}` : 'n/a'}</td>
                     <td className="text-right px-3">
@@ -123,7 +123,7 @@ export const DemandTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
           <div className="overflow-x-auto">
             <table className="w-full text-xs min-w-[420px]">
               <thead>
-                <tr className="text-[10px] uppercase text-slate-500 tracking-wider">
+                <tr className="text-xs uppercase text-slate-500 tracking-wider">
                   <th className="text-left py-1.5 pr-3">Month</th>
                   <th className="text-right px-3">This year</th>
                   <th className="text-right px-3">Year before</th>
@@ -194,24 +194,24 @@ export const DemandTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
           <>
             <div className="grid sm:grid-cols-2 gap-3">
               <div className="p-3 rounded-xl border border-slate-200">
-                <div className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Demand signal</div>
+                <div className="text-xs uppercase font-bold text-slate-500 tracking-wider">Demand signal</div>
                 <div className="mt-1 flex items-center gap-2">
                   <span className="text-lg font-extrabold font-mono">{fmtSigned(split.stable.changePct, 1)}</span>
-                  <span className="text-[11px] text-slate-500">impressions on {fmtN(split.stable.queries)} queries with steady position (moved under 1 place)</span>
+                  <span className="text-xs text-slate-500">impressions on {fmtN(split.stable.queries)} queries with steady position (moved under 1 place)</span>
                 </div>
               </div>
               <div className="p-3 rounded-xl border border-slate-200">
-                <div className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Ranking-driven</div>
+                <div className="text-xs uppercase font-bold text-slate-500 tracking-wider">Ranking-driven</div>
                 <div className="mt-1 flex items-center gap-2">
                   <span className="text-lg font-extrabold font-mono">{fmtSigned(split.moved.changePct, 1)}</span>
-                  <span className="text-[11px] text-slate-500">impressions on {fmtN(split.moved.queries)} queries whose position moved 1 place or more</span>
+                  <span className="text-xs text-slate-500">impressions on {fmtN(split.moved.queries)} queries whose position moved 1 place or more</span>
                 </div>
               </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs min-w-[420px]">
                 <thead>
-                  <tr className="text-[10px] uppercase text-slate-500 tracking-wider">
+                  <tr className="text-xs uppercase text-slate-500 tracking-wider">
                     <th className="text-left py-1.5 pr-3">Click change explained</th>
                     <th className="text-right pl-3">Clicks</th>
                   </tr>
@@ -238,7 +238,7 @@ export const DemandTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
                 </tbody>
               </table>
             </div>
-            <p className="text-[11px] text-slate-500 flex items-start gap-1.5">
+            <p className="text-xs text-slate-500 flex items-start gap-1.5">
               <GitCompare className="w-3.5 h-3.5 shrink-0 mt-px" />
               {fmtRange(a.data.windows.cur?.start, a.data.windows.cur?.end)} vs {fmtRange(a.data.windows.prev?.start, a.data.windows.prev?.end)}. The three parts add up exactly. Anonymised queries are not in query rows.
             </p>

@@ -92,7 +92,7 @@ export const OverviewTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
             options={[...(hasBrand ? [{ id: 'nonBrand', label: 'Non-brand' }, { id: 'brand', label: 'Brand' }] : []), { id: 'total', label: a.data.totalIncludesAnonymised ? 'All (incl. anonymised)' : 'All' }]}
           />
           <Select label="Range" value={range} onChange={setRange} options={RANGES.filter(r => r.id === 'all' || +r.id < a.historyDays)} />
-          <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
             <input type="checkbox" checked={lastYear} onChange={e => setLastYear(e.target.checked)} disabled={!hasLy} className="accent-[#101ec5]" />
             Last year
           </label>
@@ -144,7 +144,7 @@ export const OverviewTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
-                  <tr className="text-[10px] uppercase text-slate-500 tracking-wider">
+                  <tr className="text-xs uppercase text-slate-500 tracking-wider">
                     <th className="text-left py-1.5 pr-3">Last {a.windowDays} days</th>
                     <th className="text-right px-3">Impressions</th>
                     <th className="text-right px-3">Clicks</th>
@@ -184,7 +184,7 @@ export const OverviewTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
               </table>
             </div>
             {gscBrand !== null && (
-              <p className="text-[11px] text-slate-500">
+              <p className="text-xs text-slate-500">
                 Cross-check: Search Console's own branded classification puts brand at {fmtPct(gscBrand)} of clicks for the same days (it also recognises misspellings and products, so it can differ).
               </p>
             )}

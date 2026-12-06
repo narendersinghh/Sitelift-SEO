@@ -5,6 +5,7 @@ import { storage } from './storage';
 import { isModuleEnabled } from './modules';
 import { competitorCoverage, getMarketState, loadMarketData } from './marketApi';
 import { MONTHS, analyze, annotateIdeas, gscQuestions, type Topic } from './marketEngine';
+import { demandRows, demandSummary } from './marketDemand';
 import type { MarketReportData, MarketReportTopic, MarketServerState } from '../types/market';
 
 const round = (n: number | null | undefined, d = 1) => (n === null || n === undefined || !Number.isFinite(n) ? null : Math.round(n * 10 ** d) / 10 ** d);
@@ -89,6 +90,17 @@ export async function getMarketReportData(websiteId: string): Promise<MarketRepo
         label: 'AI estimate' as const
       }
     : null;
+  // Search volumes from the integrations (Google Ads or Bing), when a demand run exists. Additive and optional.
+  const dRows = demandRows(state?.demand || null, state?.kwvol || null);
+  const dSum = dRows.length ? demandSummary(dRows) : null;
+  const keywordDemand =
+    dSum && dSum.withVolume > 0
+      ? {
+          sourceLabel: state?.kwvol?.label || state?.demand?.sourceLabel || 'n/a',
+          keywords: dSum.top.map(r => ({ keyword: r.keyword, volume: r.vol?.volume ?? null, competition: r.vol?.competition ?? null })),
+          seasonalityPeaks: (dSum.season?.peaks || []).slice(0, 3).map(p => ({ month: MONTHS[p.month - 1], index: round(p.index, 2)! }))
+        }
+      : null;
   const breakNote =
     ti?.crossesNum100 || a.yoy.impressions90?.crossesNum100 ? 'Comparisons that include days before 10-12 Sept 2025 overstate the earlier impressions (num=100 change).' : null;
   return {
@@ -123,6 +135,7 @@ export async function getMarketReportData(websiteId: string): Promise<MarketRepo
     opportunities,
     questions,
     brief,
+    keywordDemand,
     method: METHOD + (a.demandKey === 'total' ? ' No brand terms are set, so "non-brand" figures include brand searches.' : ''),
     caveats: CAVEATS
   };

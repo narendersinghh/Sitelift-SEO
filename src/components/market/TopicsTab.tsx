@@ -1,13 +1,15 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Layers, Loader2, RotateCcw, Sparkles, Target } from 'lucide-react';
+import { BarChart3, ChevronDown, ChevronRight, Layers, Loader2, RotateCcw, Sparkles, Target } from 'lucide-react';
 import type { MarketCtx } from './useMarket';
 import { buildTopics, expectedCtr, toCsv, type Topic } from '../../services/marketEngine';
 import { marketAiAvailable, refineTopics } from '../../services/marketAi';
-import { clearTopicsAi, saveTopicsAi } from '../../services/marketApi';
+import { clearTopicsAi, lookupVolumes, saveTopicsAi } from '../../services/marketApi';
 import { errorMessage } from '../../services/api';
 import { ChangePill, CsvButton, IntentBadge, Note, Section, Select, SortTh, SourceBadge, TrendBadge, btnGhost, btnPrimary, downloadCsv, fmtDate, fmtN, fmtPct, inputCls, sortRows, type SortState } from './ui';
 
-type Key = 'label' | 'queries' | 'impressions' | 'change' | 'clicks' | 'ctr' | 'position' | 'yoy' | 'opportunity' | 'score';
+type Key = 'label' | 'queries' | 'impressions' | 'change' | 'clicks' | 'ctr' | 'position' | 'yoy' | 'opportunity' | 'score' | 'volume';
+/** Top queries per topic whose search volumes are looked up and summed. */
+const VOL_QUERIES = 5;
 const PAGE = 50;
 
 export const TopicsTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
@@ -25,6 +27,29 @@ export const TopicsTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
   const aiOk = marketAiAvailable();
   const hasPrev = !!a.data.windows.prev;
   const hasYoy = !!a.data.windows.yoy;
+  // Third-party search volume of each topic's top queries (Google Ads or Bing from Settings > Integrations).
+  const kwItems = m.kwvol?.items;
+  const intVol = !!m.integrations && m.integrations.volumeSource !== 'none';
+  const topicVol = useMemo(() => {
+    const out = new Map<string, number | null>();
+    if (!kwItems) return out;
+    for (const t of a.topics) {
+      let sum = 0;
+      let n = 0;
+      for (const x of t.queries.slice(0, VOL_QUERIES)) {
+        const v = kwItems[x.q]?.volume;
+        if (v !== null && v !== undefined) {
+          sum += v;
+          n++;
+        }
+      }
+      out.set(t.key, n ? sum : null);
+    }
+    return out;
+  }, [a.topics, kwItems]);
+  const hasVol = Array.from(topicVol.values()).some(v => v !== null);
+  const [volBusy, setVolBusy] = useState(false);
+  const [volMsg, setVolMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -57,10 +82,30 @@ export const TopicsTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
           return t.opportunity;
         case 'score':
           return t.score;
+        case 'volume':
+          return topicVol.get(t.key) ?? null;
       }
     };
     return sortRows(list, get, sort.dir);
-  }, [a.topics, q, intent, trend, showBrand, sort]);
+  }, [a.topics, q, intent, trend, showBrand, sort, topicVol]);
+  const getVolumes = async () => {
+    const list = Array.from(new Set<string>(rows.filter((t: Topic) => !t.isBrand).slice(0, 40).flatMap((t: Topic) => t.queries.slice(0, VOL_QUERIES).map(x => x.q)))).filter((x: string) => !kwItems?.[x]).slice(0, 200);
+    if (!list.length) {
+      setVolMsg({ ok: true, text: 'The top queries of these topics already have volumes.' });
+      return;
+    }
+    setVolBusy(true);
+    setVolMsg(null);
+    try {
+      const r = await lookupVolumes(m.website.id, list, p => m.patchServer({ kwvol: p.kwvol }));
+      m.patchServer({ kwvol: r.kwvol });
+      setVolMsg(r.error ? { ok: false, text: r.error } : { ok: true, text: `Looked up ${list.length} queries (${r.label}).${r.pending.length ? ` ${r.pending.length} still pending: click again.` : ''}` });
+    } catch (e) {
+      setVolMsg({ ok: false, text: errorMessage(e, 'Could not look up volumes.') });
+    } finally {
+      setVolBusy(false);
+    }
+  };
 
   const exportTopics = () =>
     downloadCsv(
@@ -166,27 +211,38 @@ export const TopicsTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
                 <RotateCcw className="w-3.5 h-3.5" /> Rule labels
               </button>
             )}
+            {intVol && m.canRun && (
+              <button type="button" onClick={getVolumes} disabled={volBusy || !rows.length} className={btnGhost} title={`Free: ${m.integrations?.volumeLabel}. Top ${VOL_QUERIES} queries of the first 40 topics shown.`}>
+                {volBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <BarChart3 className="w-3.5 h-3.5" />} Get volumes
+              </button>
+            )}
             <CsvButton onClick={exportTopics} disabled={!rows.length} label="Topics CSV" />
             <CsvButton onClick={exportQueries} disabled={!rows.length} label="Queries CSV" />
           </>
         }
       >
         {aiMsg && <Note tone={aiMsg.ok ? 'info' : 'error'}>{aiMsg.text}</Note>}
+        {volMsg && <Note tone={volMsg.ok ? 'info' : 'warn'}>{volMsg.text}</Note>}
+        {hasVol && (
+          <p className="text-xs text-slate-500 flex flex-wrap items-center gap-1.5">
+            Volume = monthly searches of each topic's top {VOL_QUERIES} queries <SourceBadge kind="third_party" text={m.kwvol?.label || 'n/a'} />
+          </p>
+        )}
         {!aiOk && <Note>Optional: turn on AI in Settings to give topics clearer names, check intents and merge duplicates. The clustering and every number work without it.</Note>}
         {m.server?.topicsAi && (
-          <p className="text-[11px] text-slate-500">
+          <p className="text-xs text-slate-500">
             Labels marked AI were refined on {fmtDate(m.server.topicsAi.at)} by {m.server.topicsAi.by || 'a user'}. Metrics are always measured from Search Console.
           </p>
         )}
-        {a.genericTerms.length > 0 && <p className="text-[11px] text-slate-500">Site-wide words (in over 30% of queries, so not a topic on their own): {a.genericTerms.join(', ')}.</p>}
+        {a.genericTerms.length > 0 && <p className="text-xs text-slate-500">Site-wide words (in over 30% of queries, so not a topic on their own): {a.genericTerms.join(', ')}.</p>}
         <div className="flex flex-wrap gap-2 items-center">
           <input value={q} onChange={e => { setQ(e.target.value); setLimit(PAGE); }} placeholder="Filter topics or queries" className={`${inputCls} w-full sm:w-56`} aria-label="Filter topics or queries" />
           <Select label="Intent" value={intent} onChange={setIntent} options={[{ id: 'all', label: 'All' }, ...['informational', 'commercial', 'transactional', 'navigational', 'unclear'].map(i => ({ id: i, label: i[0].toUpperCase() + i.slice(1) }))]} />
           {hasPrev && <Select label="Trend" value={trend} onChange={setTrend} options={[{ id: 'all', label: 'All' }, ...['growing', 'declining', 'stable', 'new', 'lost'].map(i => ({ id: i, label: i[0].toUpperCase() + i.slice(1) }))]} />}
-          <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+          <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
             <input type="checkbox" checked={showBrand} onChange={e => setShowBrand(e.target.checked)} className="accent-[#101ec5]" /> Brand topic
           </label>
-          <span className="text-[11px] text-slate-500">{fmtN(rows.length)} shown</span>
+          <span className="text-xs text-slate-500">{fmtN(rows.length)} shown</span>
         </div>
         <div className="overflow-x-auto -mx-4 sm:mx-0">
           <table className="w-full text-xs min-w-[900px]">
@@ -226,6 +282,11 @@ export const TopicsTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
                 <SortTh k="score" sort={sort} onSort={setSort} title="Extra clicks scaled to the largest topic (100)">
                   Score
                 </SortTh>
+                {hasVol && (
+                  <SortTh k="volume" sort={sort} onSort={setSort} title={`Monthly searches of the top ${VOL_QUERIES} queries (${m.kwvol?.label || ''})`}>
+                    Volume
+                  </SortTh>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -237,7 +298,7 @@ export const TopicsTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
                         {open === t.key ? <ChevronDown className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-400" /> : <ChevronRight className="w-3.5 h-3.5 mt-0.5 shrink-0 text-slate-400" />}
                         <span className="flex flex-wrap items-center gap-1.5">
                           <span className="font-semibold text-slate-900">{t.label}</span>
-                          {t.labelSource === 'ai' && <span className="text-[9px] font-bold text-slate-500 whitespace-nowrap shrink-0">AI label</span>}
+                          {t.labelSource === 'ai' && <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap shrink-0">AI label</span>}
                           <IntentBadge intent={t.intent} ai={t.intentSource === 'ai'} title={`${Math.round(t.intentShare * 100)}% of impressions by rules`} />
                           {hasPrev && <TrendBadge trend={t.trend} />}
                         </span>
@@ -271,10 +332,11 @@ export const TopicsTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
                         </span>
                       )}
                     </td>
+                    {hasVol && <td className="px-2.5 py-2 text-right font-mono">{topicVol.get(t.key) !== null && topicVol.get(t.key) !== undefined ? fmtN(topicVol.get(t.key)!) : 'n/a'}</td>}
                   </tr>
                   {open === t.key && (
                     <tr>
-                      <td colSpan={10} className="bg-slate-50/60 px-3 py-3">
+                      <td colSpan={11} className="bg-slate-50/60 px-3 py-3">
                         <TopicDetail t={t} target={target} curve={a.curve.values} windowDays={a.windowDays} hasPrev={hasPrev} />
                       </td>
                     </tr>
@@ -283,7 +345,7 @@ export const TopicsTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
               ))}
               {!rows.length && (
                 <tr>
-                  <td colSpan={10} className="px-3 py-6 text-center text-slate-500">
+                  <td colSpan={11} className="px-3 py-6 text-center text-slate-500">
                     No topics match these filters.
                   </td>
                 </tr>
@@ -321,7 +383,7 @@ const TopicDetail: React.FC<{ t: Topic; target: number; curve: number[]; windowD
   const exp = expectedCtr(curve, target);
   return (
     <div className="space-y-2">
-      <div className="text-[11px] text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
+      <div className="text-xs text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
         {t.demandChange !== null && (
           <span>
             Demand change (steady-position queries): <strong className="font-mono">{fmtN(t.demandChange)}</strong> impressions
@@ -337,8 +399,8 @@ const TopicDetail: React.FC<{ t: Topic; target: number; curve: number[]; windowD
         </span>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full text-[11px] min-w-[760px] bg-white border border-slate-200 rounded-lg">
-          <thead className="text-[10px] uppercase text-slate-500 tracking-wider">
+        <table className="w-full text-xs min-w-[760px] bg-white border border-slate-200 rounded-lg">
+          <thead className="text-xs uppercase text-slate-500 tracking-wider">
             <tr>
               <th className="text-left px-2 py-1.5">Query</th>
               <th className="text-left px-2">Intent (rule)</th>
@@ -373,11 +435,11 @@ const TopicDetail: React.FC<{ t: Topic; target: number; curve: number[]; windowD
         </table>
       </div>
       {t.queries.length > 15 && (
-        <button type="button" onClick={() => setAll(!all)} className="text-[11px] font-bold text-[#101ec5] hover:underline">
+        <button type="button" onClick={() => setAll(!all)} className="text-xs font-bold text-[#101ec5] hover:underline">
           {all ? 'Show top 15' : t.queries.length > 500 ? `Show top 500 of ${fmtN(t.queries.length)} (all are in the queries CSV)` : `Show all ${t.queries.length} queries`}
         </button>
       )}
-      <p className="text-[10px] text-slate-400">Impressions, clicks and positions: Measured (Search Console, {windowDays} days). Extra clicks: Estimated (CTR model).</p>
+      <p className="text-xs text-slate-400">Impressions, clicks and positions: Measured (Search Console, {windowDays} days). Extra clicks: Estimated (CTR model).</p>
     </div>
   );
 };
