@@ -118,9 +118,9 @@ const LayerRow: React.FC<{ icon: React.ElementType; title: string; pill: [string
     <div className="flex-1 min-w-0">
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-xs font-bold text-slate-900">{title}</span>
-        <span className={`inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full border text-[11px] font-bold ${pill[1]}`}>{pill[0]}</span>
+        <span className={`inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full border text-[12px] font-bold ${pill[1]}`}>{pill[0]}</span>
       </div>
-      <div className="text-[11px] text-slate-600 mt-0.5 break-words space-y-0.5">{children}</div>
+      <div className="text-[12px] text-slate-600 mt-0.5 break-words space-y-0.5">{children}</div>
     </div>
   </li>
 );
@@ -147,18 +147,18 @@ const CopyField: React.FC<{ label: string; value: string; icon: React.ElementTyp
   const shown = secret ? value.replace(/token=([0-9a-f]{6})[0-9a-f]+/i, 'token=$1…') : value;
   return (
     <div className="space-y-1 min-w-0">
-      <div className="text-[11px] font-bold text-slate-600 flex items-center gap-1.5">
+      <div className="text-[12px] font-bold text-slate-600 flex items-center gap-1.5">
         <Icon className="w-3.5 h-3.5 text-slate-400" />
         {label}
       </div>
       <div className="flex items-center gap-2 min-w-0">
-        <code className="flex-1 min-w-0 truncate px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[11px] text-slate-800 font-mono" title={secret ? undefined : value}>
+        <code className="flex-1 min-w-0 truncate px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-[12px] text-slate-800 font-mono" title={secret ? undefined : value}>
           {shown}
         </code>
         <button
           type="button"
           onClick={copy}
-          className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-bold text-slate-700"
+          className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[12px] font-bold text-slate-700"
         >
           {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
           {copied ? 'Copied' : 'Copy'}
@@ -226,7 +226,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
         const skipped = result.skipped || [];
         const notes = result.notes || [];
         const ran = result.tasksRun.length;
-        const stats = ran ? ` ${ran} task(s) run, ${fmt(result.totalRecordsProcessed)} records updated in ${fmt(result.durationMs / 1000, 1)}s.` : '';
+        const stats = ran ? ` ${ran} ${ran === 1 ? 'task' : 'tasks'} run, ${fmt(result.totalRecordsProcessed)} records updated in ${fmt(result.durationMs / 1000, 1)}s.` : '';
         if (!errors.length && !skipped.length) {
           setSyncFeedback({ kind: 'success', title: ran ? `Run finished.${stats}` : result.message, lines: [...result.tasksRun, ...notes] });
         } else if (!ran && !errors.length) {
@@ -332,13 +332,13 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
             <Server className="w-4 h-4 text-slate-500 shrink-0" />
             <h2 id="server-scheduler-title" className="text-sm font-bold text-slate-900">Server scheduler</h2>
             {pill && (
-              <span className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full border text-[11px] font-bold ${pill.className}`}>
+              <span className={`inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full border text-[12px] font-bold ${pill.className}`}>
                 <span className={`w-1.5 h-1.5 rounded-full ${pill.dot}`} />
                 {pill.label}
               </span>
             )}
             {cron?.running && (
-              <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full border border-blue-200 bg-blue-50 text-blue-800 text-[11px] font-bold">
+              <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full border border-blue-200 bg-blue-50 text-blue-800 text-[12px] font-bold">
                 <RefreshCw className="w-3 h-3 animate-spin" />
                 Running
               </span>
@@ -365,34 +365,34 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl min-w-0">
-                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Last run</div>
+                  <div className="text-[12px] font-bold text-slate-500 uppercase tracking-wider">Last run</div>
                   {last && cron.lastFinishedAt ? (
                     <>
                       <div className="text-xs font-bold text-slate-900 mt-1">
                         {fmtWhen(cron.lastFinishedAt)} <span className="font-medium text-slate-500">({triggerLabels[last.trigger] || last.trigger})</span>
                       </div>
-                      <div className={`text-[11px] mt-0.5 break-words ${last.status === 'failed' ? 'text-rose-700' : last.status === 'partial' ? 'text-amber-700' : 'text-slate-600'}`}>{last.summary}</div>
+                      <div className={`text-[12px] mt-0.5 break-words ${last.status === 'failed' ? 'text-rose-700' : last.status === 'partial' ? 'text-amber-700' : 'text-slate-600'}`}>{last.summary}</div>
                     </>
                   ) : (
                     <div className="text-xs text-slate-500 mt-1">No run yet.</div>
                   )}
                 </div>
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl min-w-0">
-                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Next daily Google sync</div>
+                  <div className="text-[12px] font-bold text-slate-500 uppercase tracking-wider">Next daily Google sync</div>
                   <div className="text-xs font-bold text-slate-900 mt-1">{cron.enabled ? fmtWhen(cron.nextDailySyncAt, cron.timezone) : 'Turned off'}</div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">Every day after {hourLabel(cron.syncHour)} ({cron.timezone}), on the next hourly run.</div>
+                  <div className="text-[12px] text-slate-500 mt-0.5">Every day after {hourLabel(cron.syncHour)} ({cron.timezone}), on the next hourly run.</div>
                 </div>
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl min-w-0">
-                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Scheduled call</div>
+                  <div className="text-[12px] font-bold text-slate-500 uppercase tracking-wider">Scheduled call</div>
                   <div className="text-xs font-bold text-slate-900 mt-1">{cron.lastScheduledAt ? `Last call ${fmtAgo(cron.lastScheduledAt)}` : 'Not called yet'}</div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
+                  <div className="text-[12px] text-slate-500 mt-0.5">
                     {cron.lastScheduledAt ? `${triggerLabels[cron.lastScheduledTrigger || 'cli']}, ${fmtWhen(cron.lastScheduledAt)}` : 'Every hour once scheduling is active.'}
                   </div>
                 </div>
               </div>
 
               {!cron.googleSyncAvailable && (
-                <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
+                <p className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
                   This server version cannot sync Google data on its own yet, so the daily Google sync is skipped on the server.
                 </p>
               )}
@@ -401,13 +401,13 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
               {cron.scheduling && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <h3 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Scheduling</h3>
+                    <h3 className="text-[12px] font-bold text-slate-500 uppercase tracking-wider">Scheduling</h3>
                     {canManage && (
                       <button
                         type="button"
                         onClick={autoSetup}
                         disabled={cronBusy}
-                        className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-bold text-slate-800 disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[12px] font-bold text-slate-800 disabled:opacity-50"
                       >
                         <Wand2 className={`w-3.5 h-3.5 text-[#101ec5] ${cronBusy ? 'animate-pulse' : ''}`} />
                         {cronBusy ? 'Setting up...' : 'Set up automatically'}
@@ -458,9 +458,9 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
               {/* Recent runs */}
               <div>
                 <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <h3 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Recent server runs</h3>
+                  <h3 className="text-[12px] font-bold text-slate-500 uppercase tracking-wider">Recent server runs</h3>
                   {runs.length > 6 && (
-                    <button onClick={() => setShowAllRuns(v => !v)} className="text-[11px] font-bold text-[#101ec5] hover:underline">
+                    <button onClick={() => setShowAllRuns(v => !v)} className="text-[12px] font-bold text-[#101ec5] hover:underline">
                       {showAllRuns ? 'Show fewer' : `Show all (${runs.length})`}
                     </button>
                   )}
@@ -487,7 +487,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
               {/* Admin settings */}
               {canManage && (
                 <div className="pt-4 border-t border-slate-100 space-y-4">
-                  <h3 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Scheduler settings</h3>
+                  <h3 className="text-[12px] font-bold text-slate-500 uppercase tracking-wider">Scheduler settings</h3>
                   <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
                     <div className="flex items-center gap-2.5">
                       <button
@@ -504,7 +504,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
                       <span className="text-xs font-bold text-slate-700">{cron.enabled ? 'Scheduler on' : 'Scheduler off'}</span>
                     </div>
                     <div>
-                      <label htmlFor="cron-sync-hour" className="block text-[11px] font-bold text-slate-600 mb-1">Daily Google sync after</label>
+                      <label htmlFor="cron-sync-hour" className="block text-[12px] font-bold text-slate-600 mb-1">Daily Google sync after</label>
                       <select
                         id="cron-sync-hour"
                         value={cron.syncHour}
@@ -536,7 +536,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
                               type="button"
                               onClick={rotateToken}
                               disabled={cronBusy}
-                              className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-rose-700 disabled:opacity-50"
+                              className="inline-flex items-center gap-1 text-[12px] font-bold text-slate-600 hover:text-rose-700 disabled:opacity-50"
                             >
                               <KeyRound className="w-3.5 h-3.5" />
                               Create a new URL
@@ -544,7 +544,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
                           </div>
                         )}
                       </div>
-                      <p className="text-[11px] text-slate-500 leading-relaxed max-w-3xl">
+                      <p className="text-[12px] text-slate-500 leading-relaxed max-w-3xl">
                         On Hostinger, open hPanel, then Advanced, then Cron Jobs, and add a job that runs <strong>every hour</strong> with the command above.
                         If your host has no cron jobs, ask any cron service to open the cron URL every hour. Keep the URL private: anyone with it can start a run.
                         A new URL is sent to GitHub Actions automatically when it is connected.
@@ -628,13 +628,13 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
                     <td className={td + ' max-w-0 w-full'}>
                       <div className="font-semibold text-slate-900 capitalize truncate">{job.jobType.replace(/_/g, ' ')}</div>
                       {job.errorMessage ? (
-                        <div className={`text-[11px] mt-0.5 line-clamp-2 ${skippedJob ? 'text-amber-700' : 'text-rose-700'}`} title={job.errorMessage}>{job.errorMessage}</div>
+                        <div className={`text-[12px] mt-0.5 line-clamp-2 ${skippedJob ? 'text-amber-700' : 'text-rose-700'}`} title={job.errorMessage}>{job.errorMessage}</div>
                       ) : (
-                        <div className="text-[10px] text-slate-400 mt-0.5 md:hidden">{when.toLocaleString()}</div>
+                        <div className="text-[11px] text-slate-400 mt-0.5 md:hidden">{when.toLocaleString()}</div>
                       )}
                     </td>
                     <td className={td + ' whitespace-nowrap'}>
-                      <span className={`whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border ${ok ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : bad ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`}>
+                      <span className={`whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[12px] font-bold border ${ok ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : bad ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`}>
                         {ok ? <CheckCircle2 className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
                         <span className="capitalize">{ok ? 'Done' : skippedJob ? 'Skipped' : job.status}</span>
                       </span>

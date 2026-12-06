@@ -56,7 +56,7 @@ export const ActivityRetentionSetting: React.FC = () => {
             <History className="w-3.5 h-3.5 text-[#101ec5]" aria-hidden="true" />
             Activity log retention (days)
           </label>
-          <span className="text-slate-500 text-[11px] block mt-0.5">
+          <span className="text-slate-500 text-[12px] block mt-0.5">
             How long Users → Activity Log keeps sign-ins and changes. Older entries are deleted automatically. Between {MIN} and {MAX} days.
           </span>
         </div>
@@ -89,12 +89,12 @@ export const ActivityRetentionSetting: React.FC = () => {
         </div>
       </div>
       {err && (
-        <p id="retention-activityLogDays-error" className="text-[11px] text-rose-600 font-medium">
+        <p id="retention-activityLogDays-error" className="text-[12px] text-rose-600 font-medium">
           {err}
         </p>
       )}
       {message && (
-        <p role="status" className={`text-[11px] font-medium flex items-center gap-1 ${message.ok ? 'text-emerald-700' : 'text-rose-600'}`}>
+        <p role="status" className={`text-[12px] font-medium flex items-center gap-1 ${message.ok ? 'text-emerald-700' : 'text-rose-600'}`}>
           {message.ok && <Check className="w-3.5 h-3.5" aria-hidden="true" />}
           {message.text}
         </p>

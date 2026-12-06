@@ -82,7 +82,7 @@ export const ProjectGoogleAccount: React.FC<Props> = ({ website, status, statusE
             <h2 className="text-sm font-bold text-slate-900 flex flex-wrap items-center gap-2">
               Google account
               {status && conn.connected && (
-                <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full font-bold ${conn.own ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>
+                <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[11px] uppercase tracking-wide px-2 py-0.5 rounded-full font-bold ${conn.own ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>
                   {conn.own ? 'This project only' : 'Workspace account'}
                 </span>
               )}
@@ -162,7 +162,7 @@ export const ProjectGoogleAccount: React.FC<Props> = ({ website, status, statusE
                 </button>
               </div>
               <label htmlFor={`pk-${website.id}`} className="sr-only">Service account JSON key</label>
-              <textarea id={`pk-${website.id}`} value={keyText} onChange={e => setKeyText(e.target.value)} rows={4} spellCheck={false} placeholder='…or paste the key: {"type": "service_account", …}' className="w-full font-mono text-[11px] rounded-xl border border-slate-300 bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              <textarea id={`pk-${website.id}`} value={keyText} onChange={e => setKeyText(e.target.value)} rows={4} spellCheck={false} placeholder='…or paste the key: {"type": "service_account", …}' className="w-full font-mono text-[12px] rounded-xl border border-slate-300 bg-white px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" />
               <button type="button" onClick={saveKey} disabled={busy || !keyText.trim()} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold disabled:opacity-50">
                 {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />} Save key for this project
               </button>

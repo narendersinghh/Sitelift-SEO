@@ -10,7 +10,7 @@ export const RankSourceBadge: React.FC<{ source?: RankSource; scope?: string; as
     ? `Live Google result from your rank provider for ${scope || 'this keyword'}.${when}`
     : `Estimate: Search Console average position over 28 days for ${scope || 'this keyword'}. Can differ from a live search by a few positions.${when}`;
   return (
-    <span title={title} className={`inline-flex items-center whitespace-nowrap shrink-0 text-[9px] leading-4 px-1.5 rounded-full font-bold uppercase tracking-wide border ${live ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'} ${className}`}>
+    <span title={title} className={`inline-flex items-center whitespace-nowrap shrink-0 text-[11px] leading-4 px-1.5 rounded-full font-bold uppercase tracking-wide border ${live ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'} ${className}`}>
       {live ? 'Live' : 'Est.'}
     </span>
   );

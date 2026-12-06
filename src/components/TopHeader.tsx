@@ -35,8 +35,8 @@ const TAB_METADATA: Record<AppTab, { title: string; subtitle: string; category: 
     category: 'Performance & Insights'
   },
   all_pages: {
-    title: 'All Submitted Pages',
-    subtitle: 'Google Search Console index coverage, crawl diagnostics, and zero-traffic discovery',
+    title: 'All Pages',
+    subtitle: 'Every URL seen in Search Console or GA4, with clicks, impressions, sessions and zero-traffic pages',
     category: 'Performance & Insights'
   },
   keywords: {
@@ -65,13 +65,13 @@ const TAB_METADATA: Record<AppTab, { title: string; subtitle: string; category: 
     category: 'Planning & Reporting'
   },
   connections: {
-    title: 'Google API Integrations',
+    title: 'API Connection',
     subtitle: 'Google Analytics 4 & Search Console credentials and sync status',
     category: 'Setup & Admin'
   },
   websites: {
     title: 'Website Portfolio',
-    subtitle: 'Manage monitored domains, decay thresholds, country & device settings',
+    subtitle: 'Manage monitored domains, time zones, brand terms and business profiles',
     category: 'Setup & Admin'
   },
   category_rules: {
@@ -219,7 +219,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 <span className={`block text-xs font-bold truncate max-w-[150px] ${showSiteMenu ? 'text-white' : 'text-slate-900'}`}>
                   {activeWebsite ? activeWebsite.name : 'No website yet'}
                 </span>
-                <span className={`block text-[11px] font-mono -mt-0.5 truncate max-w-[150px] ${showSiteMenu ? 'text-blue-100' : 'text-slate-500'}`}>
+                <span className={`block text-[12px] font-mono -mt-0.5 truncate max-w-[150px] ${showSiteMenu ? 'text-blue-100' : 'text-slate-500'}`}>
                   {activeWebsite?.domain || 'Add one to begin'}
                 </span>
               </div>
@@ -231,7 +231,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                 <div className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-2rem)] bg-white border border-slate-200 rounded-2xl shadow-xl p-2.5 z-50 animate-in fade-in zoom-in-95 duration-100">
                   <div className="text-xs font-bold text-slate-500 px-2.5 py-1 uppercase tracking-wider flex items-center justify-between">
                     <span>Switch Target Website</span>
-                    <span className="text-[11px] text-slate-400 font-mono">{websites.length} total</span>
+                    <span className="text-[12px] text-slate-400 font-mono">{websites.length} total</span>
                   </div>
                   <div className="max-h-60 overflow-y-auto space-y-1 my-1.5 custom-scrollbar pr-1">
                     {websites.map(site => (
@@ -249,7 +249,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
                       >
                         <div className="truncate mr-2 min-w-0">
                           <div className="font-medium truncate">{site.name}</div>
-                          <div className={`text-[10px] truncate font-mono ${activeWebsite?.id === site.id ? 'text-blue-100' : 'text-slate-500'}`}>
+                          <div className={`text-[11px] truncate font-mono ${activeWebsite?.id === site.id ? 'text-blue-100' : 'text-slate-500'}`}>
                             {(() => {
                               const n = trackedKeywordCount(site.id);
                               return n ? `${site.domain} • ${n} keyword${n === 1 ? '' : 's'}` : site.domain;
