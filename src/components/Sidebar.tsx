@@ -235,7 +235,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="leading-tight overflow-hidden">
               <div className="font-bold text-base tracking-tight text-white flex items-center gap-1.5">
                 <Wordmark variant="light" showTag={false} className="text-[17px]" />
-                <span className="text-[11px] px-1.5 py-0.2 rounded-full font-mono bg-blue-500/20 text-blue-300 border border-blue-500/30">
+                <span className="text-[12px] px-1.5 py-0.2 rounded-full font-mono bg-blue-500/20 text-blue-300 border border-blue-500/30">
                   v2.0
                 </span>
               </div>

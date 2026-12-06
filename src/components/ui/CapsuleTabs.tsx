@@ -146,7 +146,7 @@ export function CapsuleTabs<T extends string = string>({
             <span className="truncate">{t.label}</span>
             {t.count !== undefined && t.count !== null && (
               <span
-                className={`inline-flex items-center justify-center min-w-[1.25rem] px-1.5 py-px rounded-full text-[10px] font-bold tabular-nums ${
+                className={`inline-flex items-center justify-center min-w-[1.25rem] px-1.5 py-px rounded-full text-[11px] font-bold tabular-nums ${
                   selected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
                 }`}
               >

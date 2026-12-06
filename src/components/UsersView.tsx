@@ -22,6 +22,7 @@ import { UserAccount, UserRole, UserStatus, Website } from '../types';
 import { ACCESS_LEVELS, PERMISSIONS, Permission, isFullAdmin, levelOf, levelLabel, permsOf } from '../services/permissions';
 import { storage } from '../services/storage';
 import { th, td } from './ui/metrics';
+import { Modal } from './ui/Modal';
 
 interface UsersViewProps {
   onRefresh?: () => void;
@@ -282,13 +283,13 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
       <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
-            <div className="p-2.5 bg-teal-600 rounded-xl text-white shadow-xs mt-0.5">
+            <div className="p-2.5 bg-blue-600 rounded-xl text-white shadow-xs mt-0.5">
               <Users className="w-6 h-6" />
             </div>
             <div>
               <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
                 <span>Users</span>
-                <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-0.5 rounded-full text-xs font-bold bg-teal-100 text-teal-800 border border-teal-200">
+                <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-100 text-blue-800 border border-blue-200">
                   {users.length} {users.length === 1 ? 'User' : 'Users'}
                 </span>
               </h1>
@@ -301,7 +302,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
           <div className="flex items-center gap-2 flex-wrap sm:shrink-0">
             {admin && <button
               onClick={handleOpenCreateModal}
-              className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-all"
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-all"
             >
               <UserPlus className="w-4 h-4" />
               <span>Add user</span>
@@ -312,20 +313,20 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
         {/* Summary Stats Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-100">
           <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">Total Users</span>
+            <span className="text-[12px] font-bold text-slate-500 uppercase tracking-wider block">Total Users</span>
             <div className="text-xl font-bold text-slate-900 mt-0.5">{stats.total}</div>
           </div>
           <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">Active</span>
+            <span className="text-[12px] font-bold text-slate-500 uppercase tracking-wider block">Active</span>
             <div className="text-xl font-bold text-emerald-700 mt-0.5">{stats.active}</div>
           </div>
           <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">Inactive</span>
+            <span className="text-[12px] font-bold text-slate-500 uppercase tracking-wider block">Inactive</span>
             <div className="text-xl font-bold text-slate-600 mt-0.5">{stats.inactive}</div>
           </div>
           <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">All Projects Access</span>
-            <div className="text-xl font-bold text-teal-700 mt-0.5">{stats.allProjectsAccess}</div>
+            <span className="text-[12px] font-bold text-slate-500 uppercase tracking-wider block">All Projects Access</span>
+            <div className="text-xl font-bold text-blue-700 mt-0.5">{stats.allProjectsAccess}</div>
           </div>
         </div>
       </div>
@@ -339,7 +340,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
             placeholder="Search by name, email, or title..."
             value={searchTerm}
             onChange={e => setSearchTerm(e.target.value)}
-            className="w-full pl-9 pr-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:bg-white focus:border-teal-500 focus:outline-none"
+            className="w-full pl-9 pr-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
           />
           {searchTerm && (
             <button
@@ -421,6 +422,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                   const assignedWebsites = isAllProjects ? websites : websites.filter(w => user.assignedWebsiteIds.includes(w.id));
                   const scopeLabel = isAllProjects ? `All projects (${websites.length})` : `${assignedWebsites.length} ${assignedWebsites.length === 1 ? 'project' : 'projects'}`;
                   const active = user.status === 'active';
+                  const isMe = user.id === storage.getAuthUser()?.id;
                   const lastLogin = user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleDateString() : 'Never signed in';
                   return (
                     <tr key={user.id} className="hover:bg-slate-50/70 transition-colors">
@@ -432,11 +434,11 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                           <div className="min-w-0">
                             <div className="font-bold text-slate-900 truncate flex items-center gap-1.5">
                               <span className="truncate">{user.name}</span>
-                              <span className={`whitespace-nowrap shrink-0 text-[10px] px-1.5 py-0.5 rounded-full font-bold border ${levelOf(user) === 'admin' ? 'bg-[#101ec5]/10 text-[#101ec5] border-[#101ec5]/20' : levelOf(user) === 'viewer' ? 'bg-slate-100 text-slate-600 border-slate-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`} title={levelOf(user) === 'custom' ? 'Can change: ' + (permsOf(user).join(', ') || 'nothing (view only)') : ACCESS_LEVELS.find(l => l.id === levelOf(user))?.desc}>{levelLabel(user)}</span>
+                              <span className={`whitespace-nowrap shrink-0 text-[11px] px-1.5 py-0.5 rounded-full font-bold border ${levelOf(user) === 'admin' ? 'bg-[#101ec5]/10 text-[#101ec5] border-[#101ec5]/20' : levelOf(user) === 'viewer' ? 'bg-slate-100 text-slate-600 border-slate-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`} title={levelOf(user) === 'custom' ? 'Can change: ' + (permsOf(user).join(', ') || 'nothing (view only)') : ACCESS_LEVELS.find(l => l.id === levelOf(user))?.desc}>{levelLabel(user)}</span>
                               <span className={`sm:hidden w-1.5 h-1.5 rounded-full shrink-0 ${active ? 'bg-emerald-500' : 'bg-slate-400'}`} title={active ? 'Active' : 'Inactive'} />
                             </div>
-                            <div className="text-slate-500 text-[11px] truncate" title={user.email}>{user.email}{user.title ? ` · ${user.title}` : ''}</div>
-                            <div className="md:hidden text-[10px] text-slate-400 truncate">{scopeLabel}</div>
+                            <div className="text-slate-500 text-[12px] truncate" title={user.email}>{user.email}{user.title ? ` · ${user.title}` : ''}</div>
+                            <div className="md:hidden text-[11px] text-slate-400 truncate">{scopeLabel}</div>
                           </div>
                         </div>
                       </td>
@@ -446,7 +448,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                           <span>{scopeLabel}</span>
                         </div>
                         {!isAllProjects && assignedWebsites.length > 0 && (
-                          <div className="text-[10px] text-slate-400 truncate max-w-[200px]">{assignedWebsites.map(s => s.name).join(', ')}</div>
+                          <div className="text-[11px] text-slate-400 truncate max-w-[200px]">{assignedWebsites.map(s => s.name).join(', ')}</div>
                         )}
                       </td>
                       <td className={`${td} hidden sm:table-cell whitespace-nowrap`}>
@@ -454,23 +456,23 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                           <span className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-emerald-500' : 'bg-slate-400'}`} />
                           {active ? 'Active' : 'Inactive'}
                         </span>
-                        <div className="text-[10px] text-slate-400 mt-0.5">{user.lastLoginAt ? `Last login ${lastLogin}` : lastLogin}</div>
+                        <div className="text-[11px] text-slate-400 mt-0.5">{user.lastLoginAt ? `Last login ${lastLogin}` : lastLogin}</div>
                       </td>
                       <td className={`${td} text-right whitespace-nowrap`}>
                         <div className="flex items-center justify-end gap-0.5">
-                          {!admin && user.id === storage.getAuthUser()?.id && (
+                          {!admin && isMe && (
                             <button onClick={() => handleOpenEditModal(user)} className="p-1.5 hover:bg-slate-100 rounded-lg transition" title="Edit my profile" aria-label="Edit my profile">
                               <Edit2 className="w-4 h-4 text-[#101ec5]" />
                             </button>
                           )}
                           {admin && <>
-                          <button onClick={() => handleToggleStatus(user)} className="p-1.5 rounded-lg hover:bg-slate-100 transition" title={active ? 'Deactivate user' : 'Activate user'} aria-label={active ? 'Deactivate user' : 'Activate user'}>
+                          <button onClick={() => handleToggleStatus(user)} disabled={isMe && active} className="p-1.5 rounded-lg hover:bg-slate-100 transition disabled:opacity-25 disabled:hover:bg-transparent" title={isMe && active ? 'You cannot deactivate your own account' : active ? 'Deactivate user' : 'Activate user'} aria-label={active ? `Deactivate ${user.name}` : `Activate ${user.name}`}>
                             <Power className={`w-4 h-4 ${active ? 'text-emerald-600' : 'text-slate-400'}`} />
                           </button>
-                          <button onClick={() => handleOpenEditModal(user)} className="p-1.5 hover:bg-slate-100 rounded-lg transition" title="Edit user" aria-label="Edit user">
+                          <button onClick={() => handleOpenEditModal(user)} className="p-1.5 hover:bg-slate-100 rounded-lg transition" title="Edit user" aria-label={`Edit ${user.name}`}>
                             <Edit2 className="w-4 h-4 text-[#101ec5]" />
                           </button>
-                          <button onClick={() => setDeleteConfirmUser(user)} disabled={users.length <= 1} className="p-1.5 hover:bg-rose-50 rounded-lg transition disabled:opacity-25 disabled:hover:bg-transparent" title={users.length <= 1 ? 'You cannot delete the only user' : 'Delete user'} aria-label="Delete user">
+                          <button onClick={() => setDeleteConfirmUser(user)} disabled={users.length <= 1 || isMe} className="p-1.5 hover:bg-rose-50 rounded-lg transition disabled:opacity-25 disabled:hover:bg-transparent" title={users.length <= 1 ? 'You cannot delete the only user' : isMe ? 'You cannot delete your own account' : 'Delete user'} aria-label={`Delete ${user.name}`}>
                             <Trash2 className="w-4 h-4 text-rose-500" />
                           </button>
                           </>}
@@ -487,17 +489,16 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
 
       {/* CREATE / EDIT ADMIN MODAL */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
+        <Modal onClose={() => setIsModalOpen(false)} closeOnBackdrop={false} showCloseButton={false} labelledBy="user-form-title" layout="custom" className="bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-lg">
             
             {/* Modal Header */}
             <div className="p-5 bg-slate-900 text-white flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-teal-500 rounded-xl text-white shadow-xs">
+                <div className="p-2 bg-blue-500 rounded-xl text-white shadow-xs">
                   {editingUserId ? <Edit2 className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-white">
+                  <h3 id="user-form-title" className="text-base font-bold text-white">
                     {editingUserId ? 'Edit User' : 'Add New User'}
                   </h3>
                   <p className="text-xs text-slate-300">
@@ -506,7 +507,10 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setIsModalOpen(false)}
+                aria-label="Close"
+                title="Close"
                 className="p-1.5 text-slate-400 hover:text-white rounded-lg transition"
               >
                 <X className="w-5 h-5" />
@@ -514,7 +518,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
             </div>
 
             {/* Modal Body */}
-            <form onSubmit={handleSaveUser} className="p-6 space-y-4 max-h-[82vh] overflow-y-auto">
+            <form onSubmit={handleSaveUser} className="p-6 space-y-4 flex-1 min-h-0 overflow-y-auto">
               
               {/* Full Name */}
               <div>
@@ -528,11 +532,11 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                   value={formData.name}
                   onChange={e => setFormData({ ...formData, name: e.target.value })}
                   className={`w-full px-3.5 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:bg-white focus:outline-none ${
-                    formErrors.name ? 'border-rose-400' : 'border-slate-300 focus:border-teal-500'
+                    formErrors.name ? 'border-rose-400' : 'border-slate-300 focus:border-blue-500'
                   }`}
                 />
                 {formErrors.name && (
-                  <p className="text-[11px] text-rose-600 mt-0.5">{formErrors.name}</p>
+                  <p className="text-[12px] text-rose-600 mt-0.5">{formErrors.name}</p>
                 )}
               </div>
 
@@ -548,28 +552,29 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                   value={formData.email}
                   onChange={e => setFormData({ ...formData, email: e.target.value })}
                   className={`w-full px-3.5 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:bg-white focus:outline-none font-mono ${
-                    formErrors.email ? 'border-rose-400' : 'border-slate-300 focus:border-teal-500'
+                    formErrors.email ? 'border-rose-400' : 'border-slate-300 focus:border-blue-500'
                   }`}
                 />
                 {formErrors.email && (
-                  <p className="text-[11px] text-rose-600 mt-0.5">{formErrors.email}</p>
+                  <p className="text-[12px] text-rose-600 mt-0.5">{formErrors.email}</p>
                 )}
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  {editingUserId ? 'New password (leave blank to keep current)' : 'Password'}
+                <label htmlFor="user-password" className="block text-xs font-bold text-slate-700 mb-1">
+                  {editingUserId ? 'New password (leave blank to keep current)' : <>Password <span className="text-rose-500">*</span></>}
                 </label>
                 <input
+                  id="user-password"
                   type="password"
                   autoComplete="new-password"
                   placeholder={editingUserId ? '••••••••' : 'At least 8 characters'}
                   value={formData.password}
                   onChange={e => setFormData({ ...formData, password: e.target.value })}
-                  className={`w-full px-3.5 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:bg-white focus:border-teal-500 focus:outline-none ${formErrors.password ? 'border-rose-400' : 'border-slate-300'}`}
+                  className={`w-full px-3.5 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none ${formErrors.password ? 'border-rose-400' : 'border-slate-300'}`}
                 />
-                {formErrors.password && <p className="text-[11px] text-rose-600 mt-1 font-semibold">{formErrors.password}</p>}
-                {formErrors.form && <p className="text-[11px] text-rose-600 mt-1 font-semibold">{formErrors.form}</p>}
+                {formErrors.password && <p className="text-[12px] text-rose-600 mt-1 font-semibold">{formErrors.password}</p>}
+                {formErrors.form && <p className="text-[12px] text-rose-600 mt-1 font-semibold">{formErrors.form}</p>}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -583,7 +588,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                     placeholder="e.g. Technical SEO Lead"
                     value={formData.title}
                     onChange={e => setFormData({ ...formData, title: e.target.value })}
-                    className="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:bg-white focus:border-teal-500 focus:outline-none"
+                    className="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
 
@@ -595,7 +600,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                   <select
                     value={formData.status}
                     onChange={e => setFormData({ ...formData, status: e.target.value as UserStatus })}
-                    className="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:bg-white focus:border-teal-500 focus:outline-none font-semibold cursor-pointer"
+                    className="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none font-semibold cursor-pointer"
                   >
                     <option value="active">Active</option>
                     <option value="inactive">Inactive</option>
@@ -607,7 +612,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
               <div className="pt-2 border-t border-slate-100">
                 <label className="block text-xs font-bold text-slate-800 mb-2">Access level</label>
                 {editingUserId === storage.getAuthUser()?.id && (
-                  <p className="text-[11px] text-slate-500 mb-2">You cannot lower your own access level. Another administrator can.</p>
+                  <p className="text-[12px] text-slate-500 mb-2">You cannot lower your own access level. Another administrator can.</p>
                 )}
                 <div className="grid sm:grid-cols-2 gap-2">
                   {ACCESS_LEVELS.map(l => (
@@ -621,7 +626,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                       />
                       <span className="min-w-0">
                         <span className="block text-xs font-bold text-slate-900">{l.label}</span>
-                        <span className="block text-[11px] text-slate-500 leading-snug">{l.desc}</span>
+                        <span className="block text-[12px] text-slate-500 leading-snug">{l.desc}</span>
                       </span>
                     </label>
                   ))}
@@ -640,12 +645,12 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                         />
                         <span className="min-w-0">
                           <span className="block text-xs font-semibold text-slate-800">{p.label}</span>
-                          <span className="block text-[11px] text-slate-500 leading-snug">{p.desc}</span>
+                          <span className="block text-[12px] text-slate-500 leading-snug">{p.desc}</span>
                         </span>
                       </label>
                     );
                   })}
-                  <div className="px-3 py-2 text-[11px] text-slate-500 bg-slate-50 rounded-b-xl">
+                  <div className="px-3 py-2 text-[12px] text-slate-500 bg-slate-50 rounded-b-xl">
                     {formData.role === 'admin'
                       ? 'Administrators with access to all projects also manage users, app updates, Google credentials and the scheduler.'
                       : formData.role === 'custom'
@@ -666,7 +671,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                   <label
                     className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition ${
                       formData.scopeType === 'all'
-                        ? 'bg-teal-50/50 border-teal-300 ring-1 ring-teal-200'
+                        ? 'bg-blue-50/50 border-blue-300 ring-1 ring-blue-200'
                         : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
@@ -675,14 +680,14 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                       name="scopeType"
                       checked={formData.scopeType === 'all'}
                       onChange={() => setFormData({ ...formData, scopeType: 'all' })}
-                      className="mt-0.5 text-teal-600 focus:ring-teal-500"
+                      className="mt-0.5 text-blue-600 focus:ring-blue-500"
                     />
                     <div>
                       <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                        <Globe className="w-3.5 h-3.5 text-teal-600" />
+                        <Globe className="w-3.5 h-3.5 text-blue-600" />
                         <span>All Projects (Default)</span>
                       </div>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
+                      <p className="text-[12px] text-slate-500 mt-0.5">
                         This user has full access to all current ({websites.length}) and future projects.
                       </p>
                     </div>
@@ -692,7 +697,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                   <label
                     className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition ${
                       formData.scopeType === 'custom'
-                        ? 'bg-teal-50/50 border-teal-300 ring-1 ring-teal-200'
+                        ? 'bg-blue-50/50 border-blue-300 ring-1 ring-blue-200'
                         : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
@@ -701,14 +706,14 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                       name="scopeType"
                       checked={formData.scopeType === 'custom'}
                       onChange={() => setFormData({ ...formData, scopeType: 'custom' })}
-                      className="mt-0.5 text-teal-600 focus:ring-teal-500"
+                      className="mt-0.5 text-blue-600 focus:ring-blue-500"
                     />
                     <div>
                       <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                         <FolderKanban className="w-3.5 h-3.5 text-slate-700" />
                         <span>Specific Projects (1 or Multiple)</span>
                       </div>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
+                      <p className="text-[12px] text-slate-500 mt-0.5">
                         Restrict this user's access only to selected client projects.
                       </p>
                     </div>
@@ -718,13 +723,13 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                 {/* Specific Projects Checkbox List */}
                 {formData.scopeType === 'custom' && (
                   <div className="mt-3 p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2 max-h-48 overflow-y-auto">
-                    <div className="flex items-center justify-between pb-1.5 border-b border-slate-200 text-[11px]">
+                    <div className="flex items-center justify-between pb-1.5 border-b border-slate-200 text-[12px]">
                       <span className="font-bold text-slate-700">Select Accessible Projects:</span>
                       <div className="flex gap-2">
                         <button
                           type="button"
                           onClick={() => setFormData({ ...formData, selectedProjectIds: websites.map(w => w.id) })}
-                          className="font-semibold text-teal-700 hover:underline"
+                          className="font-semibold text-blue-700 hover:underline"
                         >
                           Select All
                         </button>
@@ -750,16 +755,16 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                             type="checkbox"
                             checked={isSelected}
                             onChange={() => handleToggleProjectCheckbox(site.id)}
-                            className="rounded text-teal-600 focus:ring-teal-500"
+                            className="rounded text-blue-600 focus:ring-blue-500"
                           />
                           <span className="font-medium text-slate-800">{site.name}</span>
-                          <span className="text-[11px] text-slate-400 font-mono">({site.domain})</span>
+                          <span className="text-[12px] text-slate-400 font-mono">({site.domain})</span>
                         </label>
                       );
                     })}
 
                     {formErrors.projects && (
-                      <p className="text-[11px] text-rose-600 pt-1 font-semibold">{formErrors.projects}</p>
+                      <p className="text-[12px] text-rose-600 pt-1 font-semibold">{formErrors.projects}</p>
                     )}
                   </div>
                 )}
@@ -777,28 +782,25 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                 <button
                   type="submit"
                   disabled={isSaving}
-                  className="disabled:opacity-60 px-5 py-2 bg-teal-600 hover:bg-teal-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-all"
+                  className="disabled:opacity-60 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 shadow-xs transition-all"
                 >
                   <Check className="w-3.5 h-3.5" />
                   <span>{editingUserId ? 'Save Changes' : 'Create User'}</span>
                 </button>
               </div>
             </form>
-
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* DELETE CONFIRMATION MODAL */}
       {deleteConfirmUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md shadow-2xl p-6 space-y-4 animate-in zoom-in-95 duration-150">
+        <Modal onClose={() => setDeleteConfirmUser(null)} labelledBy="delete-user-title" className="bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-md" bodyClassName="p-6 space-y-4">
             <div className="w-12 h-12 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
               <Trash2 className="w-6 h-6" />
             </div>
 
             <div className="text-center space-y-1.5">
-              <h3 className="text-base font-bold text-slate-900">Delete User Account</h3>
+              <h3 id="delete-user-title" className="text-base font-bold text-slate-900">Delete User Account</h3>
               <p className="text-xs text-slate-600">
                 Are you sure you want to permanently delete the account for{' '}
                 <strong className="text-slate-900">{deleteConfirmUser.name}</strong> ({deleteConfirmUser.email})?
@@ -808,6 +810,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
             <div className="flex items-center justify-center gap-2 pt-2">
               <button
                 type="button"
+                data-autofocus
                 onClick={() => setDeleteConfirmUser(null)}
                 className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl transition"
               >
@@ -821,8 +824,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                 Delete User
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
     </div>

@@ -131,5 +131,10 @@ function pagespeed_test(string $key): void
         json_out(['success' => true, 'message' => 'Key works: Chrome UX Report answered. Make sure the PageSpeed Insights API is enabled on the same project too.']);
     }
     $msg = is_array($j) ? (string) ($j['error']['message'] ?? '') : '';
-    json_out(['success' => false, 'message' => 'Google answered HTTP ' . $st . ($msg !== '' ? ': ' . $msg : '') . (stripos($msg, 'not been used') !== false || stripos($msg, 'disabled') !== false ? ' Enable the Chrome UX Report API in Cloud Console.' : '')]);
+    if ($st === 0) {
+        json_out(['success' => false, 'message' => 'Could not reach Google from this server. Check the server\'s internet connection and try again.']);
+    }
+    $hint = stripos($msg, 'not been used') !== false || stripos($msg, 'disabled') !== false ? ' Enable the Chrome UX Report API in Cloud Console.' : '';
+    $lead = in_array($st, [400, 401, 403], true) ? 'Google rejected this key' : 'Google could not check the key right now (error ' . $st . ')';
+    json_out(['success' => false, 'message' => $lead . ($msg !== '' ? ': ' . rtrim($msg, '.') . '.' : '.') . $hint]);
 }

@@ -35,7 +35,7 @@ export const ChangeCell: React.FC<{
   return (
     <div className="text-right whitespace-nowrap leading-tight">
       <div className="font-mono font-bold text-slate-900">{prefix}{fmt(cur, d)}{suffix}</div>
-      <div className="text-[10px] font-mono mt-0.5">
+      <div className="text-[11px] font-mono mt-0.5">
         <span className="text-slate-400">{prefix}{fmt(prev, d)}{suffix} → </span>
         <span className={`font-semibold ${tone(diff, higherIsBetter)}`}>{showPct && prev ? signed(pct, 1, '%') : signed(diff, d, suffix)}</span>
       </div>
@@ -52,7 +52,7 @@ export const PositionCell: React.FC<{ cur: number; prev?: number | null }> = ({ 
     <div className="text-right whitespace-nowrap leading-tight">
       <div className="font-mono font-bold text-slate-900">{fmt(cur, 1)}</div>
       {has && (
-        <div className="text-[10px] font-mono mt-0.5">
+        <div className="text-[11px] font-mono mt-0.5">
           <span className="text-slate-400">was {fmt(prev as number, 1)} </span>
           <span className={`font-semibold ${gain === 0 ? 'text-slate-500' : gain > 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
             {gain === 0 ? '=' : gain > 0 ? `▲${fmt(gain, 1)}` : `▼${fmt(Math.abs(gain), 1)}`}
@@ -67,9 +67,9 @@ export const PositionCell: React.FC<{ cur: number; prev?: number | null }> = ({ 
 export const StackCell: React.FC<{ main: React.ReactNode; sub?: React.ReactNode; className?: string }> = ({ main, sub, className = '' }) => (
   <div className={`text-right whitespace-nowrap leading-tight ${className}`}>
     <div className="font-mono font-bold text-slate-900">{main}</div>
-    {sub !== undefined && sub !== null && sub !== '' && <div className="text-[10px] text-slate-500 font-mono mt-0.5">{sub}</div>}
+    {sub !== undefined && sub !== null && sub !== '' && <div className="text-[11px] text-slate-500 font-mono mt-0.5">{sub}</div>}
   </div>
 );
 
-export const th = 'px-3 py-2.5 text-[10px] uppercase font-bold text-slate-500 tracking-wider whitespace-nowrap';
+export const th = 'px-3 py-2.5 text-[11px] uppercase font-bold text-slate-500 tracking-wider whitespace-nowrap';
 export const td = 'px-3 py-2.5 align-middle';

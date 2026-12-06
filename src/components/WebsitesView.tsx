@@ -18,6 +18,7 @@ import { hasBusiness } from '../services/businessAi';
 import { storage } from '../services/storage';
 import { googleApi } from '../services/google';
 import { ALL_TIMEZONES } from '../data/geoConstants';
+import { Modal } from './ui/Modal';
 
 /**
  * Normalises user input to a bare host name: strips scheme, sc-domain:, credentials, path, query, port and a leading
@@ -203,7 +204,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap pt-2 border-t border-slate-100">
-          {!canProjects && <p className="text-[11px] text-slate-500">View only: your access level cannot add, edit or delete projects.</p>}
+          {!canProjects && <p className="text-[12px] text-slate-500">View only: your access level cannot add, edit or delete projects.</p>}
           {canProjects && <button
             onClick={() => {
               setEditingSite(null);
@@ -280,8 +281,8 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                       <div className="flex items-center gap-2">
                         <h3 className="text-sm font-bold text-slate-900 truncate">{site.name}</h3>
                         {isActive && (
-                          <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200 font-bold tracking-wider uppercase shrink-0">
-                            Active
+                          <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200 font-bold tracking-wider uppercase">
+                            Selected
                           </span>
                         )}
                       </div>
@@ -298,7 +299,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
-                    <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider ${
+                    <span title="Project status" className={`inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider ${
                       site.status === 'active'
                         ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                         : 'bg-amber-100 text-amber-800 border border-amber-200'
@@ -311,38 +312,40 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                 {/* Attributes Grid */}
                 <div className="grid grid-cols-3 gap-2.5 text-xs pt-2 border-t border-slate-100">
                   <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
-                    <div className="text-[10px] text-slate-500 uppercase font-bold">Tracked Keywords</div>
-                    <div className="font-bold text-slate-900 mt-0.5">{kwCount} Keywords</div>
+                    <div className="text-[11px] text-slate-500 uppercase font-bold">Tracked Keywords</div>
+                    <div className="font-bold text-slate-900 mt-0.5">{kwCount} {kwCount === 1 ? 'keyword' : 'keywords'}</div>
                   </div>
                   <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
-                    <div className="text-[10px] text-slate-500 uppercase font-bold">Sessions & Clicks</div>
+                    <div className="text-[11px] text-slate-500 uppercase font-bold" title="Totals of all GA4 sessions and Search Console clicks synced for this project">Sessions & Clicks (all data)</div>
                     <div className="font-bold text-blue-700 mt-0.5 font-mono">
                       {sessions > 0 ? sessions.toLocaleString() : "0"} / {clicks > 0 ? clicks.toLocaleString() : "0"}
                     </div>
                   </div>
                   <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
-                    <div className="text-[10px] text-slate-500 uppercase font-bold flex items-center gap-1">
+                    <div className="text-[11px] text-slate-500 uppercase font-bold flex items-center gap-1">
                       <Clock className="w-3 h-3 text-blue-600" />
                       Timezone
                     </div>
-                    <div className="font-bold text-slate-900 mt-0.5 truncate" title={site.timezone}>
-                      {site.timezone}
+                    <div className="font-bold text-slate-900 mt-0.5 truncate" title={site.timezone || `Workspace default (${globalSettings.timezone || 'Asia/Kolkata'})`}>
+                      {site.timezone || globalSettings.timezone || 'Asia/Kolkata'}
                     </div>
+                    {!site.timezone && <div className="text-[11px] text-slate-500">Workspace default</div>}
                   </div>
                 </div>
 
                 {/* Brand Terms Tags (Phrase Match) */}
                 <div className="space-y-1.5">
-                  <div className="text-[11px] text-slate-500 font-bold flex items-center gap-1">
+                  <div className="text-[12px] text-slate-500 font-bold flex items-center gap-1">
                     <Tag className="w-3 h-3 text-slate-400" />
                     <span>Brand Keywords (Phrase Match):</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {(site.brandTerms || []).map((b, idx) => (
-                      <span key={idx} className="text-[10px] px-2.5 py-0.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-mono font-semibold">
+                      <span key={idx} className="text-[11px] px-2.5 py-0.5 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-mono font-semibold">
                         "{b}"
                       </span>
                     ))}
+                    {!(site.brandTerms || []).length && <span className="text-xs text-slate-500">None set. Add them with Edit so brand and non-brand searches can be told apart.</span>}
                   </div>
                 </div>
 
@@ -350,17 +353,17 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   const ga = gaConns[site.id];
                   const gsc = gscConns[site.id];
                   const pill = (label: string, c?: { status?: string; lastSyncedAt?: string | null }, ok?: boolean) => (
-                    <span className={`whitespace-nowrap shrink-0 inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-bold border ${ok ? (c?.status === 'error' ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200') : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
+                    <span className={`whitespace-nowrap shrink-0 inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-bold border ${ok ? (c?.status === 'error' ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200') : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
                       <span className={`w-1.5 h-1.5 rounded-full ${ok ? (c?.status === 'error' ? 'bg-rose-500' : 'bg-emerald-500') : 'bg-slate-400'}`} />
                       {label}{ok ? (c?.status === 'error' ? ' · error' : '') : ' · not linked'}
                     </span>
                   );
                   return (
-                    <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                    <div className="flex items-center gap-1.5 flex-wrap text-[12px]">
                       {pill('Search Console', gsc, !!gsc?.siteUrl)}
                       {pill('GA4', ga, !!ga?.propertyId)}
                       {onOpenConnections && (!gsc?.siteUrl || !ga?.propertyId) && (
-                        <button onClick={() => { onSelectWebsite(site.id); onOpenConnections(site.id); }} className="text-[11px] font-bold text-blue-700 hover:underline ml-1">
+                        <button onClick={() => { onSelectWebsite(site.id); onOpenConnections(site.id); }} className="text-[12px] font-bold text-blue-700 hover:underline ml-1">
                           Connect →
                         </button>
                       )}
@@ -394,6 +397,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                       onClick={() => setSiteToDelete(site)}
                       className="p-2 text-slate-400 hover:text-rose-600 hover:bg-slate-100 rounded-xl transition-colors"
                       title="Delete project"
+                      aria-label={`Delete project ${site.name}`}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -408,9 +412,8 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
 
       {/* Delete Confirmation Modal */}
       {siteToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
-            <h3 className="text-sm font-bold text-rose-700 uppercase tracking-wider flex items-center gap-2">
+        <Modal onClose={() => setSiteToDelete(null)} labelledBy="delete-site-title" className="bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-md" bodyClassName="p-6 space-y-4">
+            <h3 id="delete-site-title" className="text-sm font-bold text-rose-700 uppercase tracking-wider flex items-center gap-2">
               <Trash2 className="w-4 h-4" />
               Delete Monitored Project?
             </h3>
@@ -420,6 +423,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
             <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
               <button
                 type="button"
+                data-autofocus
                 onClick={() => setSiteToDelete(null)}
                 className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors"
               >
@@ -433,15 +437,13 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                 Delete Project
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* Add / Edit Modal */}
       {(showAddModal || editingSite) && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
-            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+        <Modal onClose={() => { setShowAddModal(false); setEditingSite(null); }} closeOnBackdrop={false} labelledBy="website-form-title" className="bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-2xl" bodyClassName="p-6 space-y-4">
+            <h3 id="website-form-title" className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2 pr-8">
               <Globe className="w-4 h-4 text-blue-600" />
               {editingSite ? 'Edit website' : 'Add a website'}
             </h3>
@@ -460,7 +462,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   className={`w-full px-3 py-2.5 bg-slate-50 border rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none ${nameError ? 'border-rose-400' : 'border-slate-300'}`}
                   required
                 />
-                {nameError && <p id="website-name-error" role="alert" className="text-[11px] text-rose-600 mt-1 font-medium">{nameError}</p>}
+                {nameError && <p id="website-name-error" role="alert" className="text-[12px] text-rose-600 mt-1 font-medium">{nameError}</p>}
               </div>
 
               <div>
@@ -476,15 +478,16 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   className={`w-full px-3 py-2.5 bg-slate-50 border rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none font-mono ${domainError ? 'border-rose-400' : 'border-slate-300'}`}
                   required
                 />
-                {domainError && <p id="website-domain-error" role="alert" className="text-[11px] text-rose-600 mt-1 font-medium">{domainError}</p>}
+                {domainError && <p id="website-domain-error" role="alert" className="text-[12px] text-rose-600 mt-1 font-medium">{domainError}</p>}
               </div>
 
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block text-slate-700 font-bold">Project Timezone (Priority 1)</label>
-                  <span className="text-[10px] text-blue-700 font-bold">Overrides Global System Timezone</span>
+                  <label htmlFor="website-timezone" className="block text-slate-700 font-bold">Project Timezone</label>
+                  <span className="text-[11px] text-blue-700 font-bold">Overrides Global System Timezone</span>
                 </div>
                 <select
+                  id="website-timezone"
                   value={timezone}
                   onChange={e => setTimezone(e.target.value)}
                   className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-700 font-semibold focus:border-blue-500 focus:outline-none"
@@ -499,30 +502,31 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                     </optgroup>
                   ))}
                 </select>
-                <p className="text-[10px] text-slate-500 mt-1">
+                <p className="text-[11px] text-slate-500 mt-1">
                   Used for report dates and month boundaries for this project.
                 </p>
               </div>
 
               <div>
-                <label className="block text-slate-700 font-bold mb-1">
+                <label htmlFor="website-brand-terms" className="block text-slate-700 font-bold mb-1">
                   Brand Keywords (Phrase Match)
                 </label>
                 <input
+                  id="website-brand-terms"
                   type="text"
                   placeholder="e.g. acme, acme saas, acme tool"
                   value={brandTerms}
                   onChange={e => setBrandTerms(e.target.value)}
                   className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                 />
-                <span className="text-[10px] text-slate-500 mt-1 block leading-relaxed">
+                <span className="text-[11px] text-slate-500 mt-1 block leading-relaxed">
                   Enter comma-separated brand terms. These will be evaluated as <strong>phrase match</strong> against search queries to distinguish brand traffic from non-brand discovery.
                 </span>
               </div>
 
               <BusinessProfileEditor value={business} onChange={setBusiness} name={name} domain={normalizeDomainInput(domain).domain || ''} websiteId={editingSite?.id} />
 
-              <div className="p-3.5 bg-blue-50/60 border border-blue-100 rounded-xl text-[11px] text-slate-600 leading-relaxed flex gap-2">
+              <div className="p-3.5 bg-blue-50/60 border border-blue-100 rounded-xl text-[12px] text-slate-600 leading-relaxed flex gap-2">
                 <Mail className="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5" />
                 <span>
                   GA4 &amp; Search Console use the workspace Google connection
@@ -550,8 +554,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </Modal>
       )}
 
     </div>

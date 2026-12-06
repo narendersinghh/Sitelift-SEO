@@ -6,7 +6,7 @@ const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { day: 
 /** Says whether a Google sign-in will stop working (7-day "Testing" limit) or already has. */
 export const OAuthHealthNote: React.FC<{ health?: OAuthHealth; className?: string }> = ({ health, className = '' }) => {
   if (!health) return null;
-  const box = `rounded-xl border px-3 py-2 text-[11px] leading-relaxed ${className}`;
+  const box = `rounded-xl border px-3 py-2 text-[12px] leading-relaxed ${className}`;
   if (health.needsReauth) {
     return (
       <div className={`${box} bg-rose-50 border-rose-200 text-rose-800`}>

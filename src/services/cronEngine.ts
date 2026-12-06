@@ -114,7 +114,7 @@ export async function runCronJobs(
       message: aborted
         ? abortMessage || 'Automation stopped: your session ended.'
         : tasksRun.length || skipped.length
-          ? `Automation finished: ${tasksRun.length} task(s) run${errors.length ? `, ${errors.length} failed` : ''}${skipped.length ? `, ${skipped.length} skipped` : ''}.`
+          ? `Automation finished: ${tasksRun.length} ${tasksRun.length === 1 ? 'task' : 'tasks'} run${errors.length ? `, ${errors.length} failed` : ''}${skipped.length ? `, ${skipped.length} skipped` : ''}.`
           : 'Everything is up to date. Nothing was due.',
       tasksRun,
       skipped,

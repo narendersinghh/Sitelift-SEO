@@ -359,7 +359,7 @@ export const ErrorLogView: React.FC<Props> = ({ onCounts }) => {
                                 {sourcePill}
                                 {statusPill}
                               </span>
-                              <span className="text-[10px] text-slate-500 whitespace-nowrap">
+                              <span className="text-[11px] text-slate-500 whitespace-nowrap">
                                 {e.count}x · {relativeTime(e.lastSeen)}
                               </span>
                             </span>
@@ -378,7 +378,7 @@ export const ErrorLogView: React.FC<Props> = ({ onCounts }) => {
                     {open && (
                       <tr id={`err-detail-${e.id}`} className={isSel ? 'bg-blue-50/60' : 'bg-slate-50/60'}>
                         <td colSpan={6} className="max-w-0 px-3 sm:pl-[52px] pb-4 pt-1">
-                          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-[11px] mb-3">
+                          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-[12px] mb-3">
                             {[
                               ['URL / route', e.url],
                               ['User', e.userName || (e.userId ? e.userId : '')],
@@ -400,11 +400,11 @@ export const ErrorLogView: React.FC<Props> = ({ onCounts }) => {
                               ))}
                           </dl>
                           {e.detail ? (
-                            <pre className="text-[11px] leading-relaxed bg-white border border-slate-200 rounded-xl p-3 max-h-72 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] text-slate-700 font-mono">
+                            <pre className="text-[12px] leading-relaxed bg-white border border-slate-200 rounded-xl p-3 max-h-72 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] text-slate-700 font-mono">
                               {e.detail}
                             </pre>
                           ) : (
-                            <p className="text-[11px] text-slate-400">No stack trace or extra detail was recorded.</p>
+                            <p className="text-[12px] text-slate-400">No stack trace or extra detail was recorded.</p>
                           )}
                         </td>
                       </tr>
@@ -416,7 +416,7 @@ export const ErrorLogView: React.FC<Props> = ({ onCounts }) => {
           </tbody>
         </table>
         {items.length > PAGE && (
-          <div className="px-4 py-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+          <div className="px-4 py-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[12px] text-slate-500">
             <span>
               {page * PAGE + 1} to {Math.min(items.length, (page + 1) * PAGE)} of {items.length}
             </span>

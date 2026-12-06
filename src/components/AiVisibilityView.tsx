@@ -121,7 +121,7 @@ const shortKey = (key: string) => {
 /* ---------- small building blocks ---------- */
 
 const Pill: React.FC<{ children: React.ReactNode; className?: string; title?: string }> = ({ children, className = '', title }) => (
-  <span title={title} className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold border ${className}`}>
+  <span title={title} className={`inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold border ${className}`}>
     {children}
   </span>
 );
@@ -143,12 +143,12 @@ const DeltaPill: React.FC<{ pct: number | null; label?: string }> = ({ pct, labe
 
 const Kpi: React.FC<{ label: string; value: React.ReactNode; sub?: React.ReactNode; pill?: React.ReactNode }> = ({ label, value, sub, pill }) => (
   <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 min-w-0">
-    <div className="text-[10px] uppercase font-bold text-slate-500 tracking-wider truncate">{label}</div>
+    <div className="text-[11px] uppercase font-bold text-slate-500 tracking-wider truncate">{label}</div>
     <div className="mt-1 flex items-center gap-2 flex-wrap">
       <span className="text-2xl font-extrabold text-slate-900 font-mono leading-none">{value}</span>
       {pill}
     </div>
-    {sub && <div className="text-[11px] text-slate-500 mt-1.5 leading-snug">{sub}</div>}
+    {sub && <div className="text-[12px] text-slate-500 mt-1.5 leading-snug">{sub}</div>}
   </div>
 );
 
@@ -230,7 +230,7 @@ const MiniBars: React.FC<{ data: { date: string; value: number }[]; label: strin
           );
         })}
       </svg>
-      <figcaption className="flex justify-between gap-2 text-[10px] text-slate-400 font-mono mt-1">
+      <figcaption className="flex justify-between gap-2 text-[11px] text-slate-400 font-mono mt-1">
         <span>{fmtDay(data[0].date)}</span>
         <span className="truncate">peak {fmt(peak)} {unit}/day</span>
         <span>{fmtDay(data[data.length - 1].date)}</span>
@@ -278,7 +278,7 @@ const Breakdown: React.FC<{ data: GscAiImport }> = ({ data }) => {
                       <span className="h-1 w-16 sm:w-24 rounded-full bg-slate-100 overflow-hidden shrink-0">
                         <span className="block h-full bg-[#101ec5]" style={{ width: `${Math.min(100, Math.max(share > 0 ? 2 : 0, share))}%` }} />
                       </span>
-                      <span className="text-[10px] text-slate-500 font-mono whitespace-nowrap">
+                      <span className="text-[11px] text-slate-500 font-mono whitespace-nowrap">
                         {fmt(share, 1)}%<span className="sm:hidden"> · {compact(r.impressions)} impr.</span>
                       </span>
                     </div>
@@ -292,7 +292,7 @@ const Breakdown: React.FC<{ data: GscAiImport }> = ({ data }) => {
           </tbody>
         </table>
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-slate-500">
         <span>
           {shown.length < all ? `Top ${fmt(shown.length)} of ${fmt(all)} by clicks.` : `All ${fmt(all)} ${all === 1 ? 'row' : 'rows'}.`} Bar: share of {byClicks ? 'clicks' : 'impressions'}
           {data.totalRows ? ` (of the top ${fmt(data.rows.length)} kept)` : ''}.
@@ -331,7 +331,7 @@ const ImportSummary: React.FC<{ files: AiImportFileReport[]; kept: GscAiDimensio
           {saved
             ? `Imported ${read.length} ${read.length === 1 ? 'file' : 'files'}${skipped.length ? `, skipped ${skipped.length}` : ''}.`
             : 'Nothing was imported: no file had Generative AI report data.'}
-          {oneZip && <span className="block font-normal text-[11px] text-slate-600 break-all">From {oneZip}</span>}
+          {oneZip && <span className="block font-normal text-[12px] text-slate-600 break-all">From {oneZip}</span>}
         </p>
         <button type="button" onClick={onClose} aria-label="Close the import summary" className="p-0.5 rounded-md text-slate-500 hover:bg-white/70 shrink-0">
           <X className="w-3.5 h-3.5" />
@@ -351,7 +351,7 @@ const ImportSummary: React.FC<{ files: AiImportFileReport[]; kept: GscAiDimensio
               )}
             </div>
             {((f.zip && !oneZip) || f.reason || f.note || f.totalRows) && (
-              <div className="text-[11px] text-slate-500 leading-snug break-words">
+              <div className="text-[12px] text-slate-500 leading-snug break-words">
                 {[!oneZip && f.zip && `from ${f.zip}`, f.reason, f.note, f.totalRows && `top ${fmt(f.rows ?? 0)} of ${fmt(f.totalRows)} rows kept`].filter(Boolean).join(' · ')}
               </div>
             )}
@@ -359,12 +359,12 @@ const ImportSummary: React.FC<{ files: AiImportFileReport[]; kept: GscAiDimensio
         ))}
       </ul>
       {saved && kept.length > 0 && (
-        <p className="text-[11px] text-slate-600 pl-6">
+        <p className="text-[12px] text-slate-600 pl-6">
           Kept from the earlier import because it covers the same dates: {kept.map(d => AI_DIMENSION_NAMES[d]).join(', ')}.
         </p>
       )}
       {saved && replacedAll && (
-        <p className="text-[11px] text-slate-600 pl-6">The earlier import covered other dates (or its dates were unknown), so it was replaced completely.</p>
+        <p className="text-[12px] text-slate-600 pl-6">The earlier import covered other dates (or its dates were unknown), so it was replaced completely.</p>
       )}
     </div>
   );
@@ -594,7 +594,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
           </div>
           {hasSynced && (
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[11px] text-slate-500 whitespace-nowrap">Last synced {timeAgo(extras?.syncedAt)}</span>
+              <span className="text-[12px] text-slate-500 whitespace-nowrap">Last synced {timeAgo(extras?.syncedAt)}</span>
               {syncButton('Refresh')}
             </div>
           )}
@@ -724,14 +724,14 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
                 </>
               ].map((step, i) => (
                 <li key={i} className="flex items-start gap-2.5">
-                  <span className="w-5 h-5 rounded-full bg-[#101ec5] text-white text-[10px] font-bold flex items-center justify-center shrink-0">{i + 1}</span>
+                  <span className="w-5 h-5 rounded-full bg-[#101ec5] text-white text-[11px] font-bold flex items-center justify-center shrink-0">{i + 1}</span>
                   <span className="pt-0.5 leading-relaxed">{step}</span>
                 </li>
               ))}
             </ol>
             <div className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/60 p-4 flex flex-col items-center justify-center text-center gap-2">
               <FileArchive className="w-6 h-6 text-slate-400" />
-              <p className="text-[11px] text-slate-500 leading-snug">Drop the zip or CSV files here</p>
+              <p className="text-[12px] text-slate-500 leading-snug">Drop the zip or CSV files here</p>
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
@@ -740,13 +740,13 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
               >
                 <Upload className="w-4 h-4" /> Choose files
               </button>
-              <p className="text-[10px] text-slate-400">.zip or .csv, up to 25 MB</p>
+              <p className="text-[11px] text-slate-400">.zip or .csv, up to 25 MB</p>
             </div>
           </div>
         ) : (
           <>
             <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+              <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-slate-500">
                 {aiFiles.map(f => (
                   <Pill key={f.dimension} className="bg-[#f5d708]/30 border-[#f5d708] text-slate-900" title={`${AI_DIMENSION_NAMES[f.dimension]}: ${fmt(f.totalRows || f.rows.length)} rows`}>
                     {f.fileName}
@@ -754,11 +754,11 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
                 ))}
                 {extras?.aiOverviewFilters && <Pill className="bg-white border-slate-300 text-slate-700">{extras.aiOverviewFilters.fileName}</Pill>}
               </div>
-              <p className="text-[11px] text-slate-500 leading-relaxed">
+              <p className="text-[12px] text-slate-500 leading-relaxed">
                 {aiRangeText ? `Covers ${aiRangeText}` : 'Date range n/a'} · imported {timeAgo(ai.importedAt)}
               </p>
               {aiFilterItems.length > 0 && (
-                <div className="flex items-start gap-1.5 text-[11px] text-slate-600">
+                <div className="flex items-start gap-1.5 text-[12px] text-slate-600">
                   <Filter className="w-3.5 h-3.5 shrink-0 mt-px text-slate-400" />
                   <span className="min-w-0 break-words">
                     <span className="font-semibold">Filters in Search Console:</span>{' '}
@@ -801,7 +801,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
             {ai.dimension === 'date' && aiView.trend.length > 0 && (
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Daily trend</span>
+                  <span className="text-[11px] uppercase font-bold text-slate-500 tracking-wider">Daily trend</span>
                   <Capsules
                     label="Chart metric"
                     options={[
@@ -824,7 +824,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
             {aiBreakdowns.length > 0 && (
               <div className="space-y-3 pt-1">
                 {aiBreakdowns.length > 0 && (
-                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                  <p className="text-[12px] text-slate-500 leading-relaxed">
                     The tables below cover the whole export{aiRangeText ? ` (${aiRangeText})` : ''}, not the period selected above.
                   </p>
                 )}
@@ -838,7 +838,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
               </div>
             )}
             {canSync && (
-              <p className="text-[11px] text-slate-500 leading-relaxed">
+              <p className="text-[12px] text-slate-500 leading-relaxed">
                 A new upload replaces the files it contains. Files you don&rsquo;t upload again are kept only when both uploads cover the same dates; otherwise the whole
                 import is replaced.
               </p>
@@ -904,7 +904,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
                 ) : (
                   <>
                     <div className="space-y-1">
-                      <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Sessions per day</span>
+                      <span className="text-[11px] uppercase font-bold text-slate-500 tracking-wider">Sessions per day</span>
                       <MiniBars label="Sessions from AI assistants" unit="sessions" data={refDaily} />
                     </div>
 
@@ -928,7 +928,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
                                     <div className="font-semibold text-slate-900 truncate max-w-[120px] sm:max-w-[220px]" title={s.source}>
                                       {s.label}
                                     </div>
-                                    <div className="text-[10px] text-slate-500 font-mono">{fmt((s.sessions / refCur.sessions) * 100, 1)}% of AI visits</div>
+                                    <div className="text-[11px] text-slate-500 font-mono">{fmt((s.sessions / refCur.sessions) * 100, 1)}% of AI visits</div>
                                   </td>
                                   <td className={td}>
                                     <ChangeCell cur={s.sessions} prev={prevBySource.get(s.label) || 0} />
@@ -965,7 +965,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
                                     <div className="font-mono text-slate-800 truncate max-w-[180px] sm:max-w-[260px]" title={p.path}>
                                       {p.path}
                                     </div>
-                                    <div className="md:hidden text-[10px] text-slate-500 truncate max-w-[180px]">
+                                    <div className="md:hidden text-[11px] text-slate-500 truncate max-w-[180px]">
                                       {p.topSource}
                                       <span className="sm:hidden"> · {fmt(p.keyEvents)} key events</span>
                                     </div>
@@ -979,7 +979,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
                               ))}
                             </tbody>
                           </table>
-                          {refCur.byPage.length > 10 && <p className="text-[11px] text-slate-500 px-4 sm:px-0 pt-2">Top 10 of {fmt(refCur.byPage.length)} landing pages.</p>}
+                          {refCur.byPage.length > 10 && <p className="text-[12px] text-slate-500 px-4 sm:px-0 pt-2">Top 10 of {fmt(refCur.byPage.length)} landing pages.</p>}
                         </div>
                       </div>
                     </div>
@@ -1017,7 +1017,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
                     <div className="bg-[#f5d708]" style={{ width: `${brandShare}%` }} />
                     <div className="bg-[#101ec5]" style={{ width: `${100 - brandShare}%` }} />
                   </div>
-                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-slate-600">
                     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                       <span className="w-2.5 h-2.5 rounded-full bg-[#f5d708] shrink-0" /> Branded <strong className="text-slate-900">{fmt(brandShare, 1)}%</strong>
                     </span>
@@ -1048,7 +1048,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
                               <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${r.dot}`} />
                               {r.label}
                             </div>
-                            <div className="sm:hidden text-[10px] text-slate-500 font-mono">{compact(r.cur.impressions)} impr.</div>
+                            <div className="sm:hidden text-[11px] text-slate-500 font-mono">{compact(r.cur.impressions)} impr.</div>
                           </td>
                           <td className={td}>
                             <ChangeCell cur={r.cur.clicks} prev={r.prev.clicks} />
@@ -1105,7 +1105,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
                         <tr key={r.type} className="hover:bg-slate-50/60">
                           <td className={td}>
                             <div className="font-semibold text-slate-900 whitespace-nowrap">{r.label}</div>
-                            <div className="sm:hidden text-[10px] text-slate-500 font-mono">{compact(r.cur.impressions)} impr.</div>
+                            <div className="sm:hidden text-[11px] text-slate-500 font-mono">{compact(r.cur.impressions)} impr.</div>
                           </td>
                           <td className={td}>
                             <ChangeCell cur={r.cur.clicks} prev={r.prev.clicks} />
@@ -1128,7 +1128,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
                   </table>
                 </div>
                 {surfacesHidden.length > 0 && (
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[12px] text-slate-500">
                     Hidden because they had no data in either period: {surfacesHidden.map(r => r.label).join(', ')}.
                   </p>
                 )}

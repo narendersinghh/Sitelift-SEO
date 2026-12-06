@@ -495,7 +495,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
             </button>
           </div>
           ) : (
-            <p className="text-[11px] text-slate-500">View only: your access level cannot change activities.</p>
+            <p className="text-[12px] text-slate-500">View only: your access level cannot change activities.</p>
           )}
 
           {/* View Toggle */}
@@ -547,12 +547,12 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 </span>
                 
                 {activePresetObj && activePreset !== 'custom' && (
-                  <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-blue-200/80 text-blue-900 border border-blue-300/60">
+                  <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-blue-200/80 text-blue-900 border border-blue-300/60">
                     {activePresetObj.label}
                   </span>
                 )}
                 {activePreset === 'custom' && (
-                  <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-teal-100 text-teal-900 border border-teal-300">
+                  <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-teal-100 text-teal-900 border border-teal-300">
                     Custom Range
                   </span>
                 )}
@@ -619,8 +619,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
 
       {/* POP-UP CALENDAR MODAL WITH AUTO-FILL PRESETS */}
       {showCalendarModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-150">
+        <Modal onClose={() => setShowCalendarModal(false)} showCloseButton={false} labelledBy="activities-range-title" layout="custom" className="bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-3xl">
             
             {/* Modal Header */}
             <div className="p-4 sm:p-5 bg-slate-900 text-white flex items-center justify-between">
@@ -629,7 +628,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                   <Calendar className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="text-base font-bold text-white flex items-center gap-2">
+                  <h2 id="activities-range-title" className="text-base font-bold text-white flex items-center gap-2">
                     <span>Select Time Period & Date Range</span>
                   </h2>
                   <p className="text-xs text-slate-300">
@@ -639,7 +638,10 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
               </div>
               
               <button
+                type="button"
                 onClick={() => setShowCalendarModal(false)}
+                aria-label="Close"
+                title="Close"
                 className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition"
               >
                 <X className="w-5 h-5" />
@@ -647,7 +649,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
             </div>
 
             {/* Modal Body: Split Layout (Auto-Fill Presets Column on Left + Interactive Calendar on Right) */}
-            <div className="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-slate-200 overflow-y-auto">
+            <div className="grid grid-cols-1 md:grid-cols-12 divide-y md:divide-y-0 md:divide-x divide-slate-200 flex-1 min-h-0 overflow-y-auto">
               
               {/* Left Column: Quick Auto-Fill Presets */}
               <div className="md:col-span-5 p-4 sm:p-5 bg-slate-50/80 space-y-3">
@@ -674,14 +676,14 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                           <div className="font-bold flex items-center gap-1.5">
                             <span>{preset.label}</span>
                             {preset.key === 'this_month' && (
-                              <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[9px] px-1.5 py-0.2 rounded font-mono font-bold uppercase ${
+                              <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-1.5 py-0.5 rounded font-mono font-bold uppercase ${
                                 isSelected ? 'bg-white/20 text-white' : 'bg-blue-100 text-blue-800'
                               }`}>
                                 Current
                               </span>
                             )}
                           </div>
-                          <div className={`text-[10px] font-normal mt-0.5 ${
+                          <div className={`text-[11px] font-normal mt-0.5 ${
                             isSelected ? 'text-blue-100' : 'text-slate-500'
                           }`}>
                             {preset.desc}
@@ -724,7 +726,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 {/* Calendar Day Grid */}
                 <div>
                   {/* Day of Week Headers */}
-                  <div className="grid grid-cols-7 text-center text-[11px] font-bold text-slate-400 mb-1">
+                  <div className="grid grid-cols-7 text-center text-[12px] font-bold text-slate-400 mb-1">
                     <span>Su</span>
                     <span>Mo</span>
                     <span>Tu</span>
@@ -773,14 +775,14 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
 
                 {/* Manual Start Date & End Date Inputs */}
                 <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
-                  <div className="text-[11px] font-bold text-slate-700 flex items-center justify-between">
+                  <div className="text-[12px] font-bold text-slate-700 flex items-center justify-between">
                     <span>Custom Date Inputs</span>
-                    <span className="text-[10px] text-slate-500 font-normal">Click days on calendar or type below</span>
+                    <span className="text-[11px] text-slate-500 font-normal">Click days on calendar or type below</span>
                   </div>
                   
                   <div className="grid grid-cols-2 gap-2 text-xs">
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-600 mb-1">Start Date</label>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Start Date</label>
                       <input
                         type="date"
                         value={tempStartDate}
@@ -793,7 +795,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                     </div>
 
                     <div>
-                      <label className="block text-[10px] font-bold text-slate-600 mb-1">End Date</label>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">End Date</label>
                       <input
                         type="date"
                         value={tempEndDate}
@@ -852,9 +854,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 </button>
               </div>
             </div>
-
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* Suggested tasks (created by automation or Generate) awaiting review */}
@@ -866,7 +866,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 <Sparkles className="w-3.5 h-3.5 text-amber-600" />
                 Suggested ({suggestedActivities.length})
               </h2>
-              {canEdit && <p className="text-[11px] text-slate-600 mt-0.5">Approve a suggestion to put it on the board, or dismiss it.</p>}
+              {canEdit && <p className="text-[12px] text-slate-600 mt-0.5">Approve a suggestion to put it on the board, or dismiss it.</p>}
             </div>
             {canEdit && (
             <button
@@ -884,13 +884,13 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
               <li key={act.id} className="p-3 bg-white border border-slate-200 rounded-xl text-xs flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className={`text-[10px] px-1.5 rounded uppercase font-bold ${act.priority === 'critical' ? 'bg-rose-100 text-rose-800' : act.priority === 'high' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{act.priority}</span>
-                    <span className="text-[10px] text-slate-500 capitalize">{act.type.replace(/_/g, ' ')}</span>
-                    <span className="text-[10px] text-slate-400 font-mono">{act.dueDate || act.month}</span>
+                    <span className={`text-[11px] px-1.5 rounded uppercase font-bold ${act.priority === 'critical' ? 'bg-rose-100 text-rose-800' : act.priority === 'high' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{act.priority}</span>
+                    <span className="text-[11px] text-slate-500 capitalize">{act.type.replace(/_/g, ' ')}</span>
+                    <span className="text-[11px] text-slate-400 font-mono">{act.dueDate || act.month}</span>
                   </div>
                   <div className="font-semibold text-slate-900 mt-0.5">{act.title}</div>
-                  {act.description && <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{act.description}</p>}
-                  {act.relatedPageUrl && <div className="text-[10px] text-blue-700 font-mono truncate mt-0.5" title={act.relatedPageUrl}>{act.relatedPageUrl}</div>}
+                  {act.description && <p className="text-[12px] text-slate-600 mt-0.5 line-clamp-2">{act.description}</p>}
+                  {act.relatedPageUrl && <div className="text-[11px] text-blue-700 font-mono truncate mt-0.5" title={act.relatedPageUrl}>{act.relatedPageUrl}</div>}
                 </div>
                 {canEdit && (
                 <div className="flex items-center gap-1 shrink-0">
@@ -898,7 +898,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                     type="button"
                     onClick={() => handleUpdateStatus(act.id, 'approved')}
                     aria-label={`Approve: ${act.title}`}
-                    className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold flex items-center gap-1 transition"
+                    className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[12px] font-bold flex items-center gap-1 transition"
                   >
                     <Check className="w-3 h-3" />
                     <span>Approve</span>
@@ -907,7 +907,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                     type="button"
                     onClick={() => handleUpdateStatus(act.id, 'ignored')}
                     aria-label={`Dismiss: ${act.title}`}
-                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold flex items-center gap-1 transition"
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[12px] font-bold flex items-center gap-1 transition"
                   >
                     <EyeOff className="w-3 h-3" />
                     <span>Dismiss</span>
@@ -941,7 +941,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                   <div className={`px-2.5 py-1 rounded-lg text-xs font-bold uppercase tracking-wider border ${col.headerColor}`}>
                     {col.title}
                   </div>
-                  <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2.5 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700 font-bold shadow-xs">
+                  <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[12px] px-2.5 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700 font-bold shadow-xs">
                     {colActivities.length}
                   </span>
                 </div>
@@ -958,7 +958,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                         className="p-4 bg-white border border-slate-200 hover:border-slate-300 rounded-xl shadow-xs space-y-2.5 transition-all text-xs"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded-full uppercase font-bold tracking-wider ${
+                          <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full uppercase font-bold tracking-wider ${
                             act.priority === 'critical'
                               ? 'bg-rose-100 text-rose-800 border border-rose-200'
                               : act.priority === 'high'
@@ -992,17 +992,17 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
 
                         <div>
                           <h4 className="font-bold text-slate-900 leading-snug">{act.title}</h4>
-                          <p className="text-slate-600 mt-1 text-[11px] line-clamp-3 leading-relaxed">{act.description}</p>
+                          <p className="text-slate-600 mt-1 text-[12px] line-clamp-3 leading-relaxed">{act.description}</p>
                         </div>
 
                         {act.relatedPageUrl && (
-                          <div className="flex items-center gap-1 text-[10px] text-blue-700 bg-blue-50 p-1.5 rounded-lg font-mono truncate">
+                          <div className="flex items-center gap-1 text-[11px] text-blue-700 bg-blue-50 p-1.5 rounded-lg font-mono truncate">
                             <ExternalLink className="w-3 h-3 shrink-0" />
                             <span className="truncate">{act.relatedPageUrl}</span>
                           </div>
                         )}
 
-                        <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-[10px] text-slate-500">
+                        <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-[11px] text-slate-500">
                           <div className="flex items-center gap-1">
                             <User className="w-3 h-3 text-slate-400" />
                             <span>{act.assignedUser || 'SEO Team'}</span>
@@ -1019,7 +1019,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                           {canEdit && act.status === 'approved' && (
                             <button
                               onClick={() => handleUpdateStatus(act.id, 'in_progress')}
-                              className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold flex items-center gap-1 transition"
+                              className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold flex items-center gap-1 transition"
                             >
                               <span>Start Task</span>
                               <ChevronRight className="w-3 h-3" />
@@ -1028,14 +1028,14 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                           {canEdit && act.status === 'in_progress' && (
                             <button
                               onClick={() => handleUpdateStatus(act.id, 'completed')}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-bold flex items-center gap-1 transition"
+                              className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold flex items-center gap-1 transition"
                             >
                               <CheckCircle2 className="w-3 h-3" />
                               <span>Mark Complete</span>
                             </button>
                           )}
                           {act.status === 'completed' && (
-                            <span className="text-[10px] text-emerald-700 font-bold flex items-center gap-1">
+                            <span className="text-[11px] text-emerald-700 font-bold flex items-center gap-1">
                               <CheckCircle2 className="w-3.5 h-3.5" />
                               Completed
                             </span>
@@ -1067,7 +1067,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 <tr key={act.id} className="hover:bg-slate-50/70 transition-colors">
                   <td className={td + ' max-w-0 w-full'}>
                     <div className="font-semibold text-slate-900 truncate" title={act.description || act.title}>{act.title}</div>
-                    <div className="flex items-center gap-1.5 mt-0.5 min-w-0 text-[10px] text-slate-500">
+                    <div className="flex items-center gap-1.5 mt-0.5 min-w-0 text-[11px] text-slate-500">
                       <span className={`px-1.5 rounded uppercase font-bold shrink-0 ${act.priority === 'critical' ? 'bg-rose-100 text-rose-800' : act.priority === 'high' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{act.priority}</span>
                       <span className="capitalize shrink-0">{act.type.replace(/_/g, ' ')}</span>
                       <span className="shrink-0 hidden sm:inline">· effort {act.effort} · impact {act.impact}</span>
@@ -1080,7 +1080,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                       value={act.status}
                       onChange={e => handleUpdateStatus(act.id, e.target.value as any)}
                       aria-label={`Status of task: ${act.title}`}
-                      className={`text-[11px] font-bold px-2 py-1 rounded-lg border focus:outline-none ${
+                      className={`text-[12px] font-bold px-2 py-1 rounded-lg border focus:outline-none ${
                         act.status === 'completed' ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
                         : act.status === 'in_progress' ? 'bg-amber-50 text-amber-800 border-amber-300'
                         : 'bg-slate-50 text-slate-700 border-slate-300'
@@ -1093,7 +1093,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                       <option value="ignored">Ignored</option>
                     </select>
                     ) : (
-                      <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[11px] font-bold px-2 py-1 rounded-lg border ${
+                      <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[12px] font-bold px-2 py-1 rounded-lg border ${
                         act.status === 'completed' ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
                         : act.status === 'in_progress' ? 'bg-amber-50 text-amber-800 border-amber-300'
                         : 'bg-slate-50 text-slate-700 border-slate-300'
@@ -1104,7 +1104,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                   </td>
                   <td className={td + ' hidden md:table-cell whitespace-nowrap'}>
                     <div className="font-semibold text-slate-700">{act.assignedUser || 'Unassigned'}</div>
-                    <div className="text-[10px] text-slate-500">{act.dueDate || 'No due date'}</div>
+                    <div className="text-[11px] text-slate-500">{act.dueDate || 'No due date'}</div>
                   </td>
                   {canEdit && (
                   <td className={td + ' text-right whitespace-nowrap'}>
@@ -1126,17 +1126,17 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
 
       {/* Add Task Modal */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
-            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+        <Modal onClose={() => setShowAddModal(false)} closeOnBackdrop={false} labelledBy="activity-form-title" className="bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-lg" bodyClassName="p-6 space-y-4">
+            <h3 id="activity-form-title" className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2 pr-8">
               <ActivityIcon className="w-4 h-4 text-blue-600" />
               {editingActivityId ? 'Edit SEO Activity' : 'Create New SEO Activity'}
             </h3>
 
             <form onSubmit={handleCreate} className="space-y-3 text-xs">
               <div>
-                <label className="block text-slate-700 font-bold mb-1">Task Title</label>
+                <label htmlFor="activity-field-1" className="block text-slate-700 font-bold mb-1">Task Title <span className="text-rose-600">*</span></label>
                 <input
+                  id="activity-field-1"
                   type="text"
                   placeholder="e.g. Refresh pillar blog post with updated framework"
                   value={title}
@@ -1147,21 +1147,22 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
               </div>
 
               <div>
-                <label className="block text-slate-700 font-bold mb-1">Description & Strategic Intent</label>
+                <label htmlFor="activity-field-2" className="block text-slate-700 font-bold mb-1">Description & Strategic Intent <span className="font-normal text-slate-500">(optional)</span></label>
                 <textarea
+                  id="activity-field-2"
                   placeholder="Explain steps, subtopics to add, and targeted search terms..."
                   value={description}
                   onChange={e => setDescription(e.target.value)}
                   rows={3}
                   className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
-                  required
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-700 font-bold mb-1">Activity Type</label>
+                  <label htmlFor="activity-field-3" className="block text-slate-700 font-bold mb-1">Activity Type</label>
                   <select
+                    id="activity-field-3"
                     value={type}
                     onChange={e => setType(e.target.value as any)}
                     aria-label="Activity type"
@@ -1178,8 +1179,9 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 </div>
 
                 <div>
-                  <label className="block text-slate-700 font-bold mb-1">Priority</label>
+                  <label htmlFor="activity-field-4" className="block text-slate-700 font-bold mb-1">Priority</label>
                   <select
+                    id="activity-field-4"
                     value={priority}
                     onChange={e => setPriority(e.target.value as any)}
                     aria-label="Priority"
@@ -1193,8 +1195,9 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 </div>
 
                 <div>
-                  <label className="block text-slate-700 font-bold mb-1">Estimated Effort</label>
+                  <label htmlFor="activity-field-5" className="block text-slate-700 font-bold mb-1">Estimated Effort</label>
                   <select
+                    id="activity-field-5"
                     value={effort}
                     onChange={e => setEffort(e.target.value as any)}
                     aria-label="Estimated effort"
@@ -1207,8 +1210,9 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 </div>
 
                 <div>
-                  <label className="block text-slate-700 font-bold mb-1">Expected Impact</label>
+                  <label htmlFor="activity-field-6" className="block text-slate-700 font-bold mb-1">Expected Impact</label>
                   <select
+                    id="activity-field-6"
                     value={impact}
                     onChange={e => setImpact(e.target.value as any)}
                     aria-label="Expected impact"
@@ -1224,8 +1228,9 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-700 font-bold mb-1">Assigned Person</label>
+                  <label htmlFor="activity-field-7" className="block text-slate-700 font-bold mb-1">Assigned Person</label>
                   <input
+                    id="activity-field-7"
                     type="text"
                     value={assignedUser}
                     onChange={e => setAssignedUser(e.target.value)}
@@ -1234,8 +1239,9 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 </div>
 
                 <div>
-                  <label className="block text-slate-700 font-bold mb-1">Due Date</label>
+                  <label htmlFor="activity-field-8" className="block text-slate-700 font-bold mb-1">Due Date</label>
                   <input
+                    id="activity-field-8"
                     type="date"
                     value={dueDate}
                     onChange={e => setDueDate(e.target.value)}
@@ -1260,8 +1266,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* Delete confirmation */}

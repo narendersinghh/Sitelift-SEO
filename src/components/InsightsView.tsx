@@ -221,13 +221,13 @@ export const InsightsView: React.FC<InsightsViewProps> = ({ website, onNavigateT
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2.5 py-0.5 rounded-full uppercase font-bold tracking-wider border ${getSeverityPill(ins.severity)}`}>
+                      <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2.5 py-0.5 rounded-full uppercase font-bold tracking-wider border ${getSeverityPill(ins.severity)}`}>
                         {ins.severity}
                       </span>
                       <span className="text-xs font-semibold text-slate-600 capitalize">
                         {ins.type.replace(/_/g, ' ')}
                       </span>
-                      <span className="text-[10px] text-slate-400 flex items-center gap-1 font-mono">
+                      <span className="text-[11px] text-slate-400 flex items-center gap-1 font-mono">
                         <Clock className="w-3 h-3" />
                         {new Date(ins.createdAt).toLocaleDateString()}
                       </span>

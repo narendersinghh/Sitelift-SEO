@@ -168,10 +168,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="space-y-0.5">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-lg font-bold text-slate-900 tracking-tight">{website.name}</h1>
-              <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded-full font-semibold uppercase bg-emerald-100 text-emerald-800 border border-emerald-300">
-                {website.status}
-              </span>
-              <span className="text-[11px] text-slate-500 font-mono">
+              {website.status && website.status !== 'active' && (
+                <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full font-semibold uppercase bg-amber-100 text-amber-800 border border-amber-300">
+                  {website.status}
+                </span>
+              )}
+              <span className="text-[12px] text-slate-500 font-mono">
                 ({website.domain})
               </span>
             </div>
@@ -240,22 +242,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
           <div className="text-3xl font-extrabold text-slate-900 mt-2">{totalClicks.toLocaleString()}</div>
-          <div className="text-xs text-slate-700 mt-1.5 flex items-center gap-2 font-semibold">
-            <span>CTR: <strong className="text-purple-800 font-bold">{avgCtr !== null ? `${avgCtr}%` : '—'}</strong></span>
-            <span className="text-slate-300">•</span>
-            <span>Impr: <strong className="text-slate-900 font-bold">{compact(totalImpressions)}</strong></span>
+          {!hasGsc && totalImpressions === 0 ? (
+            <div className="text-xs font-bold mt-1.5 text-slate-500">Link Search Console to see clicks</div>
+          ) : (
+          <div className="text-xs text-slate-700 mt-1.5 flex items-center gap-x-3 gap-y-1 flex-wrap font-semibold">
+            <span className="whitespace-nowrap">CTR: <strong className="text-purple-800 font-bold">{avgCtr !== null ? `${avgCtr}%` : 'n/a'}</strong></span>
+            <span className="whitespace-nowrap">Impr: <strong className="text-slate-900 font-bold">{compact(totalImpressions)}</strong></span>
             {clicksChange !== null && (
               <>
-                <span className="text-slate-300">•</span>
-                <span className={clicksChange >= 0 ? 'text-emerald-700' : 'text-rose-700'}>{signed(clicksChange,1,'%')}</span>
+                <span className={`whitespace-nowrap ${clicksChange >= 0 ? 'text-emerald-700' : 'text-rose-700'}`} title="Clicks compared with the previous 28 days">{signed(clicksChange,1,'%')} vs prev.</span>
               </>
             )}
           </div>
+          )}
         </div>
 
         {/* Tracked Keywords in Top 3 / Top 10 (Amber Theme) */}
         <div
           onClick={onNavigateToKeywords}
+          role="button"
+          tabIndex={0}
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNavigateToKeywords(); } }}
           className="p-5 bg-amber-50/60 border border-amber-200 hover:border-amber-400 rounded-2xl shadow-xs cursor-pointer transition-all hover:bg-amber-50"
         >
           <div className="flex items-center justify-between text-amber-900 text-xs font-bold uppercase tracking-wider">
@@ -269,29 +276,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="text-xs text-amber-800 font-bold">in Top 3</span>
             <span className="text-xs text-slate-600 font-semibold">({top10Keywords.length} in Top 10)</span>
           </div>
+          {keywords.length === 0 ? (
+            <div className="text-xs font-bold mt-1.5 text-slate-500">No keywords tracked yet</div>
+          ) : (
           <div className="text-xs text-slate-700 mt-1.5 flex items-center gap-2">
-            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-emerald-800 font-bold bg-emerald-100/90 border border-emerald-200 px-2 py-0.5 rounded-md">+{rankGains.length} gains</span>
-            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-rose-800 font-bold bg-rose-100/90 border border-rose-200 px-2 py-0.5 rounded-md">{rankDrops.length} drops</span>
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-emerald-800 font-bold bg-emerald-100/90 border border-emerald-200 px-2 py-0.5 rounded-md">{rankGains.length > 0 ? '+' : ''}{rankGains.length} {rankGains.length === 1 ? 'gain' : 'gains'}</span>
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-rose-800 font-bold bg-rose-100/90 border border-rose-200 px-2 py-0.5 rounded-md">{rankDrops.length} {rankDrops.length === 1 ? 'drop' : 'drops'}</span>
           </div>
+          )}
         </div>
 
         {/* Declining Pages Alert Box (Rose / Red Theme) */}
         <div
           onClick={onNavigateToDeclining}
+          role="button"
+          tabIndex={0}
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onNavigateToDeclining(); } }}
           className="p-5 bg-rose-50/70 border border-rose-200 hover:border-rose-300 rounded-2xl shadow-xs cursor-pointer transition-all hover:bg-rose-100/60"
         >
-          <div className="flex items-center justify-between text-rose-900 text-xs font-bold uppercase tracking-wider">
+          <div className="flex items-center justify-between flex-wrap gap-x-2 gap-y-1 text-rose-900 text-xs font-bold uppercase tracking-wider">
             <span className="flex items-center gap-1.5">
               <AlertTriangle className="w-4 h-4 text-rose-600" />
               Declining Pages
             </span>
-            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full bg-rose-200/90 text-rose-950 text-[10px] font-bold border border-rose-300">
-              {declineSummary.criticalCount} Critical
-            </span>
+            {declineSummary.criticalCount > 0 && (
+              <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full bg-rose-200/90 text-rose-950 text-[11px] font-bold border border-rose-300">
+                {declineSummary.criticalCount} Critical
+              </span>
+            )}
           </div>
           <div className="flex items-baseline gap-2 mt-2">
             <span className="text-3xl font-extrabold text-slate-900">{declineSummary.totalDecliningPages}</span>
-            <span className="text-xs text-rose-800 font-bold">pages losing</span>
+            <span className="text-xs text-rose-800 font-bold">{declineSummary.totalDecliningPages === 1 ? 'page losing traffic' : 'pages losing traffic'}</span>
           </div>
           <div className="text-xs text-rose-800 mt-1 font-bold">
             {declineSummary.totalTrafficLoss > 0 ? `−${declineSummary.totalTrafficLoss.toLocaleString()} sessions lost in last 28d` : 'No traffic losses detected'}
@@ -350,8 +366,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           {item.site.name.charAt(0)}
                         </div>
                         <div className="min-w-0">
-                          <div className="font-semibold text-slate-900 truncate">{item.site.name}{isCurrent && <span className="ml-1.5 text-[10px] text-blue-700 font-bold">● current</span>}</div>
-                          <div className="flex items-center gap-2 text-[10px] mt-0.5 min-w-0">
+                          <div className="font-semibold text-slate-900 truncate">{item.site.name}{isCurrent && <span className="ml-1.5 text-[11px] text-blue-700 font-bold">● current</span>}</div>
+                          <div className="flex items-center gap-2 text-[11px] mt-0.5 min-w-0">
                             <span className="text-slate-500 font-mono truncate">{item.site.domain}</span>
                             {dot(item.gaStatus === 'connected', 'GA4')}
                             {dot(item.gscStatus === 'connected', 'GSC')}
@@ -364,11 +380,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <td className={td + ' hidden md:table-cell'}><StackCell main={fmt(item.totalKeywords)} sub={item.totalKeywords ? `${item.top3} in top 3` : undefined} /></td>
                     <td className={td + ' text-right whitespace-nowrap'}>
                       {item.decliningCount > 0 ? (
-                        <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200 text-[11px] font-bold">
+                        <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200 text-[12px] font-bold">
                           <AlertTriangle className="w-3 h-3 text-rose-600" />{item.decliningCount}
                         </span>
                       ) : (
-                        <span className="text-[11px] text-emerald-700 font-semibold">None</span>
+                        <span className="text-[12px] text-emerald-700 font-semibold">None</span>
                       )}
                     </td>
                   </tr>

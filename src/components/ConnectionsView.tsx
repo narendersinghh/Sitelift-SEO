@@ -209,15 +209,15 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
   const googleDisconnected = !!status && !conn.connected;
   const Badge = ({ conn }: { conn?: { status: string; lastError?: string } }) =>
     !conn ? (
-      <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">Not set</span>
+      <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[12px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">Not set</span>
     ) : googleDisconnected ? (
-      <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold whitespace-nowrap" title="The saved property is kept, but Google is not connected, so no data can be synced.">Google not connected</span>
+      <span className="text-[12px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold whitespace-nowrap" title="The saved property is kept, but Google is not connected, so no data can be synced.">Google not connected</span>
     ) : conn.status === 'connected' ? (
-      <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">Connected</span>
+      <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[12px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">Connected</span>
     ) : conn.status === 'error' ? (
-      <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold">Needs attention</span>
+      <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[12px] px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold">Needs attention</span>
     ) : (
-      <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold">Not tested</span>
+      <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[12px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold">Not tested</span>
     );
 
   const TestLine = ({ t }: { t: TestState }) =>
@@ -285,7 +285,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
                 <div key={c.label} className="p-3.5 rounded-xl border border-slate-200 flex items-center gap-3 min-w-0">
                   <c.icon className="w-4 h-4 text-slate-500 shrink-0" />
                   <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">{c.label}</div>
+                    <div className="text-[12px] font-bold text-slate-500 uppercase tracking-wider">{c.label}</div>
                     <div className="text-sm font-semibold text-slate-900 truncate" title={c.value || ''}>{c.value || 'Not connected'}</div>
                   </div>
                   <Badge conn={c.conn} />
@@ -300,7 +300,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
               </button>
             </div>
             ) : (
-              <p className="text-[11px] text-slate-500">View only: your access level cannot change Google connections.</p>
+              <p className="text-[12px] text-slate-500">View only: your access level cannot change Google connections.</p>
             )}
             <TestLine t={gscTest} />
             <TestLine t={gaTest} />
@@ -318,7 +318,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
               <div className="h-10 rounded-xl bg-slate-100 animate-pulse" />
             ) : !gscManual && sites.length > 0 ? (
               <select id="gsc-select" value={gscValue} onChange={e => (e.target.value === MANUAL ? setGscManual(true) : setGscValue(e.target.value))} className={selectCls}>
-                <option value="">— Select a property —</option>
+                <option value="">Select a property</option>
                 {sites.map(s => (
                   <option key={s.siteUrl} value={s.siteUrl}>
                     {s.siteUrl}
@@ -331,16 +331,16 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
               <input id="gsc-select" value={gscValue} onChange={e => setGscValue(e.target.value)} placeholder={`sc-domain:${website.domain} or https://${website.domain}/`} className={selectCls + ' font-mono text-xs'} />
             )}
             {gscManual && sites.length > 0 && (
-              <button type="button" onClick={() => setGscManual(false)} className="text-[11px] text-blue-700 font-semibold">Choose from list instead</button>
+              <button type="button" onClick={() => setGscManual(false)} className="text-[12px] text-blue-700 font-semibold">Choose from list instead</button>
             )}
             {props?.gsc.error && <ErrorNote error={props.gsc.error} />}
             {props && !props.gsc.error && sites.length === 0 && (
-              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
+              <p className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
                 No Search Console properties are shared yet. In Search Console → Settings → Users and permissions, add <strong className="break-all">{identity}</strong>, then click Refresh list.
               </p>
             )}
             {props?.suggested.gscSiteUrl && gscValue === props.suggested.gscSiteUrl && !gscTest.error && (
-              <p className="text-[11px] text-emerald-700 flex items-center gap-1"><Sparkles className="w-3 h-3" /> Auto-matched to {website.domain}</p>
+              <p className="text-[12px] text-emerald-700 flex items-center gap-1"><Sparkles className="w-3 h-3" /> Auto-matched to {website.domain}</p>
             )}
             <TestLine t={gscTest} />
           </div>
@@ -355,7 +355,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
               <div className="h-10 rounded-xl bg-slate-100 animate-pulse" />
             ) : !gaManual && gaProps.length > 0 ? (
               <select id="ga-select" value={gaValue} onChange={e => (e.target.value === MANUAL ? setGaManual(true) : setGaValue(e.target.value))} className={selectCls}>
-                <option value="">— Select a property —</option>
+                <option value="">Select a property</option>
                 {gaByAccount.map(([acc, list]) => (
                   <optgroup key={acc} label={acc}>
                     {list.map(p => (
@@ -371,19 +371,19 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
               <input id="ga-select" value={gaValue} onChange={e => setGaValue(e.target.value)} placeholder="Numeric property ID, e.g. 345678901" inputMode="numeric" className={selectCls + ' font-mono text-xs'} />
             )}
             {gaManual && gaProps.length > 0 && (
-              <button type="button" onClick={() => setGaManual(false)} className="text-[11px] text-blue-700 font-semibold">Choose from list instead</button>
+              <button type="button" onClick={() => setGaManual(false)} className="text-[12px] text-blue-700 font-semibold">Choose from list instead</button>
             )}
             {props?.ga4.error && <ErrorNote error={props.ga4.error} />}
             {props && !props.ga4.error && gaProps.length === 0 && (
-              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
+              <p className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2">
                 No GA4 properties are shared yet. In GA4 → Admin → Property access management, add <strong className="break-all">{identity}</strong> as Viewer, then click Refresh list.
               </p>
             )}
             {(gaManual || gaProps.length === 0) && (
-              <p className="text-[11px] text-slate-500">Find it in GA4 → Admin → Property details. It is a number, not the “G-…” measurement ID.</p>
+              <p className="text-[12px] text-slate-500">Find it in GA4 → Admin → Property details. It is a number, not the “G-…” measurement ID.</p>
             )}
             {props?.suggested.ga4PropertyId && gaValue === props.suggested.ga4PropertyId && !gaTest.error && (
-              <p className="text-[11px] text-emerald-700 flex items-center gap-1"><Sparkles className="w-3 h-3" /> Auto-matched to {website.domain}</p>
+              <p className="text-[12px] text-emerald-700 flex items-center gap-1"><Sparkles className="w-3 h-3" /> Auto-matched to {website.domain}</p>
             )}
             <TestLine t={gaTest} />
           </div>
@@ -464,6 +464,6 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
 const AlertNote: React.FC<{ show: boolean }> = ({ show }) =>
   show ? (
     <p className="text-xs text-amber-800 flex items-center gap-1.5">
-      <AlertCircle className="w-3.5 h-3.5" /> One source needs attention — use “Save & test connection” above to see what to fix.
+      <AlertCircle className="w-3.5 h-3.5" /> One source needs attention. Use “Save & test connection” above to see what to fix.
     </p>
   ) : null;

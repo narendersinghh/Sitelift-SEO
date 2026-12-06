@@ -405,12 +405,12 @@ function cron_run(array $opts): array
     $ran = count($ctx['tasksRun']);
     $statusCode = $ctx['failed'] > 0 ? ($ctx['failed'] >= max(1, $ran) ? 'failed' : 'partial') : 'ok';
     $summary = $ran || $ctx['skipped'] || $ctx['errors']
-        ? 'Scheduler finished: ' . $ran . ' task(s) run'
+        ? 'Scheduler finished: ' . $ran . ($ran === 1 ? ' task' : ' tasks') . ' run'
             . ($ctx['failed'] ? ', ' . $ctx['failed'] . ' failed' : '')
             . ($ctx['skipped'] ? ', ' . count($ctx['skipped']) . ' skipped' : '') . '.'
         : 'Everything is up to date. Nothing was due.';
     if ($ctx['deferred']) {
-        $summary .= ' ' . $ctx['deferred'] . ' task(s) were left for the next run.';
+        $summary .= ' ' . $ctx['deferred'] . ($ctx['deferred'] === 1 ? ' task was' : ' tasks were') . ' left for the next run.';
     }
     $result = [
         'status' => $statusCode,

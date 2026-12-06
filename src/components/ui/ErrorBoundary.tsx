@@ -101,7 +101,7 @@ export class ErrorBoundary extends BoundaryComponent {
           )}
         </div>
         {showDetails && (
-          <pre className="text-[11px] leading-relaxed bg-slate-50 border border-slate-200 rounded-xl p-3 max-h-60 overflow-auto whitespace-pre-wrap break-words text-slate-700">
+          <pre className="text-[12px] leading-relaxed bg-slate-50 border border-slate-200 rounded-xl p-3 max-h-60 overflow-auto whitespace-pre-wrap break-words text-slate-700">
             {String(error?.stack || error?.message || error)}
             {componentStack ? '\n\n' + componentStack : ''}
           </pre>

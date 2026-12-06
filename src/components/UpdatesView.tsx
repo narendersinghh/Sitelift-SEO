@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { DownloadCloud, GitBranch, Tag, Lock, RefreshCw, CheckCircle2, AlertCircle, History, ExternalLink, Loader2, RotateCcw, BookOpen, ShieldCheck, Settings2, Undo2 } from 'lucide-react';
 import { api, errorMessage } from '../services/api';
 import { CapsuleTabs, capsuleTabPanelProps } from './ui/CapsuleTabs';
+import { Modal } from './ui/Modal';
 
 type SourceForm = { repo: string; mode: 'release' | 'commit'; branch: string; prerelease: boolean; assetPattern: string };
 
@@ -118,11 +119,11 @@ export const UpdatesView: React.FC = () => {
       <div className={`${card} p-5 flex flex-col sm:flex-row sm:items-center gap-4`}>
         <div className="w-11 h-11 rounded-xl bg-[#101ec5]/10 flex items-center justify-center shrink-0"><ShieldCheck className="w-5 h-5 text-[#101ec5]" /></div>
         <div className="flex-1 min-w-0">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Installed version</div>
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Installed version</div>
           <div className="font-heading font-bold text-slate-900 truncate">{curLabel}{installed.title ? <span className="font-normal text-slate-500"> · {installed.title}</span> : null}</div>
           <div className="text-xs text-slate-500">{installed.installedAt ? `Installed ${when(installed.installedAt)}${installed.installedBy ? ` by ${installed.installedBy}` : ''}${installed.restoredFrom ? ' (restored from backup)' : ''}` : 'Not installed through the updater yet.'}</div>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+        <div className="flex flex-wrap items-center gap-1.5 text-[12px] font-semibold">
           <span className={`inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full border ${env.zip ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'}`}>PHP zip {env.zip ? 'OK' : 'missing'}</span>
           <span className={`inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full border ${env.writable ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'}`}>Files {env.writable ? 'writable' : 'read-only'}</span>
         </div>
@@ -143,8 +144,8 @@ export const UpdatesView: React.FC = () => {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${available ? 'bg-[#f5d708] text-black' : 'bg-emerald-100 text-emerald-800'}`}>{available ? 'Update available' : 'Up to date'}</span>
-                {latest.prerelease && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Pre-release</span>}
+                <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[11px] font-bold uppercase px-2 py-0.5 rounded-full ${available ? 'bg-[#f5d708] text-black' : 'bg-emerald-100 text-emerald-800'}`}>{available ? 'Update available' : 'Up to date'}</span>
+                {latest.prerelease && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Pre-release</span>}
               </div>
               <div className="font-heading font-bold text-slate-900 mt-1.5 break-words">{latest.title}</div>
               <div className="text-xs text-slate-500 mt-0.5">
@@ -210,7 +211,7 @@ export const UpdatesView: React.FC = () => {
       {/* Source */}
       <div className={`${card} p-5 space-y-4`}>
         <div>
-          <h3 className="font-heading font-bold text-slate-900 flex flex-wrap items-center gap-2">Update source{isDefault && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">Default</span>}</h3>
+          <h3 className="font-heading font-bold text-slate-900 flex flex-wrap items-center gap-2">Update source{isDefault && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] font-bold uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">Default</span>}</h3>
           <p className="text-xs text-slate-500 mt-0.5">Already set up for the official Sitelift repository. Change it only if you use a fork or another branch. Public repositories need no token.</p>
         </div>
         <div>
@@ -232,7 +233,7 @@ export const UpdatesView: React.FC = () => {
           <div>
             <label className={label} htmlFor="upd-branch">Branch</label>
             <input id="upd-branch" className={input} placeholder={d?.branch || 'main'} value={form.branch} onChange={e => setForm({ ...form, branch: e.target.value })} />
-            <p className="text-[11px] text-slate-500 mt-1">The branch must contain the built app in its <code className="px-1 bg-slate-100 rounded">release/</code> folder.</p>
+            <p className="text-[12px] text-slate-500 mt-1">The branch must contain the built app in its <code className="px-1 bg-slate-100 rounded">release/</code> folder.</p>
           </div>
         ) : (
           <div className="grid sm:grid-cols-2 gap-3">
@@ -246,11 +247,11 @@ export const UpdatesView: React.FC = () => {
         <div>
           <label className={label} htmlFor="upd-token"><Lock className="w-3 h-3 inline mr-1" />Access token <span className="font-normal text-slate-400">(private repositories only)</span></label>
           <input id="upd-token" type="password" autoComplete="off" className={input} placeholder={cfg?.hasToken ? `Saved ${cfg.tokenHint}. Paste a new token to replace it` : 'github_pat_…'} value={form.token} onChange={e => setForm({ ...form, token: e.target.value })} />
-          <p className="text-[11px] text-slate-500 mt-1">
+          <p className="text-[12px] text-slate-500 mt-1">
             Create a <a className="text-[#101ec5] font-semibold underline" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">fine-grained token</a> with access to only this repository and <strong>Contents: Read-only</strong>. It stays on your server and is never shown again.
             {cfg?.hasToken && <> <button type="button" onClick={removeToken} className="text-rose-600 font-semibold underline">Remove token</button></>}
           </p>
-          <p className="text-[11px] text-slate-500 mt-1.5 p-2 bg-slate-50 border border-slate-200 rounded-lg">
+          <p className="text-[12px] text-slate-500 mt-1.5 p-2 bg-slate-50 border border-slate-200 rounded-lg">
             <strong className="text-slate-700">Automatic scheduling:</strong> also give the token <strong>Secrets: Read and write</strong> and <strong>Actions: Read and write</strong>.
             Sitelift then saves its cron URL as the repository secret <code className="px-1 bg-white border border-slate-200 rounded">SITELIFT_CRON_URL</code>, and the included workflow runs the scheduler every hour through GitHub Actions. Status is shown under Logs, Sync &amp; Cron.
           </p>
@@ -267,16 +268,14 @@ export const UpdatesView: React.FC = () => {
       )}
 
       {confirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60" onClick={() => setConfirm(null)} onKeyDown={e => e.key === 'Escape' && setConfirm(null)}>
-          <div role="dialog" aria-modal="true" className="bg-white rounded-2xl w-full max-w-md p-5 space-y-3 shadow-2xl" onClick={e => e.stopPropagation()}>
-            <h3 className="font-heading font-bold text-slate-900">{confirm.kind === 'install' ? `Install ${latest?.version || 'update'}?` : 'Restore this backup?'}</h3>
+        <Modal onClose={() => setConfirm(null)} labelledBy="updates-confirm-title" className="bg-white rounded-2xl shadow-2xl max-w-md" bodyClassName="p-5 space-y-3">
+            <h3 id="updates-confirm-title" className="font-heading font-bold text-slate-900 pr-8">{confirm.kind === 'install' ? `Install ${latest?.version || 'update'}?` : 'Restore this backup?'}</h3>
             <p className="text-sm text-slate-600">{confirm.kind === 'install' ? 'Sitelift backs up the current version, downloads the update from GitHub and replaces the app files. Your data is not touched. This usually takes under a minute.' : 'The app files are replaced with the backup. A backup of the current version is taken first, and your data is not touched.'}</p>
             <div className="flex justify-end gap-2 pt-1">
-              <button autoFocus onClick={() => setConfirm(null)} className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-bold">Cancel</button>
-              <button onClick={() => (confirm.kind === 'install' ? install() : rollback(confirm.id))} className="px-4 py-2 rounded-lg bg-black text-white text-sm font-bold">{confirm.kind === 'install' ? 'Install' : 'Restore'}</button>
+              <button type="button" data-autofocus onClick={() => setConfirm(null)} className="px-4 py-2 rounded-lg border border-slate-300 text-sm font-bold">Cancel</button>
+              <button type="button" onClick={() => (confirm.kind === 'install' ? install() : rollback(confirm.id))} className="px-4 py-2 rounded-lg bg-black text-white text-sm font-bold">{confirm.kind === 'install' ? 'Install' : 'Restore'}</button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

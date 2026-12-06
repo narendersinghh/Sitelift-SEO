@@ -229,42 +229,42 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
     switch (status) {
       case 'indexed':
         return (
-          <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+          <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
             <CheckCircle2 className="w-3 h-3 text-emerald-600" />
             {label}
           </span>
         );
       case 'crawled_not_indexed':
         return (
-          <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+          <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
             <AlertTriangle className="w-3 h-3 text-amber-600" />
             {label}
           </span>
         );
       case 'discovered_not_indexed':
         return (
-          <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
+          <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
             <Clock className="w-3 h-3 text-blue-600" />
             {label}
           </span>
         );
       case 'excluded_noindex':
         return (
-          <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
+          <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-purple-100 text-purple-800 border border-purple-200">
             <EyeOff className="w-3 h-3 text-purple-600" />
             {label}
           </span>
         );
       case 'not_found_404':
         return (
-          <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+          <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
             <XCircle className="w-3 h-3 text-rose-600" />
             {label}
           </span>
         );
       default:
         return (
-          <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-800 border border-slate-200">
+          <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-800 border border-slate-200">
             {label}
           </span>
         );
@@ -380,7 +380,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
         ) : (
           <div className="p-4 rounded-2xl border shadow-xs bg-slate-50 border-slate-200" title="The app does not query Google's URL Inspection API, so it cannot tell which pages are not indexed.">
             <div className="text-xs font-bold text-slate-600 uppercase tracking-wider">Not Indexed</div>
-            <div className="text-2xl font-extrabold text-slate-400 mt-1">—</div>
+            <div className="text-2xl font-extrabold text-slate-400 mt-1">n/a</div>
             <div className="text-xs text-slate-500 font-semibold mt-0.5">Index status not checked</div>
           </div>
         )}
@@ -522,7 +522,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
       {canEdit && selectedPageIds.size > 0 && (
         <div className="flex items-center justify-between p-3.5 bg-blue-50 border border-blue-200 rounded-2xl shadow-xs text-xs">
           <div className="flex items-center gap-2 text-blue-900 font-bold">
-            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-md bg-blue-600 text-white font-mono text-[11px]">
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-md bg-blue-600 text-white font-mono text-[12px]">
               {selectedPageIds.size}
             </span>
             <span>page{selectedPageIds.size > 1 ? 's' : ''} selected</span>
@@ -593,7 +593,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                         <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto border border-blue-200 shadow-xs">
                           <Layers className="w-6 h-6" />
                         </div>
-                        <p className="text-sm font-bold text-slate-900">No Submitted Pages Yet for {website.name}</p>
+                        <p className="text-sm font-bold text-slate-900">No pages yet for {website.name}</p>
                         <p className="text-xs text-slate-500 leading-relaxed">
                           Pages are populated automatically when you connect Google Search Console and GA4, or when XML sitemaps are imported for <span className="font-mono text-slate-700 font-semibold">{website.domain}</span>.
                         </p>
@@ -649,7 +649,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                           <ExternalLink className="w-3 h-3" />
                         </a>
                       </div>
-                      <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[10px]">
+                      <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[11px]">
                         <span className="font-semibold text-indigo-700 bg-indigo-50 px-1.5 rounded border border-indigo-100 shrink-0">{page.category}</span>
                         {NOT_INDEXED_STATUSES.includes(page.indexStatus) ? (
                           <span className="shrink-0">{getStatusBadge(page.indexStatus, page.indexStatusLabel)}</span>
@@ -753,7 +753,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap min-w-0">
                     <h3 id={modalTitleId} className="text-base font-bold text-slate-900 truncate max-w-full sm:max-w-lg">{selectedPageForModal.cleanPath}</h3>
-                    <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-800 font-semibold border border-slate-300">
+                    <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[12px] px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-800 font-semibold border border-slate-300">
                       {selectedPageForModal.category}
                     </span>
                     {NOT_INDEXED_STATUSES.includes(selectedPageForModal.indexStatus)
@@ -781,29 +781,29 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
               {/* Metrics Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                  <div className="text-[10px] text-slate-500 font-bold uppercase">GA4 Organic Sessions</div>
+                  <div className="text-[11px] text-slate-500 font-bold uppercase">GA4 Organic Sessions</div>
                   <div className="text-2xl font-bold text-slate-900 mt-1">{selectedPageForModal.totalSessions.toLocaleString()}</div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">Recorded user visits</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">Recorded user visits</div>
                 </div>
 
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                  <div className="text-[10px] text-slate-500 font-bold uppercase">GSC Total Clicks</div>
+                  <div className="text-[11px] text-slate-500 font-bold uppercase">GSC Total Clicks</div>
                   <div className="text-2xl font-bold text-emerald-700 mt-1">{selectedPageForModal.totalClicks.toLocaleString()}</div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">CTR: {selectedPageForModal.ctr}%</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">CTR: {selectedPageForModal.ctr}%</div>
                 </div>
 
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                  <div className="text-[10px] text-slate-500 font-bold uppercase">GSC Impressions</div>
+                  <div className="text-[11px] text-slate-500 font-bold uppercase">GSC Impressions</div>
                   <div className="text-2xl font-bold text-blue-700 mt-1">{selectedPageForModal.totalImpressions.toLocaleString()}</div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">Search visibility</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">Search visibility</div>
                 </div>
 
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                  <div className="text-[10px] text-slate-500 font-bold uppercase">Average Position</div>
+                  <div className="text-[11px] text-slate-500 font-bold uppercase">Average Position</div>
                   <div className="text-2xl font-bold text-amber-700 mt-1">
-                    {selectedPageForModal.avgPosition > 0 ? `#${selectedPageForModal.avgPosition}` : '–'}
+                    {selectedPageForModal.avgPosition > 0 ? `#${selectedPageForModal.avgPosition}` : 'n/a'}
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-0.5">Rank in Google SERPs</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">Rank in Google SERPs</div>
                 </div>
               </div>
 
@@ -845,7 +845,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                           <BarChart3 className="w-4 h-4 text-blue-600" />
                           Tracked Keywords Targeting This Page ({trackedKws.length})
                         </h5>
-                        <span className="text-[10px] text-slate-500">Source: Keyword Tracking Engine</span>
+                        <span className="text-[11px] text-slate-500">Source: Keyword Tracking Engine</span>
                       </div>
                       <table className="w-full text-left text-xs">
                         <thead className="bg-slate-50 border-b border-slate-200">
@@ -859,7 +859,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                             <tr key={kw.id} className="hover:bg-slate-50">
                               <td className={`${td} max-w-0 w-full`}>
                                 <div className="font-bold text-slate-900 truncate" title={kw.keyword}>{kw.keyword}</div>
-                                <div className="text-[10px] text-slate-500 truncate capitalize">{kw.device || 'mobile'} · {kw.country || 'Global'}{kw.category ? ` · ${kw.category}` : ''}</div>
+                                <div className="text-[11px] text-slate-500 truncate capitalize">{kw.device || 'mobile'} · {kw.country || 'Global'}{kw.category ? ` · ${kw.category}` : ''}</div>
                               </td>
                               <td className={`${td} text-right font-mono font-bold text-slate-900 whitespace-nowrap`}>{kw.currentRank ? `#${kw.currentRank}` : <span className="text-slate-400 font-normal font-sans">Not ranked</span>}</td>
                             </tr>
@@ -883,7 +883,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                       <div>
                         <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2 flex items-center justify-between gap-2 flex-wrap">
                           <span>Discovered Ranking Queries ({queriesToShow.length})</span>
-                          <span className="text-[10px] text-slate-500 font-normal normal-case tracking-normal">
+                          <span className="text-[11px] text-slate-500 font-normal normal-case tracking-normal">
                             Source: Google Search Console{agg.hasRows ? ` · last 28 days (${agg.start} to ${agg.end})` : ''}
                           </span>
                         </h4>
@@ -910,7 +910,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                                     <td className={`${td} max-w-0 w-full`}>
                                       <div className="flex items-center gap-1.5 min-w-0">
                                         <span className="font-bold text-slate-900 truncate" title={q.query}>{q.query}</span>
-                                        {q.isBranded && <span className="shrink-0 text-[9px] px-1.5 bg-amber-100 text-amber-800 rounded font-bold border border-amber-200">Brand</span>}
+                                        {q.isBranded && <span className="whitespace-nowrap shrink-0 text-[11px] px-1.5 bg-amber-100 text-amber-800 rounded font-bold border border-amber-200">Brand</span>}
                                       </div>
                                     </td>
                                     <td className={td}><StackCell main={fmt(q.clicks)} sub={`${fmt(Number(q.ctr), 1)}% CTR`} /></td>
@@ -939,7 +939,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                     </h4>
                   </div>
                   {taskAddedToast && (
-                    <span className="text-[11px] text-emerald-700 font-bold flex items-center gap-1">
+                    <span className="text-[12px] text-emerald-700 font-bold flex items-center gap-1">
                       <Check className="w-3.5 h-3.5" /> Added to Activity Planner!
                     </span>
                   )}
@@ -985,7 +985,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
 
             {/* Modal Footer */}
             <div className="px-6 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between shrink-0">
-              <span className="text-[11px] text-slate-600">
+              <span className="text-[12px] text-slate-600">
                 URL Status: <strong className="text-slate-900">{selectedPageForModal.totalImpressions > 0 ? 'Seen in search (has impressions)' : 'Index status not checked'}</strong>
               </span>
               <button

@@ -578,7 +578,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
           </button>
         </div>
         ) : (
-          <p className="text-[11px] text-slate-500">View only: your access level cannot change category rules.</p>
+          <p className="text-[12px] text-slate-500">View only: your access level cannot change category rules.</p>
         )}
 
         {reclassifyToast && (
@@ -877,14 +877,14 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                         <td className={td + ' text-center font-mono font-bold text-blue-700'}>{rule.priority}</td>
                         <td className={td + ' max-w-0 w-full'}>
                           <div className="font-semibold text-slate-900 truncate">{rule.name}</div>
-                          <div className="text-[10px] mt-0.5 truncate">
+                          <div className="text-[11px] mt-0.5 truncate">
                             <span className="sm:hidden px-1.5 mr-1 rounded font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">{rule.category}</span>
                             <span className="text-slate-500">{(rule.targetType || 'url') === 'url' ? 'URL' : 'Query'} {({ starts_with: 'starts with', contains: 'contains', ends_with: 'ends with', exact: 'equals', glob: 'matches', regex: 'matches regex' } as Record<string, string>)[rule.matchType] || rule.matchType} </span>
                             <span className="font-mono text-blue-800 font-semibold" title={rule.pattern}>{rule.pattern}</span>
                           </div>
                         </td>
                         <td className={td + ' hidden sm:table-cell whitespace-nowrap'}>
-                          <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">{rule.category}</span>
+                          <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded text-[12px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">{rule.category}</span>
                         </td>
                         <td className={td + ' text-right font-mono font-bold ' + (matchCount ? 'text-emerald-700' : 'text-slate-400')}>{matchCount}</td>
                         {canEdit && (
@@ -938,7 +938,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
             <Sparkles className="w-4 h-4 text-amber-600" />
             Quick-Starter Rule Presets
           </div>
-          <span className="text-[11px] text-slate-500 font-medium">Click a preset to add it (each can be added once)</span>
+          <span className="text-[12px] text-slate-500 font-medium">Click a preset to add it (each can be added once)</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -962,19 +962,19 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                   {p.name}
                 </span>
                 {added ? (
-                  <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700">
+                  <span className="shrink-0 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
                     <Check className="w-3.5 h-3.5" /> Added
                   </span>
                 ) : (
                   <Plus className="w-3.5 h-3.5 shrink-0 text-slate-400 group-hover:text-blue-600 transition" />
                 )}
               </div>
-              <div className="text-[11px] text-slate-500 line-clamp-1">{p.description}</div>
+              <div className="text-[12px] text-slate-500 line-clamp-1">{p.description}</div>
               <div className="mt-2 flex items-center gap-2">
-                <span className="inline-flex items-center whitespace-nowrap shrink-0 px-1.5 py-0.2 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                <span className="inline-flex items-center whitespace-nowrap shrink-0 px-1.5 py-0.2 rounded text-[11px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
                   {p.category}
                 </span>
-                <code className="text-[10px] text-slate-600 font-mono font-semibold">{p.pattern}</code>
+                <code className="text-[11px] text-slate-600 font-mono font-semibold">{p.pattern}</code>
               </div>
             </button>
             );
@@ -1018,7 +1018,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
               </span>
             </div>
             {testResult.trace.length > 0 && (
-              <div className="text-[11px] font-mono text-slate-600 space-y-0.5 pt-1 border-t border-slate-200">
+              <div className="text-[12px] font-mono text-slate-600 space-y-0.5 pt-1 border-t border-slate-200">
                 {testResult.trace.map((step, idx) => (
                   <div key={idx} className={step.includes('[MATCH]') ? 'text-emerald-700 font-bold' : 'text-slate-400'}>
                     {step}
@@ -1048,7 +1048,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                   <h3 id={ruleModalTitleId} className="text-sm font-bold text-slate-900">
                     {editingRule ? 'Edit Classification Rule' : 'Create Classification Rule'}
                   </h3>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[12px] text-slate-500">
                     Map URLs or keywords into categories and sub-categories.
                   </p>
                 </div>
@@ -1169,7 +1169,7 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
                   }`}
                 />
                 {patternError && (
-                  <p id={`${ruleModalTitleId}-pattern-error`} role="alert" className="mt-1 text-[11px] font-semibold text-rose-700">
+                  <p id={`${ruleModalTitleId}-pattern-error`} role="alert" className="mt-1 text-[12px] font-semibold text-rose-700">
                     {patternError}
                   </p>
                 )}

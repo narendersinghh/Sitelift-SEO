@@ -241,10 +241,10 @@ export async function triggerAutomatedRun(forced: boolean = false): Promise<Cron
       if (!result.aborted) {
         const ran = result.tasksRun.length;
         result.message = ran || result.skipped.length
-          ? `Automation finished: ${ran} task(s) run${result.errors.length ? `, ${result.errors.length} failed` : ''}${result.skipped.length ? `, ${result.skipped.length} skipped` : ''}.`
+          ? `Automation finished: ${ran} ${ran === 1 ? 'task' : 'tasks'} run${result.errors.length ? `, ${result.errors.length} failed` : ''}${result.skipped.length ? `, ${result.skipped.length} skipped` : ''}.`
           : 'Everything is up to date. Nothing was due.';
       }
-      if (serverResult.deferred) notes.push(`${serverResult.deferred} server task(s) did not fit in this run and continue in the next scheduled run.`);
+      if (serverResult.deferred) notes.push(`${serverResult.deferred} server ${serverResult.deferred === 1 ? 'task' : 'tasks'} did not fit in this run and continue in the next scheduled run.`);
     }
     result.durationMs = Date.now() - started;
     if (notes.length) result.notes = [...(result.notes || []), ...notes];

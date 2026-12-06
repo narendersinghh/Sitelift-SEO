@@ -77,15 +77,15 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
   const research = item.research;
   const hasGsc = item.currentImpressions > 0 || item.previousImpressions > 0;
   /** "4.2%" or "—" when there were no impressions (CTR undefined). */
-  const pctOrDash = (v: number, impressions: number) => (impressions > 0 ? `${fmt(v, 2)}%` : '—');
-  const posOrDash = (v: number) => (v > 0 ? `#${fmt(v, 1)}` : '—');
+  const pctOrDash = (v: number, impressions: number) => (impressions > 0 ? `${fmt(v, 2)}%` : 'n/a');
+  const posOrDash = (v: number) => (v > 0 ? `#${fmt(v, 1)}` : 'n/a');
   const ctrCell = (cur: number, prev: number, curImp: number, prevImp: number) =>
     curImp > 0 && prevImp > 0 ? (
       <ChangeCell cur={Number(cur)} prev={Number(prev)} d={1} suffix="%" />
     ) : (
       <div className="text-right font-mono text-slate-700">
-        {curImp > 0 ? `${fmt(cur, 1)}%` : '—'}
-        <div className="text-[10px] text-slate-400">prev {prevImp > 0 ? `${fmt(prev, 1)}%` : '—'}</div>
+        {curImp > 0 ? `${fmt(cur, 1)}%` : 'n/a'}
+        <div className="text-[11px] text-slate-400">prev {prevImp > 0 ? `${fmt(prev, 1)}%` : 'n/a'}</div>
       </div>
     );
 
@@ -197,10 +197,10 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap min-w-0">
                 <h3 id={titleId} className="text-base font-bold text-slate-900 truncate max-w-full sm:max-w-lg">{item.cleanPath}</h3>
-                <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700 font-bold">
+                <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[12px] px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700 font-bold">
                   {item.pageCategory}
                 </span>
-                <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2.5 py-0.5 rounded-full border uppercase font-bold ${getPriorityColor(item.priorityLevel)}`}>
+                <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[12px] px-2.5 py-0.5 rounded-full border uppercase font-bold ${getPriorityColor(item.priorityLevel)}`}>
                   {item.priorityLevel} · {item.priorityScore}
                 </span>
               </div>
@@ -214,7 +214,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                 <ExternalLink className="w-3 h-3 shrink-0" />
               </a>
               {item.dateRangeLabel && (
-                <div className="text-[10px] text-slate-500 mt-0.5">
+                <div className="text-[11px] text-slate-500 mt-0.5">
                   {item.dateRangeLabel}
                   {item.comparisonPeriodLabel ? ` vs ${item.comparisonPeriodLabel}` : ''}
                 </div>
@@ -249,7 +249,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
               {/* Overall Summary Cards */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Total GA4 Sessions</div>
+                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total GA4 Sessions</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{item.currentSessions.toLocaleString()}</div>
                   <div className="text-xs text-rose-600 font-bold mt-0.5">
                     {signed(-item.absoluteLoss)} ({signed(-item.dropPercentage,1,'%')})
@@ -257,8 +257,8 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Total GSC Clicks</div>
-                  <div className="text-xl font-bold text-slate-900 mt-1">{hasGsc ? item.currentClicks.toLocaleString() : '—'}</div>
+                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total GSC Clicks</div>
+                  <div className="text-xl font-bold text-slate-900 mt-1">{hasGsc ? item.currentClicks.toLocaleString() : 'n/a'}</div>
                   {hasGsc ? (
                     <div className={`text-xs font-bold mt-0.5 ${item.clickChange < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
                       {signed(item.clickChange)} clicks
@@ -269,15 +269,15 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Overall CTR</div>
+                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Overall CTR</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{pctOrDash(item.currentCtr, item.currentImpressions)}</div>
                   <div className="text-xs text-slate-500 mt-0.5">Prev: {pctOrDash(item.previousCtr, item.previousImpressions)}</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Avg SERP Position</div>
-                  <div className="text-xl font-bold text-slate-900 mt-1">{item.currentAvgPosition ? `#${item.currentAvgPosition}` : '—'}</div>
-                  <div className="text-xs text-slate-500 mt-0.5">Prev: {item.previousAvgPosition ? `#${item.previousAvgPosition}` : '—'}</div>
+                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Avg SERP Position</div>
+                  <div className="text-xl font-bold text-slate-900 mt-1">{item.currentAvgPosition ? `#${item.currentAvgPosition}` : 'n/a'}</div>
+                  <div className="text-xs text-slate-500 mt-0.5">Prev: {item.previousAvgPosition ? `#${item.previousAvgPosition}` : 'n/a'}</div>
                 </div>
               </div>
 
@@ -288,7 +288,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                     <SplitSquareVertical className="w-4 h-4 text-blue-600 shrink-0" />
                     Granular Metric Comparison: Branded vs Non-Branded
                   </h4>
-                  <span className="text-[11px] text-slate-500">All data directly computed from Google Search Console</span>
+                  <span className="text-[12px] text-slate-500">All data directly computed from Google Search Console</span>
                 </div>
 
                 {!hasGsc ? (
@@ -313,7 +313,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                 </table>
                 </div>
                 )}
-                <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 text-[11px] text-slate-600">
+                <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 text-[12px] text-slate-600">
                   {research.brandLoss + research.nonBrandLoss > 0
                     ? <>Most of the drop comes from <strong className="text-slate-900">{research.nonBrandLoss >= research.brandLoss ? 'non-branded' : 'branded'}</strong> searches ({fmt(Math.max(research.nonBrandLoss, research.brandLoss))} of {fmt(research.brandLoss + research.nonBrandLoss)} lost clicks).</>
                     : hasGsc
@@ -367,35 +367,35 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
               {/* Branded KPI Strip */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-blue-700 uppercase tracking-wider">Branded Clicks</div>
+                  <div className="text-[11px] font-bold text-blue-700 uppercase tracking-wider">Branded Clicks</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{research.brandClicks.toLocaleString()}</div>
                   <div className="text-xs text-amber-600 font-bold mt-0.5">
                     {signed(-research.brandLoss)} ({signed(-Number(research.brandLossPct),1,'%')})
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-1">Prev: {research.prevBrandClicks.toLocaleString()} clicks</div>
+                  <div className="text-[11px] text-slate-500 mt-1">Prev: {research.prevBrandClicks.toLocaleString()} clicks</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-blue-700 uppercase tracking-wider">Branded Impressions</div>
+                  <div className="text-[11px] font-bold text-blue-700 uppercase tracking-wider">Branded Impressions</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{research.brandImpressions.toLocaleString()}</div>
                   <div className="text-xs text-slate-700 font-medium mt-0.5">
                     Prev: {research.prevBrandImpressions.toLocaleString()}
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-1">Impressions: {signed(-research.brandImpLoss)} ({signed(-Number(research.brandImpLossPct),1,'%')})</div>
+                  <div className="text-[11px] text-slate-500 mt-1">Impressions: {signed(-research.brandImpLoss)} ({signed(-Number(research.brandImpLossPct),1,'%')})</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-blue-700 uppercase tracking-wider">Branded CTR</div>
+                  <div className="text-[11px] font-bold text-blue-700 uppercase tracking-wider">Branded CTR</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{pctOrDash(research.brandCtr, research.brandImpressions)}</div>
                   <div className="text-xs text-slate-500 mt-0.5">Prev: {pctOrDash(research.prevBrandCtr, research.prevBrandImpressions)}</div>
-                  <div className="text-[10px] text-slate-500 mt-1">Brand navigation CTR</div>
+                  <div className="text-[11px] text-slate-500 mt-1">Brand navigation CTR</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-blue-700 uppercase tracking-wider">Branded Avg Position</div>
+                  <div className="text-[11px] font-bold text-blue-700 uppercase tracking-wider">Branded Avg Position</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{posOrDash(research.brandAvgPosition)}</div>
                   <div className="text-xs text-slate-500 mt-0.5">Prev: {posOrDash(research.prevBrandAvgPosition)}</div>
-                  <div className="text-[10px] text-slate-500 mt-1">{research.brandQueriesCount} active queries</div>
+                  <div className="text-[11px] text-slate-500 mt-1">{research.brandQueriesCount} active queries</div>
                 </div>
               </div>
 
@@ -406,7 +406,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                     <Sparkles className="w-4 h-4 text-purple-600 shrink-0" />
                     Branded Search Queries Performance & Decline
                   </h4>
-                  <span className="whitespace-nowrap text-[11px] text-slate-500">{brandedQueries.length} branded queries tracked</span>
+                  <span className="whitespace-nowrap text-[12px] text-slate-500">{brandedQueries.length} branded queries tracked</span>
                 </div>
 
                 {brandedQueries.length === 0 ? (
@@ -447,35 +447,35 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
               {/* Non-Branded KPI Strip */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-purple-700 uppercase tracking-wider">Non-Brand Clicks</div>
+                  <div className="text-[11px] font-bold text-purple-700 uppercase tracking-wider">Non-Brand Clicks</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{research.nonBrandClicks.toLocaleString()}</div>
                   <div className="text-xs text-rose-600 font-bold mt-0.5">
                     {signed(-research.nonBrandLoss)} ({signed(-Number(research.nonBrandLossPct),1,'%')})
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-1">Prev: {research.prevNonBrandClicks.toLocaleString()} clicks</div>
+                  <div className="text-[11px] text-slate-500 mt-1">Prev: {research.prevNonBrandClicks.toLocaleString()} clicks</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-purple-700 uppercase tracking-wider">Non-Brand Impressions</div>
+                  <div className="text-[11px] font-bold text-purple-700 uppercase tracking-wider">Non-Brand Impressions</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{research.nonBrandImpressions.toLocaleString()}</div>
                   <div className="text-xs text-slate-700 font-medium mt-0.5">
                     Prev: {research.prevNonBrandImpressions.toLocaleString()}
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-1">Impressions: {signed(-research.nonBrandImpLoss)} ({signed(-Number(research.nonBrandImpLossPct),1,'%')})</div>
+                  <div className="text-[11px] text-slate-500 mt-1">Impressions: {signed(-research.nonBrandImpLoss)} ({signed(-Number(research.nonBrandImpLossPct),1,'%')})</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-purple-700 uppercase tracking-wider">Non-Brand CTR</div>
+                  <div className="text-[11px] font-bold text-purple-700 uppercase tracking-wider">Non-Brand CTR</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{pctOrDash(research.nonBrandCtr, research.nonBrandImpressions)}</div>
                   <div className="text-xs text-slate-500 mt-0.5">Prev: {pctOrDash(research.prevNonBrandCtr, research.prevNonBrandImpressions)}</div>
-                  <div className="text-[10px] text-slate-500 mt-1">Generic search CTR</div>
+                  <div className="text-[11px] text-slate-500 mt-1">Generic search CTR</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[10px] font-bold text-purple-700 uppercase tracking-wider">Non-Brand Avg Position</div>
+                  <div className="text-[11px] font-bold text-purple-700 uppercase tracking-wider">Non-Brand Avg Position</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{posOrDash(research.nonBrandAvgPosition)}</div>
                   <div className="text-xs text-slate-500 mt-0.5">Prev: {posOrDash(research.prevNonBrandAvgPosition)}</div>
-                  <div className="text-[10px] text-slate-500 mt-1">{research.nonBrandQueriesCount} active queries</div>
+                  <div className="text-[11px] text-slate-500 mt-1">{research.nonBrandQueriesCount} active queries</div>
                 </div>
               </div>
 
@@ -486,7 +486,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                     <Search className="w-4 h-4 text-purple-600 shrink-0" />
                     Non-Branded Search Queries Performance & SERP Displacement
                   </h4>
-                  <span className="whitespace-nowrap text-[11px] text-slate-500">{nonBrandedQueries.length} generic queries tracked</span>
+                  <span className="whitespace-nowrap text-[12px] text-slate-500">{nonBrandedQueries.length} generic queries tracked</span>
                 </div>
 
                 {nonBrandedQueries.length === 0 ? (
@@ -533,7 +533,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                       Likely cause: {research.primaryFactorLabel}
                     </div>
                     <span
-                      className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200 uppercase"
+                      className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200 uppercase"
                       title="Inferred by simple rules from this page's Search Console clicks, impressions, CTR and position. Not a confirmed diagnosis."
                     >
                       Likely cause (rule-based)
@@ -552,7 +552,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                     <ShieldAlert className="w-4 h-4 text-amber-600" />
                     Possible causes to check
                   </div>
-                  <p className="text-[11px] text-slate-500">
+                  <p className="text-[12px] text-slate-500">
                     Hypotheses based on the metric pattern above. SERP features are not tracked, so check these manually in Google.
                   </p>
                   <div className="flex flex-wrap gap-2 pt-1">
@@ -576,10 +576,10 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                     <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
                       Recommended Remediation Checklist
                     </h4>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
+                    <p className="text-[12px] text-slate-500 mt-0.5">
                       Suggestions from rule-based checks on this page's GA4 and Search Console data.
                     </p>
-                    {!canPlan && <p className="text-[11px] text-slate-500">View only: your access level cannot add activities.</p>}
+                    {!canPlan && <p className="text-[12px] text-slate-500">View only: your access level cannot add activities.</p>}
                   </div>
                   {canPlan && (
                   <button
@@ -602,10 +602,10 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                         <div className="min-w-0 flex-1 space-y-1.5">
                           <h5 className="text-xs font-bold text-slate-900 leading-snug break-words">{plan.title}</h5>
                           <div className="flex flex-wrap gap-1.5">
-                            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold">
+                            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold">
                               {plan.category}
                             </span>
-                            <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-2 py-0.5 rounded-full uppercase font-bold tracking-wide border ${
+                            <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full uppercase font-bold tracking-wide border ${
                               plan.priority === 'critical'
                                 ? 'bg-rose-50 text-rose-700 border-rose-200'
                                 : 'bg-amber-50 text-amber-700 border-amber-200'
@@ -622,7 +622,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                           const scheduled = !saving && isAlreadyScheduled(title);
                           if (!canPlan)
                             return scheduled ? (
-                              <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 self-start text-[10px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+                              <span className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 self-start text-[11px] px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
                                 <CheckCircle2 className="w-3 h-3" /> Scheduled
                               </span>
                             ) : null;
@@ -757,7 +757,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
 
         {/* Modal Footer */}
         <div className="px-4 sm:px-6 py-3.5 border-t border-slate-200 bg-slate-50 rounded-b-3xl flex items-center justify-between gap-3 shrink-0">
-          <div className="min-w-0 truncate text-[11px] text-slate-500">
+          <div className="min-w-0 truncate text-[12px] text-slate-500">
             Path: <span className="font-mono text-slate-800 font-bold">{item.cleanPath}</span>
           </div>
           <button

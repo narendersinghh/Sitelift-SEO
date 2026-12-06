@@ -209,7 +209,7 @@ export const SOURCE_TONES: Record<string, string> = {
   conflict: 'bg-amber-50 text-amber-800 border-amber-200'
 };
 
-export const pill = 'inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full border text-[10px] font-bold';
+export const pill = 'inline-flex items-center gap-1 whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full border text-[11px] font-bold';
 
 /* ------------------------------ Download ------------------------------ */
 

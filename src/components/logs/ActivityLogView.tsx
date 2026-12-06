@@ -186,7 +186,7 @@ export const ActivityLogView: React.FC<Props> = ({ onOpenSettings }) => {
             </button>
           </div>
         </div>
-        <p className="text-[11px] text-slate-500 flex items-start gap-1.5">
+        <p className="text-[12px] text-slate-500 flex items-start gap-1.5">
           <Info className="w-3.5 h-3.5 shrink-0 mt-px text-slate-400" aria-hidden="true" />
           <span>
             Activity is kept for {retention} days.{' '}
@@ -251,7 +251,7 @@ export const ActivityLogView: React.FC<Props> = ({ onOpenSettings }) => {
                     </td>
                     <td className={`${td} hidden sm:table-cell max-w-[160px]`}>
                       <div className="font-semibold text-slate-800 truncate" title={e.userEmail || who}>{who}</div>
-                      {e.ip && <div className="text-[10px] text-slate-400 truncate" title={e.userAgent || ''}>{e.ip}</div>}
+                      {e.ip && <div className="text-[11px] text-slate-400 truncate" title={e.userAgent || ''}>{e.ip}</div>}
                     </td>
                     <td className={`${td} max-w-0 w-full md:w-[220px] md:min-w-[220px]`}>
                       <div className="flex items-start gap-2 min-w-0">
@@ -262,15 +262,15 @@ export const ActivityLogView: React.FC<Props> = ({ onOpenSettings }) => {
                           <div className="font-bold text-slate-900 flex items-center gap-1.5 min-w-0">
                             <span className="truncate">{actionLabel(e.action)}</span>
                             {(e.count || 1) > 1 && (
-                              <span className="whitespace-nowrap shrink-0 px-1.5 py-px rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold" title={`${e.count} times within a few minutes`}>
+                              <span className="whitespace-nowrap shrink-0 px-1.5 py-px rounded-full bg-slate-100 text-slate-600 text-[11px] font-bold" title={`${e.count} times within a few minutes`}>
                                 x{e.count}
                               </span>
                             )}
                           </div>
                           {/* Small screens: details, user and project under the action. */}
-                          {e.details && <div className="md:hidden text-[11px] text-slate-600 [overflow-wrap:anywhere] mt-0.5">{e.details}</div>}
-                          <div className="sm:hidden text-[10px] text-slate-400 truncate mt-0.5">{who}</div>
-                          {project && <div className="lg:hidden text-[10px] text-slate-400 truncate">{project}</div>}
+                          {e.details && <div className="md:hidden text-[12px] text-slate-600 [overflow-wrap:anywhere] mt-0.5">{e.details}</div>}
+                          <div className="sm:hidden text-[11px] text-slate-400 truncate mt-0.5">{who}</div>
+                          {project && <div className="lg:hidden text-[11px] text-slate-400 truncate">{project}</div>}
                         </div>
                       </div>
                     </td>
@@ -285,7 +285,7 @@ export const ActivityLogView: React.FC<Props> = ({ onOpenSettings }) => {
           </tbody>
         </table>
         {items.length > 0 && (
-          <div className="px-4 py-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+          <div className="px-4 py-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[12px] text-slate-500">
             <span>
               Showing {items.length} of {data?.total ?? items.length}
             </span>

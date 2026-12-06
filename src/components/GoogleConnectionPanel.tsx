@@ -209,7 +209,7 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
             Google connection (GA4 & Search Console)
           </h2>
           <p className="text-xs text-slate-500 mt-1">One connection for all your websites. Credentials are stored on your server only and never shown in the browser.</p>
-          {!admin && <p className="text-[11px] text-slate-500 mt-1">View only: only an administrator can change the workspace Google connection.</p>}
+          {!admin && <p className="text-[12px] text-slate-500 mt-1">View only: only an administrator can change the workspace Google connection.</p>}
         </div>
         {status && (
           <span className={`whitespace-nowrap shrink-0 self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold ${status.connected ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>
@@ -239,8 +239,8 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
                   {m.title}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  {m.badge && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-accent text-black font-bold">{m.badge}</span>}
-                  {status?.mode === m.id && status.connected && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">In use</span>}
+                  {m.badge && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-accent text-black font-bold">{m.badge}</span>}
+                  {status?.mode === m.id && status.connected && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">In use</span>}
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">{m.desc}</p>
@@ -278,7 +278,7 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
                 ))}
               </tbody>
             </table>
-            <p className="text-[11px] text-slate-500 mt-2">Both read the same data (read-only) and both work with the nightly scheduler.</p>
+            <p className="text-[12px] text-slate-500 mt-2">Both read the same data (read-only) and both work with the nightly scheduler.</p>
           </div>
         </details>
 
@@ -311,12 +311,12 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
             <Step n={2} title="Upload the key file" done={!!sa && !replacing}>
               {sa && !replacing ? (
                 <div className="p-3.5 rounded-xl bg-emerald-50/60 border border-emerald-200 space-y-2">
-                  <div className="text-[11px] font-semibold text-emerald-800 uppercase tracking-wide">Connected service account</div>
+                  <div className="text-[12px] font-semibold text-emerald-800 uppercase tracking-wide">Connected service account</div>
                   <div className="flex flex-wrap items-center gap-2">
                     <code className="text-xs sm:text-sm font-semibold text-slate-900 break-all bg-white border border-emerald-200 rounded-lg px-2.5 py-1.5">{sa.email}</code>
                     <CopyButton value={sa.email} label="Copy email" />
                   </div>
-                  <div className="text-[11px] text-slate-500">Project: {sa.projectId || '—'} {sa.savedAt ? `· added ${new Date(sa.savedAt).toLocaleDateString()}` : ''}</div>
+                  <div className="text-[12px] text-slate-500">Project: {sa.projectId || 'n/a'} {sa.savedAt ? `· added ${new Date(sa.savedAt).toLocaleDateString()}` : ''}</div>
                   {admin && (
                   <div className="flex gap-2 pt-1">
                     <button type="button" onClick={() => setReplacing(true)} className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-blue-700">
@@ -356,7 +356,7 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
                   >
                     {busy ? <Loader2 className="w-6 h-6 mx-auto text-blue-600 animate-spin" /> : <Upload className="w-6 h-6 mx-auto text-blue-600" />}
                     <p className="mt-2 text-sm font-semibold text-slate-800">{busy ? 'Verifying with Google…' : 'Drop the .json key here or click to choose'}</p>
-                    <p className="text-[11px] text-slate-500 mt-1">We check the key with Google before saving it.</p>
+                    <p className="text-[12px] text-slate-500 mt-1">We check the key with Google before saving it.</p>
                     <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={e => {
                       onFile(e.target.files?.[0]);
                       e.target.value = '';
@@ -367,7 +367,7 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
                   </button>
                   {pasteOpen && (
                     <div className="space-y-2">
-                      <textarea value={pasted} onChange={e => setPasted(e.target.value)} rows={5} placeholder='{"type": "service_account", "project_id": "…", …}' className="w-full p-3 font-mono text-[11px] bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500" />
+                      <textarea value={pasted} onChange={e => setPasted(e.target.value)} rows={5} placeholder='{"type": "service_account", "project_id": "…", …}' className="w-full p-3 font-mono text-[12px] bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500" />
                       <button type="button" disabled={busy || !pasted.trim()} onClick={() => uploadKey(pasted)} className="px-4 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold disabled:opacity-50">
                         Verify & save key
                       </button>
@@ -411,12 +411,12 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
                   <CopyButton value={sa.email} />
                 </div>
               )}
-              <p className="text-[11px] text-slate-500">Tip: in Search Console a Domain property (sc-domain:example.com) gives the most complete data.</p>
+              <p className="text-[12px] text-slate-500">Tip: in Search Console a Domain property (sc-domain:example.com) gives the most complete data.</p>
             </Step>
 
             <Step n={5} title="Confirm access, then pick properties per website">
               {sa ? <AccessCheck identity={sa.email} /> : <p>Upload your key first.</p>}
-              <p>Then open <strong>Google Connections</strong> in the sidebar for each website — Sitelift lists your properties and pre-selects the matching ones.</p>
+              <p>Then open <strong>Google Connections</strong> in the sidebar for each website. Sitelift lists your properties and pre-selects the matching ones.</p>
             </Step>
           </ol>
         )}
@@ -457,13 +457,13 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
                   });
                 }}
               >
-                <label className="text-[11px] font-semibold text-slate-700">
+                <label className="text-[12px] font-semibold text-slate-700">
                   Client ID
                   <input value={clientId} onChange={e => setClientId(e.target.value)} disabled={!admin} placeholder="123-abc.apps.googleusercontent.com" className="mt-1 w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500 font-mono" />
                 </label>
-                <label className="text-[11px] font-semibold text-slate-700">
+                <label className="text-[12px] font-semibold text-slate-700">
                   Client secret
-                  <input type="password" value={clientSecret} onChange={e => setClientSecret(e.target.value)} disabled={!admin} placeholder={o.hasClientSecret ? '•••••••• (saved — leave blank to keep)' : 'GOCSPX-…'} className="mt-1 w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500 font-mono" />
+                  <input type="password" value={clientSecret} onChange={e => setClientSecret(e.target.value)} disabled={!admin} placeholder={o.hasClientSecret ? '•••••••• (saved, leave blank to keep)' : 'GOCSPX-…'} className="mt-1 w-full px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-blue-500 font-mono" />
                 </label>
                 {admin && (
                 <div>

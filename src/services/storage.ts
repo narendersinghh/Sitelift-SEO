@@ -155,6 +155,9 @@ const fingerprint = (s: string): number => {
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 type SaveListener = (status: SaveStatus, message?: string) => void;
 
+/** Website records completed with default status / timezone / brand terms (see getWebsites). */
+const normalizedSites = new WeakMap<Website, Website>();
+
 class StorageService {
   private cache: Record<string, any> = {};
   private pending = new Map<string, ReturnType<typeof setTimeout>>();
@@ -453,7 +456,18 @@ class StorageService {
   // Websites
   public getWebsites(): Website[] {
     const list = this.get<Website[]>(STORAGE_KEYS.WEBSITES, initialWebsites);
-    return list.filter(w => w.status !== 'deleted');
+    // Records created by older versions, imports or the API may lack status, timezone or brand terms:
+    // fill the defaults so screens never show an empty status badge, timezone or brand list.
+    // Complete records are returned as they are (same object), so React dependencies stay stable.
+    return list.filter(w => w && w.status !== 'deleted').map(w => {
+      if (w.status && typeof w.timezone === 'string' && Array.isArray(w.brandTerms)) return w;
+      let fixed = normalizedSites.get(w);
+      if (!fixed) {
+        fixed = { ...w, status: w.status || 'active', timezone: w.timezone || '', brandTerms: Array.isArray(w.brandTerms) ? w.brandTerms : [] };
+        normalizedSites.set(w, fixed);
+      }
+      return fixed;
+    });
   }
 
   public saveWebsite(site: Website): void {

@@ -478,7 +478,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
           <span className="text-xs font-bold text-slate-800">
             Optimized Pages & Outcome Verification ({items.length})
           </span>
-          <span className="text-[11px] text-slate-500">
+          <span className="text-[12px] text-slate-500">
             Click 'Details' or 'Research & Plan' to open detailed diagnosis & history
           </span>
         </div>
@@ -521,7 +521,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                     : item.stage === 'in_progress' ? { label: 'In progress', cls: 'bg-blue-50 text-blue-800 border-blue-200', Icon: ActivityIcon }
                     : { label: 'Planned', cls: 'bg-slate-100 text-slate-700 border-slate-200', Icon: Clock };
                   const badge = (
-                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border whitespace-nowrap ${status.cls}`} title={item.outcomeLabel}>
+                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[12px] font-semibold border whitespace-nowrap ${status.cls}`} title={item.outcomeLabel}>
                       <status.Icon className="w-3 h-3" />{status.label}
                     </span>
                   );
@@ -534,7 +534,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                             <ExternalLink className="w-3 h-3" />
                           </a>
                         </div>
-                        <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[10px] text-slate-500">
+                        <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[11px] text-slate-500">
                           <span className="sm:hidden">{badge}</span>
                           <span className={`px-1.5 rounded font-semibold border shrink-0 ${getBucketColor(item.category)}`}>{item.category}</span>
                           <span className="shrink-0">{item.activitiesCount} {item.activitiesCount === 1 ? 'task' : 'tasks'} · {item.lastActivityDate || item.firstPlannedDate}</span>
@@ -627,11 +627,11 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
-                  <div className="text-[11px] text-slate-500 font-medium">Organic Sessions</div>
+                  <div className="text-[12px] text-slate-500 font-medium">Organic Sessions</div>
                   <div className="text-base font-extrabold text-slate-900 mt-1">
                     {selectedDetailItem.metrics.currentSessions.toLocaleString()}
                   </div>
-                  <div className={`text-[11px] font-bold mt-0.5 ${
+                  <div className={`text-[12px] font-bold mt-0.5 ${
                     selectedDetailItem.metrics.sessionsChange >= 0 ? 'text-emerald-700' : 'text-rose-700'
                   }`}>
                     {signed(selectedDetailItem.metrics.sessionsChange)} ({signed(Number(selectedDetailItem.metrics.sessionsChangePct),1,'%')})
@@ -639,11 +639,11 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                 </div>
 
                 <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
-                  <div className="text-[11px] text-slate-500 font-medium">Search Clicks</div>
+                  <div className="text-[12px] text-slate-500 font-medium">Search Clicks</div>
                   <div className="text-base font-extrabold text-slate-900 mt-1">
                     {selectedDetailItem.metrics.currentClicks.toLocaleString()}
                   </div>
-                  <div className={`text-[11px] font-bold mt-0.5 ${
+                  <div className={`text-[12px] font-bold mt-0.5 ${
                     selectedDetailItem.metrics.clicksChange >= 0 ? 'text-emerald-700' : 'text-rose-700'
                   }`}>
                     {signed(selectedDetailItem.metrics.clicksChange)} ({signed(Number(selectedDetailItem.metrics.clicksChangePct),1,'%')})
@@ -651,22 +651,22 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                 </div>
 
                 <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
-                  <div className="text-[11px] text-slate-500 font-medium">Avg SERP Position</div>
+                  <div className="text-[12px] text-slate-500 font-medium">Avg SERP Position</div>
                   <div className="text-base font-extrabold text-slate-900 mt-1 font-mono">
-                    {selectedDetailItem.metrics.currentPosition > 0 ? `#${fmt(selectedDetailItem.metrics.currentPosition, 1)}` : '—'}
+                    {selectedDetailItem.metrics.currentPosition > 0 ? `#${fmt(selectedDetailItem.metrics.currentPosition, 1)}` : 'n/a'}
                   </div>
-                  <div className="text-[11px] text-slate-500 font-bold mt-0.5">
-                    Baseline: {selectedDetailItem.metrics.baselinePosition > 0 ? `#${fmt(selectedDetailItem.metrics.baselinePosition, 1)}` : '—'}
+                  <div className="text-[12px] text-slate-500 font-bold mt-0.5">
+                    Baseline: {selectedDetailItem.metrics.baselinePosition > 0 ? `#${fmt(selectedDetailItem.metrics.baselinePosition, 1)}` : 'n/a'}
                   </div>
                 </div>
 
                 <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
-                  <div className="text-[11px] text-slate-500 font-medium">CTR</div>
+                  <div className="text-[12px] text-slate-500 font-medium">CTR</div>
                   <div className="text-base font-extrabold text-slate-900 mt-1">
-                    {selectedDetailItem.metrics.currentImpressions > 0 ? `${fmt(selectedDetailItem.metrics.currentCtr, 2)}%` : '—'}
+                    {selectedDetailItem.metrics.currentImpressions > 0 ? `${fmt(selectedDetailItem.metrics.currentCtr, 2)}%` : 'n/a'}
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5 font-medium">
-                    Baseline: {selectedDetailItem.metrics.baselineImpressions > 0 ? `${fmt(selectedDetailItem.metrics.baselineCtr, 2)}%` : '—'}
+                  <div className="text-[12px] text-slate-500 mt-0.5 font-medium">
+                    Baseline: {selectedDetailItem.metrics.baselineImpressions > 0 ? `${fmt(selectedDetailItem.metrics.baselineCtr, 2)}%` : 'n/a'}
                   </div>
                 </div>
               </div>
@@ -702,12 +702,12 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                         <span className="text-xs font-bold text-slate-900">
                           {event.title}
                         </span>
-                        <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.2 rounded text-[10px] uppercase font-bold bg-slate-100 text-slate-700 border border-slate-300">
+                        <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.2 rounded text-[11px] uppercase font-bold bg-slate-100 text-slate-700 border border-slate-300">
                           {event.type.replace(/_/g, ' ')}
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-3 text-[11px] text-slate-500 flex-wrap">
+                      <div className="flex items-center gap-3 text-[12px] text-slate-500 flex-wrap">
                         <span className="flex items-center gap-1">
                           <User className="w-3 h-3 text-slate-400" />
                           {event.assignedUser || 'SEO Team'}
@@ -788,7 +788,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                 </div>
                 <div className="min-w-0">
                   <h3 id={addTitleId} className="text-sm font-bold text-slate-900">Plan Optimization Sprint</h3>
-                  <p className="text-[11px] text-slate-500">Queue a new SEO initiative for this URL.</p>
+                  <p className="text-[12px] text-slate-500">Queue a new SEO initiative for this URL.</p>
                 </div>
               </div>
             </div>
@@ -814,9 +814,9 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                   }`}
                 />
                 {targetUrlError ? (
-                  <p id={`${addTitleId}-url-error`} role="alert" className="mt-1 text-[11px] font-semibold text-rose-700">{targetUrlError}</p>
+                  <p id={`${addTitleId}-url-error`} role="alert" className="mt-1 text-[12px] font-semibold text-rose-700">{targetUrlError}</p>
                 ) : (
-                  <p className="mt-1 text-[11px] text-slate-500">A path like /blog/guide or a URL on {bareHost(website.domain)}.</p>
+                  <p className="mt-1 text-[12px] text-slate-500">A path like /blog/guide or a URL on {bareHost(website.domain)}.</p>
                 )}
               </div>
 
