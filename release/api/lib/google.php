@@ -159,7 +159,7 @@ function oauth_mark_needs_reauth(?string $siteId, string $why): void
         }
     }
     if ($first && function_exists('log_error_event')) {
-        log_error_event('google', 'Google sign-in expired or was revoked' . ($siteId !== null ? ' for project ' . $siteId : ''), $why . "\nSign in with Google again in Settings → Google Connection" . ($siteId !== null ? ' (project connection)' : '') . '.');
+        log_error_event('google', 'Google sign-in expired or was revoked' . ($siteId !== null ? ' for project ' . $siteId : ''), $why . "\nSign in with Google again in Settings, Google & Search APIs" . ($siteId !== null ? ' (project connection)' : '') . '.');
     }
 }
 
@@ -174,7 +174,7 @@ function oauth_refresh_token(array $o): array
     if ($status !== 200 || empty($json['access_token'])) {
         $msg = $json['error_description'] ?? ($json['error'] ?? 'Could not refresh the Google sign-in.');
         // invalid_grant = the sign-in expired (7-day "Testing" limit) or was revoked: it needs a new sign-in.
-        throw new RuntimeException($msg . ' Please sign in with Google again in Settings → Google Connection.', ($json['error'] ?? '') === 'invalid_grant' ? 401 : 0);
+        throw new RuntimeException($msg . ' Please sign in with Google again in Settings, Google & Search APIs.', ($json['error'] ?? '') === 'invalid_grant' ? 401 : 0);
     }
     return [$json['access_token'], time() + (int) ($json['expires_in'] ?? 3600) - 120];
 }
@@ -256,7 +256,7 @@ function google_access_token(bool $forceRefresh = false): string
         } else {
             $w = google_config()['oauth'];
             if (empty($w['clientId']) || empty($w['clientSecret'])) {
-                throw new RuntimeException('This project signs in with its own Google account, but the OAuth client was removed from Settings → Google Connection. Add it again, or switch this project to a service account.');
+                throw new RuntimeException('This project signs in with its own Google account, but the OAuth client was removed from Settings, Google & Search APIs. Add it again, or switch this project to a service account.');
             }
             $identity = 'oauth:' . $w['clientId'] . ':' . ($site['oauth']['email'] ?? '');
         }
@@ -288,12 +288,12 @@ function google_access_token(bool $forceRefresh = false): string
     $mode = $cfg['mode'];
     if ($mode === 'service_account') {
         if (!$cfg['serviceAccount']) {
-            throw new RuntimeException('No Google service account is connected yet. Go to Settings → Google Connection and upload your service account key.');
+            throw new RuntimeException('No Google service account is connected yet. Go to Settings, Google & Search APIs and upload your service account key.');
         }
         $identity = 'sa:' . $cfg['serviceAccount']['client_email'];
     } else {
         if (empty($cfg['oauth']['refreshToken'])) {
-            throw new RuntimeException('Google sign-in is not connected yet. Go to Settings → Google Connection and click "Sign in with Google".');
+            throw new RuntimeException('Google sign-in is not connected yet. Go to Settings, Google & Search APIs and click "Sign in with Google".');
         }
         $identity = 'oauth:' . ($cfg['oauth']['clientId'] ?? '');
     }
@@ -349,7 +349,7 @@ function google_error(int $status, $json, string $api): array
         $friendly = "The {$api} is not enabled in your Google Cloud project yet. Click \"Fix it\" to enable it, wait one minute, then try again.";
     } elseif ($status === 403 || $status === 401) {
         $friendly = $status === 401
-            ? 'Google rejected the credentials. Reconnect your Google account in Settings → Google Connection.'
+            ? 'Google rejected the credentials. Reconnect your Google account in Settings, Google & Search APIs.'
             : "Access denied. Make sure {$identity} has been added as a user on this property (see the setup steps), then try again.";
         if ($msg) {
             $friendly .= ' Google said: ' . $msg;
