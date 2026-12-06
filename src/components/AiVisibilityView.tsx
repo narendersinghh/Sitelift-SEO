@@ -15,12 +15,27 @@ import {
   ExternalLink,
   Info,
   TrendingUp,
-  TrendingDown
+  TrendingDown,
+  FileArchive,
+  Filter,
+  X
 } from 'lucide-react';
-import { Website, ExtraSearchType, SearchDaily, SearchExtras } from '../types';
+import { Website, ExtraSearchType, SearchDaily, GscAiDimension, GscAiImport } from '../types';
 import { storage } from '../services/storage';
 import { syncSearchExtras } from '../services/google';
-import { SEARCH_TYPE_LABELS, aiOverviewTotals, aiReferralSummary, parseGscAiExport, sumDaily } from '../services/searchExtras';
+import {
+  SEARCH_TYPE_LABELS,
+  AI_DIMENSION_ORDER,
+  AI_DIMENSION_NAMES,
+  AiImportFileReport,
+  aiImportRange,
+  aiOverviewDimensions,
+  aiOverviewTotals,
+  aiReferralSummary,
+  mergeAiImport,
+  readGscAiFiles,
+  sumDaily
+} from '../services/searchExtras';
 import { addDays, dataEndDate, rollingWindow, today } from '../utils/dates';
 import { fmt, compact, signed, ChangeCell, StackCell, th, td } from './ui/metrics';
 import { can } from '../services/permissions';
@@ -36,22 +51,32 @@ const PERIODS: { days: number; label: string }[] = [
   { days: 90, label: '3 months' }
 ];
 
-const DIMENSION_LABEL: Record<NonNullable<SearchExtras['aiOverview']>['dimension'], string> = {
-  date: 'by date',
-  page: 'by page',
-  country: 'by country',
-  device: 'by device',
-  query: 'by query',
-  other: 'rows'
-};
-
-const KEY_HEADER: Record<NonNullable<SearchExtras['aiOverview']>['dimension'], string> = {
+const KEY_HEADER: Record<GscAiDimension, string> = {
   date: 'Date',
   page: 'Page',
   country: 'Country',
   device: 'Device',
   query: 'Query',
+  appearance: 'Appearance',
   other: 'Item'
+};
+
+const BREAKDOWN_TITLE: Record<GscAiDimension, string> = {
+  date: 'Dates',
+  page: 'Top pages',
+  query: 'Top queries',
+  country: 'Countries',
+  device: 'Devices',
+  appearance: 'Search appearance',
+  other: 'Other rows'
+};
+
+/** Dimensions shown as full width tables (long keys); the others share a row on wider screens. */
+const WIDE_DIMS: GscAiDimension[] = ['page', 'query', 'other'];
+
+const fmtLongDay = (d: string) => {
+  const x = new Date(d + 'T12:00:00');
+  return Number.isNaN(x.getTime()) ? d : x.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 };
 
 const fmtDay = (d: string) => {
@@ -214,6 +239,137 @@ const MiniBars: React.FC<{ data: { date: string; value: number }[]; label: strin
   );
 };
 
+/** One imported breakdown (pages, queries, countries, devices…) as a compact table with the share of clicks. */
+const Breakdown: React.FC<{ data: GscAiImport }> = ({ data }) => {
+  const [open, setOpen] = useState(false);
+  const total = data.rows.reduce((a, r) => a + r.clicks, 0);
+  const totalImpr = data.rows.reduce((a, r) => a + r.impressions, 0);
+  const byClicks = total > 0;
+  const shown = data.rows.slice(0, open ? 50 : 10);
+  const all = data.totalRows || data.rows.length;
+  return (
+    <div className="min-w-0 space-y-2">
+      <div className="flex items-center gap-2 flex-wrap">
+        <h3 className="font-heading text-xs font-bold text-slate-900">{BREAKDOWN_TITLE[data.dimension]}</h3>
+        <Pill className="bg-slate-50 border-slate-200 text-slate-600" title={data.fileName}>
+          {fmt(all)} {all === 1 ? 'row' : 'rows'}
+        </Pill>
+      </div>
+      <div className="overflow-x-auto -mx-4 sm:mx-0">
+        <table className="w-full text-xs">
+          <thead className="bg-slate-50 border-y border-slate-200">
+            <tr>
+              <th className={`${th} text-left`}>{KEY_HEADER[data.dimension]}</th>
+              <th className={`${th} text-right`}>Clicks</th>
+              <th className={`${th} text-right hidden sm:table-cell`}>Impressions</th>
+              <th className={`${th} text-right`}>CTR</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {shown.map((r, i) => {
+              const share = byClicks ? (r.clicks / total) * 100 : totalImpr ? (r.impressions / totalImpr) * 100 : 0;
+              return (
+                <tr key={r.key + i} className="hover:bg-slate-50/60">
+                  <td className={td}>
+                    <div className={`truncate ${WIDE_DIMS.includes(data.dimension) ? 'max-w-[170px] sm:max-w-[520px]' : 'max-w-[170px] sm:max-w-[260px]'} font-medium text-slate-800`} title={r.key}>
+                      {data.dimension === 'page' ? shortKey(r.key) : r.key}
+                    </div>
+                    <div className="mt-1 flex items-center gap-2" title={`${fmt(share, 1)}% of ${byClicks ? 'clicks' : 'impressions'}`}>
+                      <span className="h-1 w-16 sm:w-24 rounded-full bg-slate-100 overflow-hidden shrink-0">
+                        <span className="block h-full bg-[#101ec5]" style={{ width: `${Math.min(100, Math.max(share > 0 ? 2 : 0, share))}%` }} />
+                      </span>
+                      <span className="text-[10px] text-slate-500 font-mono whitespace-nowrap">
+                        {fmt(share, 1)}%<span className="sm:hidden"> · {compact(r.impressions)} impr.</span>
+                      </span>
+                    </div>
+                  </td>
+                  <td className={`${td} text-right font-mono font-bold text-slate-900`}>{fmt(r.clicks)}</td>
+                  <td className={`${td} text-right font-mono text-slate-700 hidden sm:table-cell`}>{fmt(r.impressions)}</td>
+                  <td className={`${td} text-right font-mono text-slate-700`}>{r.impressions ? `${fmt(r.ctr, 2)}%` : 'n/a'}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+        <span>
+          {shown.length < all ? `Top ${fmt(shown.length)} of ${fmt(all)} by clicks.` : `All ${fmt(all)} ${all === 1 ? 'row' : 'rows'}.`} Bar: share of {byClicks ? 'clicks' : 'impressions'}
+          {data.totalRows ? ` (of the top ${fmt(data.rows.length)} kept)` : ''}.
+        </span>
+        {data.rows.length > 10 && (
+          <button type="button" onClick={() => setOpen(o => !o)} className="font-semibold text-[#101ec5] underline underline-offset-2 whitespace-nowrap">
+            {open ? 'Show top 10' : `Show top ${fmt(Math.min(50, data.rows.length))}`}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const FILE_LABEL = (r: AiImportFileReport) =>
+  r.dimension === 'filters' ? 'Filters' : r.dimension ? AI_DIMENSION_NAMES[r.dimension] : '';
+
+/** What the last upload did with each file. */
+const ImportSummary: React.FC<{ files: AiImportFileReport[]; kept: GscAiDimension[]; replacedAll: boolean; saved: boolean; onClose: () => void }> = ({
+  files,
+  kept,
+  replacedAll,
+  saved,
+  onClose
+}) => {
+  const read = files.filter(f => f.ok);
+  const skipped = files.filter(f => !f.ok);
+  // When every file came from the same zip, name it once instead of on every line.
+  const zips = Array.from(new Set(files.map(f => f.zip || '')));
+  const oneZip = zips.length === 1 && zips[0] ? zips[0] : '';
+  return (
+    <div className={`rounded-xl border p-3 text-xs space-y-2 ${saved ? 'border-emerald-200 bg-emerald-50/60' : 'border-rose-200 bg-rose-50/60'}`}>
+      <div className="flex items-start gap-2">
+        {saved ? <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-px" /> : <AlertCircle className="w-4 h-4 text-rose-700 shrink-0 mt-px" />}
+        <p className={`font-semibold min-w-0 flex-1 ${saved ? 'text-emerald-900' : 'text-rose-900'}`}>
+          {saved
+            ? `Imported ${read.length} ${read.length === 1 ? 'file' : 'files'}${skipped.length ? `, skipped ${skipped.length}` : ''}.`
+            : 'Nothing was imported: no file had Generative AI report data.'}
+          {oneZip && <span className="block font-normal text-[11px] text-slate-600 break-all">From {oneZip}</span>}
+        </p>
+        <button type="button" onClick={onClose} aria-label="Close the import summary" className="p-0.5 rounded-md text-slate-500 hover:bg-white/70 shrink-0">
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+      <ul className="space-y-1.5 pl-6">
+        {files.map((f, i) => (
+          <li key={i} className="min-w-0">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className={`font-mono break-all ${f.ok ? 'text-slate-800' : 'text-slate-500'}`}>{f.name}</span>
+              {f.ok ? (
+                <Pill className="bg-[#f5d708]/30 border-[#f5d708] text-slate-900">
+                  {FILE_LABEL(f)} · {fmt(f.rows ?? 0)} {f.dimension === 'filters' ? (f.rows === 1 ? 'filter' : 'filters') : f.rows === 1 ? 'row' : 'rows'}
+                </Pill>
+              ) : (
+                <Pill className="bg-white border-slate-300 text-slate-600">Skipped</Pill>
+              )}
+            </div>
+            {((f.zip && !oneZip) || f.reason || f.note || f.totalRows) && (
+              <div className="text-[11px] text-slate-500 leading-snug break-words">
+                {[!oneZip && f.zip && `from ${f.zip}`, f.reason, f.note, f.totalRows && `top ${fmt(f.rows ?? 0)} of ${fmt(f.totalRows)} rows kept`].filter(Boolean).join(' · ')}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {saved && kept.length > 0 && (
+        <p className="text-[11px] text-slate-600 pl-6">
+          Kept from the earlier import because it covers the same dates: {kept.map(d => AI_DIMENSION_NAMES[d]).join(', ')}.
+        </p>
+      )}
+      {saved && replacedAll && (
+        <p className="text-[11px] text-slate-600 pl-6">The earlier import covered other dates (or its dates were unknown), so it was replaced completely.</p>
+      )}
+    </div>
+  );
+};
+
 /* ---------- view ---------- */
 
 export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onNavigateToConnections }) => {
@@ -225,7 +381,10 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState<{ ok: boolean; text: string; errors: string[] } | null>(null);
   const [importError, setImportError] = useState('');
-  const [importOk, setImportOk] = useState('');
+  const [importing, setImporting] = useState(false);
+  const [importReport, setImportReport] = useState<{ files: AiImportFileReport[]; kept: GscAiDimension[]; replacedAll: boolean; saved: boolean } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
   const [aiMetric, setAiMetric] = useState<'auto' | 'clicks' | 'impressions'>('auto');
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -274,40 +433,71 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
     }
   };
 
-  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  /** Import the Search Console zip and / or any of its CSV files (picked or dropped). */
+  const importFiles = async (list: File[]) => {
+    if (!list.length || importing) return;
+    setImporting(true);
     setImportError('');
-    setImportOk('');
-    if (/\.zip$/i.test(file.name)) {
-      setImportError('This is the zip file from Search Console. Unzip it first, then upload one of the CSV files inside (for example Dates.csv).');
-      return;
-    }
-    if (/\.xlsx?$/i.test(file.name)) {
-      setImportError('Excel files are not supported. In Search Console choose Export → Download CSV, unzip it and upload Dates.csv.');
-      return;
-    }
+    setImportReport(null);
     try {
-      const text = await file.text();
-      const res = parseGscAiExport(text, file.name);
-      if ('error' in res) {
-        setImportError(res.error);
+      const parsed = await readGscAiFiles(list);
+      const merged = mergeAiImport(storage.getSearchExtras(website.id), parsed);
+      if (!merged) {
+        setImportReport({ files: parsed.files, kept: [], replacedAll: false, saved: false });
+        if (parsed.filters) setImportError('Only the Filters file was found. Upload the whole zip, or the data files (Dates.csv, Pages.csv…) together with it.');
         return;
       }
-      storage.saveSearchExtras(website.id, { aiOverview: res.data });
-      setImportOk(`Imported ${fmt(res.data.rows.length)} rows from ${res.data.fileName}.`);
+      storage.saveSearchExtras(website.id, merged.patch);
+      setImportReport({ files: parsed.files, kept: merged.kept, replacedAll: merged.replacedAll, saved: true });
       setAiMetric('auto');
       reload();
     } catch (err: any) {
-      setImportError(err?.message || 'Could not read this file.');
+      setImportError(err?.message || 'Could not read these files.');
+    } finally {
+      setImporting(false);
     }
   };
 
+  const onFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const list: File[] = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = '';
+    void importFiles(list);
+  };
+
+  // Drag and drop onto the AI Overviews card (only for users who may import).
+  const hasFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types || []).includes('Files');
+  const dropHandlers = canSync
+    ? {
+        onDragEnter: (e: React.DragEvent) => {
+          if (!hasFiles(e)) return;
+          e.preventDefault();
+          dragDepth.current++;
+          setDragging(true);
+        },
+        onDragOver: (e: React.DragEvent) => {
+          if (!hasFiles(e)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        },
+        onDragLeave: (e: React.DragEvent) => {
+          if (!hasFiles(e)) return;
+          dragDepth.current = Math.max(0, dragDepth.current - 1);
+          if (!dragDepth.current) setDragging(false);
+        },
+        onDrop: (e: React.DragEvent) => {
+          if (!hasFiles(e)) return;
+          e.preventDefault();
+          dragDepth.current = 0;
+          setDragging(false);
+          void importFiles(e.dataTransfer.files ? Array.from(e.dataTransfer.files) : []);
+        }
+      }
+    : {};
+
   const removeImport = () => {
     if (!window.confirm('Remove the imported AI Overviews & AI Mode data for this website?')) return;
-    storage.saveSearchExtras(website.id, { aiOverview: undefined });
-    setImportOk('');
+    storage.saveSearchExtras(website.id, { aiOverview: undefined, aiOverviewDims: undefined, aiOverviewFilters: undefined });
+    setImportReport(null);
     setImportError('');
     reload();
   };
@@ -339,6 +529,12 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
     }
     return { cur, prev: prev && prev.rows > 0 ? prev : null, scope, importedRange, trend };
   }, [ai, win]);
+  const aiDims = useMemo(() => aiOverviewDimensions(extras), [extras]);
+  const aiBreakdowns = AI_DIMENSION_ORDER.filter(d => d !== 'date' && aiDims[d]).map(d => aiDims[d]!);
+  const aiFiles = AI_DIMENSION_ORDER.filter(d => aiDims[d]).map(d => aiDims[d]!);
+  const aiRange = aiImportRange(aiDims, extras?.aiOverviewFilters);
+  const aiRangeText = aiRange.from && aiRange.to ? `${fmtLongDay(aiRange.from)} to ${fmtLongDay(aiRange.to)}` : aiRange.label || '';
+  const aiFilterItems = (extras?.aiOverviewFilters?.items || []).filter(f => f.name && f.value);
   const chartMetric: 'clicks' | 'impressions' = aiMetric !== 'auto' ? aiMetric : aiView && aiView.cur.clicks > 0 ? 'clicks' : 'impressions';
 
   /* ----- 2. AI assistants (GA4) ----- */
@@ -458,6 +654,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
       )}
 
       {/* 1. AI Overviews & AI Mode */}
+      <div className="relative" {...dropHandlers}>
       <Section
         icon={Sparkles}
         title="AI Overviews & AI Mode"
@@ -468,14 +665,16 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
               <button
                 type="button"
                 onClick={() => fileRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap bg-white border border-slate-300 hover:bg-slate-50 text-slate-800"
+                disabled={importing}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 disabled:opacity-50"
               >
-                <Upload className="w-3.5 h-3.5" /> Replace import
+                <Upload className="w-3.5 h-3.5" /> Upload new export
               </button>
               <button
                 type="button"
                 onClick={removeImport}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap bg-white border border-rose-200 hover:bg-rose-50 text-rose-700"
+                disabled={importing}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap bg-white border border-rose-200 hover:bg-rose-50 text-rose-700 disabled:opacity-50"
               >
                 <Trash2 className="w-3.5 h-3.5" /> Remove
               </button>
@@ -483,18 +682,27 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
           ) : undefined
         }
       >
-        <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={onFile} aria-label="Search Console Generative AI CSV export" />
-        {importError && <Note tone="error">{importError}</Note>}
-        {importOk && (
-          <div className="flex items-center gap-2 text-xs text-emerald-800 font-semibold">
-            <CheckCircle2 className="w-4 h-4 shrink-0" /> {importOk}
+        <input
+          ref={fileRef}
+          type="file"
+          multiple
+          accept=".zip,.csv,.tsv,application/zip,application/x-zip-compressed,text/csv"
+          className="hidden"
+          onChange={onFile}
+          aria-label="Search Console Generative AI export: the zip or its CSV files"
+        />
+        {importing && (
+          <div className="flex items-center gap-2 text-xs text-slate-600 font-semibold" role="status">
+            <Loader2 className="w-4 h-4 animate-spin text-[#101ec5] shrink-0" /> Reading the files…
           </div>
         )}
+        {importError && <Note tone="error">{importError}</Note>}
+        {importReport && <ImportSummary {...importReport} onClose={() => setImportReport(null)} />}
 
         {(!ai || !aiView) && !canSync ? (
           <p className="text-xs text-slate-500">No AI Overviews & AI Mode data has been imported yet.</p>
         ) : !ai || !aiView ? (
-          <div className="grid gap-4 md:grid-cols-[1fr_auto] md:items-center">
+          <div className="grid gap-4 md:grid-cols-[1fr_minmax(220px,280px)] md:items-stretch">
             <ol className="space-y-2 text-xs text-slate-700">
               {[
                 <>
@@ -505,13 +713,14 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
                   for {website.domain}.
                 </>,
                 <>
-                  Go to <strong>Performance → Generative AI</strong> and pick the date range (for example the last 3 months).
+                  Go to <strong>Performance &gt; Generative AI</strong> and pick the date range (for example the last 3 months).
                 </>,
                 <>
-                  Click <strong>Export → Download CSV</strong> and unzip the downloaded file.
+                  Click <strong>Export &gt; Download CSV</strong>.
                 </>,
                 <>
-                  Upload <strong>Dates.csv</strong> for the daily trend, or <strong>Pages.csv</strong>, <strong>Countries.csv</strong> or <strong>Devices.csv</strong> for a breakdown.
+                  Upload the downloaded <strong>zip as it is</strong>, no need to unzip it. You can also upload several of its CSV files at once (Dates, Pages, Queries,
+                  Countries, Devices and Filters).
                 </>
               ].map((step, i) => (
                 <li key={i} className="flex items-start gap-2.5">
@@ -520,22 +729,48 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
                 </li>
               ))}
             </ol>
-            <button
-              type="button"
-              onClick={() => fileRef.current?.click()}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap bg-black hover:bg-slate-800 text-white shadow-xs w-full md:w-auto"
-            >
-              <Upload className="w-4 h-4" /> Import from Search Console
-            </button>
+            <div className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/60 p-4 flex flex-col items-center justify-center text-center gap-2">
+              <FileArchive className="w-6 h-6 text-slate-400" />
+              <p className="text-[11px] text-slate-500 leading-snug">Drop the zip or CSV files here</p>
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                disabled={importing}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold whitespace-nowrap bg-black hover:bg-slate-800 text-white shadow-xs w-full disabled:opacity-50"
+              >
+                <Upload className="w-4 h-4" /> Choose files
+              </button>
+              <p className="text-[10px] text-slate-400">.zip or .csv, up to 25 MB</p>
+            </div>
           </div>
         ) : (
           <>
-            <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-              <Pill className="bg-[#f5d708]/30 border-[#f5d708] text-slate-900">{ai.fileName}</Pill>
-              <span>
-                {fmt(ai.rows.length)} rows {DIMENSION_LABEL[ai.dimension]}
-                {aiView.importedRange && ` · ${aiView.importedRange}`} · imported {timeAgo(ai.importedAt)}
-              </span>
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                {aiFiles.map(f => (
+                  <Pill key={f.dimension} className="bg-[#f5d708]/30 border-[#f5d708] text-slate-900" title={`${AI_DIMENSION_NAMES[f.dimension]}: ${fmt(f.totalRows || f.rows.length)} rows`}>
+                    {f.fileName}
+                  </Pill>
+                ))}
+                {extras?.aiOverviewFilters && <Pill className="bg-white border-slate-300 text-slate-700">{extras.aiOverviewFilters.fileName}</Pill>}
+              </div>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                {aiRangeText ? `Covers ${aiRangeText}` : 'Date range n/a'} · imported {timeAgo(ai.importedAt)}
+              </p>
+              {aiFilterItems.length > 0 && (
+                <div className="flex items-start gap-1.5 text-[11px] text-slate-600">
+                  <Filter className="w-3.5 h-3.5 shrink-0 mt-px text-slate-400" />
+                  <span className="min-w-0 break-words">
+                    <span className="font-semibold">Filters in Search Console:</span>{' '}
+                    {aiFilterItems.map((f, i) => (
+                      <span key={i}>
+                        {i > 0 && ' · '}
+                        {f.name}: <span className="text-slate-900">{f.value}</span>
+                      </span>
+                    ))}
+                  </span>
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Kpi
@@ -559,59 +794,54 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
             {ai.dimension === 'date' && aiView.scope === 'all' && (
               <Note tone="warn">The imported dates don&rsquo;t overlap the selected period, so the totals cover the whole import. Import a newer export to compare periods.</Note>
             )}
+            {ai.dimension !== 'date' && (
+              <Note>This import has no Dates file, so the totals cover the whole export and there is no daily trend. Upload the whole zip to get both.</Note>
+            )}
 
-            {ai.dimension === 'date' ? (
-              aiView.trend.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Daily trend</span>
-                    <Capsules
-                      label="Chart metric"
-                      options={[
-                        { id: 'clicks', label: 'Clicks' },
-                        { id: 'impressions', label: 'Impressions' }
-                      ]}
-                      value={chartMetric}
-                      onChange={v => setAiMetric(v)}
-                    />
-                  </div>
-                  <MiniBars
-                    label="AI Overviews & AI Mode"
-                    unit={chartMetric}
-                    data={aiView.trend.map(d => ({ date: d.date, value: chartMetric === 'clicks' ? d.clicks : d.impressions }))}
-                    color={chartMetric === 'clicks' ? '#101ec5' : '#000000'}
+            {ai.dimension === 'date' && aiView.trend.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">Daily trend</span>
+                  <Capsules
+                    label="Chart metric"
+                    options={[
+                      { id: 'clicks', label: 'Clicks' },
+                      { id: 'impressions', label: 'Impressions' }
+                    ]}
+                    value={chartMetric}
+                    onChange={v => setAiMetric(v)}
                   />
                 </div>
-              )
-            ) : (
-              <div className="overflow-x-auto -mx-4 sm:mx-0">
-                <table className="w-full text-xs">
-                  <thead className="bg-slate-50 border-y border-slate-200">
-                    <tr>
-                      <th className={`${th} text-left`}>{KEY_HEADER[ai.dimension]}</th>
-                      <th className={`${th} text-right`}>Clicks</th>
-                      <th className={`${th} text-right hidden sm:table-cell`}>Impressions</th>
-                      <th className={`${th} text-right`}>CTR</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {ai.rows.slice(0, 10).map(r => (
-                      <tr key={r.key} className="hover:bg-slate-50/60">
-                        <td className={td}>
-                          <div className="truncate max-w-[150px] sm:max-w-[420px] font-medium text-slate-800" title={r.key}>
-                            {shortKey(r.key)}
-                          </div>
-                          <div className="sm:hidden text-[10px] text-slate-500 font-mono">{compact(r.impressions)} impr.</div>
-                        </td>
-                        <td className={`${td} text-right font-mono font-bold text-slate-900`}>{fmt(r.clicks)}</td>
-                        <td className={`${td} text-right font-mono text-slate-700 hidden sm:table-cell`}>{fmt(r.impressions)}</td>
-                        <td className={`${td} text-right font-mono text-slate-700`}>{r.impressions ? `${fmt(r.ctr, 2)}%` : 'n/a'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {ai.rows.length > 10 && <p className="text-[11px] text-slate-500 px-4 sm:px-0 pt-2">Top 10 of {fmt(ai.rows.length)} rows, by clicks.</p>}
+                <MiniBars
+                  label="AI Overviews & AI Mode"
+                  unit={chartMetric}
+                  data={aiView.trend.map(d => ({ date: d.date, value: chartMetric === 'clicks' ? d.clicks : d.impressions }))}
+                  color={chartMetric === 'clicks' ? '#101ec5' : '#000000'}
+                />
               </div>
+            )}
+
+            {aiBreakdowns.length > 0 && (
+              <div className="space-y-3 pt-1">
+                {aiBreakdowns.length > 0 && (
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    The tables below cover the whole export{aiRangeText ? ` (${aiRangeText})` : ''}, not the period selected above.
+                  </p>
+                )}
+                <div className="grid gap-5 md:grid-cols-2">
+                  {aiBreakdowns.map(d => (
+                    <div key={d.dimension} className={WIDE_DIMS.includes(d.dimension) ? 'md:col-span-2 min-w-0' : 'min-w-0'}>
+                      <Breakdown data={d} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {canSync && (
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                A new upload replaces the files it contains. Files you don&rsquo;t upload again are kept only when both uploads cover the same dates; otherwise the whole
+                import is replaced.
+              </p>
             )}
           </>
         )}
@@ -620,6 +850,14 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
           AI Mode. Clicks were added to the report in December 2026, so older exports may show impressions only.
         </Note>
       </Section>
+      {dragging && (
+        <div className="pointer-events-none absolute inset-0 z-10 rounded-2xl border-2 border-dashed border-[#101ec5] bg-[#101ec5]/5 backdrop-blur-[1px] flex items-start justify-center p-4 pt-20">
+          <div className="sticky top-24 rounded-xl bg-white border border-[#101ec5]/30 shadow-sm px-4 py-3 text-xs font-bold text-[#101ec5] flex items-center gap-2 text-center">
+            <Upload className="w-4 h-4 shrink-0" /> Drop the Search Console zip or CSV files to import them
+          </div>
+        </div>
+      )}
+      </div>
 
       {hasSynced && (
         <>
