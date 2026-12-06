@@ -1,4 +1,6 @@
 import React, { useId, useRef, useState } from 'react';
+import { RankSourceBadge } from './ui/RankSourceBadge';
+import { marketLabel } from '../data/countryIso3';
 import {
   X,
   TrendingDown,
@@ -358,13 +360,13 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
                   <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Current Google Rank</div>
-                  <div className="text-2xl font-bold text-slate-900 mt-1">{rankLabel}</div>
+                  <div className="text-2xl font-bold text-slate-900 mt-1 flex items-center gap-2">{rankLabel}<RankSourceBadge source={keyword.rankSource} scope={keyword.rankScope} asOf={keyword.lastTrackedAt} /></div>
                   <div className={`text-xs font-bold mt-0.5 flex items-center gap-1 ${
                     rankDiff > 0 ? 'text-emerald-600' : rankDiff < 0 ? 'text-rose-600' : 'text-slate-500'
                   }`}>
                     {rankDiff > 0 ? `▲${rankDiff} positions up` : rankDiff < 0 ? `▼${Math.abs(rankDiff)} positions down` : currentRank && previousRank ? 'Stable position' : 'No previous rank'}
                   </div>
-                  <div className="text-[10px] text-slate-500 mt-1">Device: {keyword.device || 'mobile'}</div>
+                  <div className="text-[10px] text-slate-500 mt-1">{keyword.rankScope ? `${keyword.rankSource === 'live' ? 'Live check' : 'Estimate'}: ${keyword.rankScope}` : `Market: ${marketLabel(keyword.country, keyword.device)}`}</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
@@ -535,11 +537,11 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                     Date-Wise Keyword Ranking Snapshots
                   </h4>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Recorded date-wise from monthly and request-based rank tracking cycles.
+                    One row per day. Est. = Search Console estimate, Live = rank provider check.
                   </p>
                 </div>
-                <div className="shrink-0 whitespace-nowrap text-xs text-slate-500 font-mono">
-                  Target: {keyword.device || 'desktop'} / {keyword.country || 'Global'}
+                <div className="shrink-0 whitespace-nowrap text-xs text-slate-500">
+                  Target: {marketLabel(keyword.country, keyword.device)}
                 </div>
               </div>
 
@@ -548,6 +550,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                   <thead className="bg-slate-100 border-b border-slate-200">
                     <tr>
                       <th className={th}>Date</th>
+                      <th className={th}>Source</th>
                       <th className={`${th} text-right`}>Rank</th>
                       <th className={`${th} text-right`}>Change</th>
                     </tr>
@@ -555,7 +558,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                   <tbody className="divide-y divide-slate-100 bg-white">
                     {rankSnapshots.length === 0 && (
                       <tr>
-                        <td colSpan={3} className={`${td} text-center text-slate-500`}>No rank checks recorded yet.</td>
+                        <td colSpan={4} className={`${td} text-center text-slate-500`}>No rank checks recorded yet.</td>
                       </tr>
                     )}
                     {rankSnapshots.map((snap, idx) => (
@@ -564,7 +567,10 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                           {snap.snapshotDate}
                           {snap.device && snap.device !== (keyword.device || 'desktop') && <span className="ml-2 text-[10px] text-slate-400 capitalize font-sans font-normal">{snap.device}</span>}
                         </td>
-                        <td className={`${td} text-right font-mono font-bold text-slate-900`}>{snap.rank ? `#${snap.rank}` : <span className="text-slate-400 font-normal">Not in top 100</span>}</td>
+                        <td className={`${td} whitespace-nowrap`}>
+                          {snap.source ? <span className="inline-flex items-center gap-1.5"><RankSourceBadge source={snap.source} scope={snap.scope} asOf={snap.snapshotDate} /><span className="text-[10px] text-slate-500">{snap.scope}</span></span> : <span className="text-[10px] text-slate-400">n/a</span>}
+                        </td>
+                        <td className={`${td} text-right font-mono font-bold text-slate-900`}>{snap.rank ? `#${snap.rank}` : <span className="text-slate-400 font-normal">{snap.source === 'estimate' ? 'No GSC data' : 'Not in top 100'}</span>}</td>
                         <td className={`${td} text-right font-mono font-bold whitespace-nowrap ${snap.rankChange > 0 ? 'text-emerald-700' : snap.rankChange < 0 ? 'text-rose-700' : 'text-slate-400'}`}>
                           {snap.rankChange > 0 ? `▲${snap.rankChange}` : snap.rankChange < 0 ? `▼${Math.abs(snap.rankChange)}` : '='}
                         </td>

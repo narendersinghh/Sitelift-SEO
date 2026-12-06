@@ -194,9 +194,15 @@ export interface Keyword {
   bestRank: number | null;
   rankedUrl?: string;
   serpFeatures?: string[];
+  /** Where currentRank came from: a Search Console estimate or a live SERP check by a rank provider. */
+  rankSource?: RankSource;
+  /** What the rank covers, e.g. "India, Mobile" or "All countries and devices" (estimate fallback). */
+  rankScope?: string;
   lastTrackedAt: string | null;
   createdAt: string;
 }
+
+export type RankSource = 'estimate' | 'live';
 
 export interface KeywordRankSnapshot {
   id: string;
@@ -212,6 +218,8 @@ export interface KeywordRankSnapshot {
   language: string;
   device: 'desktop' | 'mobile';
   serpFeatures?: string[];
+  source?: RankSource;
+  scope?: string;
 }
 
 export type MatchType = 'contains' | 'starts_with' | 'ends_with' | 'regex' | 'exact' | 'glob' | 'query_param';
@@ -1080,4 +1088,10 @@ export interface SearchExtras {
     dimension: 'date' | 'page' | 'country' | 'device' | 'query' | 'other';
     rows: GscAiImportRow[];
   };
+  /** Search Console rows for the tracked keywords split by country, device and page (28 days), for rank estimates. */
+  rankSegments?: { startDate: string; endDate: string; fetchedAt: string; rows: RankSegmentRow[] };
+  rankSegmentsError?: string;
 }
+
+/** [query, country (ISO alpha-3, lower case), device (MOBILE | DESKTOP | TABLET), page, clicks, impressions, position] */
+export type RankSegmentRow = [string, string, string, string, number, number, number];

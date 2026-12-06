@@ -79,7 +79,18 @@ function cron_extras_sync(array $site, int $days = 90): array
     google_use_site((string) $site['id']);
     try {
         try {
-            $data = google_extras_data(['websiteId' => $site['id'], 'siteUrl' => $siteUrl, 'propertyId' => $propertyId, 'days' => $days]);
+            $keywords = [];
+            if (cg_truthy($siteUrl)) {
+                foreach ((array) (state_read('sitelift_keywords') ?? []) as $k) {
+                    if (is_array($k) && ($k['websiteId'] ?? null) === $site['id'] && ($k['status'] ?? '') === 'active') {
+                        $t = preg_replace('/\s+/u', ' ', mb_strtolower(trim((string) ($k['keyword'] ?? ''))));
+                        if ($t !== '') {
+                            $keywords[$t] = true;
+                        }
+                    }
+                }
+            }
+            $data = google_extras_data(['websiteId' => $site['id'], 'siteUrl' => $siteUrl, 'propertyId' => $propertyId, 'days' => $days, 'keywords' => array_slice(array_keys($keywords), 0, 1000)]);
         } catch (Throwable $e) {
             return ['ok' => false, 'errors' => [$e->getMessage() ?: 'Could not reach Google.']];
         }
@@ -682,6 +693,17 @@ function cron_extras_store(array $site, array $data): array
                     ]
                     : ['eligible' => false, 'branded' => cg_or($prevBranded['branded'] ?? null, []), 'nonBranded' => cg_or($prevBranded['nonBranded'] ?? null, [])];
                 $patch['brandedError'] = CG_UNDEF;
+            }
+        }
+
+        if (cg_truthy($siteUrl) && cg_truthy($data['rankSegments'] ?? null)) {
+            $rs = $data['rankSegments'];
+            if (cg_truthy($rs['error'] ?? null)) {
+                $patch['rankSegmentsError'] = cg_or($rs['error']['message'] ?? null, 'Search Console request failed.');
+                $errors[] = 'Rank estimates by country and device (Search Console): ' . cg_str($patch['rankSegmentsError']);
+            } else {
+                $patch['rankSegments'] = ['startDate' => $rs['startDate'] ?? null, 'endDate' => $rs['endDate'] ?? null, 'fetchedAt' => cg_iso_now(), 'rows' => array_values((array) ($rs['rows'] ?? []))];
+                $patch['rankSegmentsError'] = CG_UNDEF;
             }
         }
 
