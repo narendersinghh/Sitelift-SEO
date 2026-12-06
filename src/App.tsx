@@ -21,7 +21,7 @@ const ReportsView = lazy(() => import('./components/ReportsView').then(m => ({ d
 const ConnectionsView = lazy(() => import('./components/ConnectionsView').then(m => ({ default: m.ConnectionsView })));
 const WebsitesView = lazy(() => import('./components/WebsitesView').then(m => ({ default: m.WebsitesView })));
 const CategoryRulesView = lazy(() => import('./components/CategoryRulesView').then(m => ({ default: m.CategoryRulesView })));
-const SyncLogsView = lazy(() => import('./components/SyncLogsView').then(m => ({ default: m.SyncLogsView })));
+const LogsView = lazy(() => import('./components/logs/LogsView').then(m => ({ default: m.LogsView })));
 const UsersView = lazy(() => import('./components/UsersView').then(m => ({ default: m.UsersView })));
 const SettingsView = lazy(() => import('./components/SettingsView').then(m => ({ default: m.SettingsView })));
 const UpdatesView = lazy(() => import('./components/UpdatesView').then(m => ({ default: m.UpdatesView })));
@@ -182,7 +182,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
           <ErrorBoundary key={activeTab} label="This screen">
           <Suspense fallback={<div className="py-24 flex justify-center text-slate-400" role="status" aria-label="Loading"><Loader2 className="w-6 h-6 animate-spin" /></div>}>
           {/* If no website exists yet and user is on a website-specific tab */}
-          {!activeWebsite && !['websites', 'settings', 'users', 'deployment'].includes(activeTab) && (
+          {!activeWebsite && !['websites', 'settings', 'users', 'deployment', 'sync_logs'].includes(activeTab) && (
             <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs max-w-2xl mx-auto space-y-6">
               <div className="text-center space-y-1.5">
                 <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
@@ -312,12 +312,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
             />
           )}
 
-          {activeTab === 'sync_logs' && activeWebsite && (
-            <SyncLogsView
-              website={activeWebsite}
-              onRefresh={refreshAllData}
-            />
-          )}
+          {activeTab === 'sync_logs' && <LogsView website={activeWebsite} onRefresh={refreshAllData} />}
 
           {activeTab === 'users' && (
             <UsersView onRefresh={refreshAllData} />

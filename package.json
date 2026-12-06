@@ -7,6 +7,7 @@
     "dev": "vite",
     "api": "SITELIFT_DATA_DIR=./storage php -S 127.0.0.1:8099 -t dist dev-router.php",
     "build": "vite build",
+    "release": "vite build --outDir release --emptyOutDir",
     "preview": "vite preview",
     "lint": "tsc --noEmit"
   },

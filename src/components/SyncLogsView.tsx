@@ -277,7 +277,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
           <div className="min-w-0">
             <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
               <Clock className="w-5 h-5 text-[#101ec5]" />
-              Sync &amp; Cron Logs
+              Sync &amp; Cron
             </h1>
             <p className="text-xs text-slate-500 mt-1 max-w-3xl">
               Data syncs and rank checks run on the server automatically. Insights, activity plans and monthly reports are prepared the next time someone opens Sitelift.

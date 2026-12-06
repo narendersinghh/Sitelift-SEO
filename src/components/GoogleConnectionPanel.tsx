@@ -228,11 +228,15 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
               onClick={() => switchMode(m.id)}
               className={`text-left p-4 rounded-xl border-2 transition-all ${tab === m.id ? 'border-blue-600 bg-blue-50/40' : 'border-slate-200 hover:border-slate-300'}`}
             >
-              <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                <m.icon className={`w-4 h-4 ${tab === m.id ? 'text-blue-600' : 'text-slate-500'}`} />
-                {m.title}
-                {m.badge && <span className="inline-flex items-center whitespace-nowrap shrink-0 ml-auto text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-accent text-black font-bold">{m.badge}</span>}
-                {status?.mode === m.id && status.connected && <span className="inline-flex items-center whitespace-nowrap shrink-0 ml-auto text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">In use</span>}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm font-bold text-slate-900">
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <m.icon className={`w-4 h-4 shrink-0 ${tab === m.id ? 'text-blue-600' : 'text-slate-500'}`} />
+                  {m.title}
+                </span>
+                <span className="ml-auto inline-flex items-center gap-1.5">
+                  {m.badge && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-accent text-black font-bold">{m.badge}</span>}
+                  {status?.mode === m.id && status.connected && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold">In use</span>}
+                </span>
               </div>
               <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">{m.desc}</p>
             </button>

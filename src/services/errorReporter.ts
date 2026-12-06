@@ -2,7 +2,7 @@ import { api, ApiError, setApiFailureHook } from './api';
 import { storage } from './storage';
 
 /**
- * Browser-side error reporting for Users → Error Logs.
+ * Browser-side error reporting for Logs → Errors.
  *
  * Captures uncaught errors, unhandled promise rejections, React render errors (via ui/ErrorBoundary),
  * API failures (network, HTTP 5xx, 409 conflicts), failed saves and lazy-chunk load failures, and sends

@@ -656,7 +656,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
-                  The server syncs GA4 &amp; Search Console data every day and checks keyword ranks on their cadence. Insights, activity plans and monthly reports are prepared the next time someone opens Sitelift. Scheduler status, the cron job command and the sync hour are in <a href="#/sync-logs" className="font-bold text-[#101ec5] hover:underline">Sync &amp; Cron Logs</a>.
+                  The server syncs GA4 &amp; Search Console data every day and checks keyword ranks on their cadence. Insights, activity plans and monthly reports are prepared the next time someone opens Sitelift. Scheduler status, the cron job command and the sync hour are in <a href="#/logs" className="font-bold text-[#101ec5] hover:underline">Logs, Sync &amp; Cron</a>.
                 </p>
               </div>
 
@@ -765,7 +765,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
             </div>
 
             <div className="pt-3 border-t border-slate-100 text-[11px] text-slate-500 leading-relaxed">
-              <strong className="text-slate-700">How scheduling works:</strong> an hourly cron job on your hosting runs the server scheduler, so data syncs and rank checks happen even when no one is signed in. Until the cron job is set up, Sitelift runs them in the browser while it is open. Use <em>Run Automation Now</em> to refresh immediately, or open <a href="#/sync-logs" className="font-bold text-[#101ec5] hover:underline">Sync &amp; Cron Logs</a> for the scheduler settings.
+              <strong className="text-slate-700">How scheduling works:</strong> an hourly cron job on your hosting runs the server scheduler, so data syncs and rank checks happen even when no one is signed in. Until the cron job is set up, Sitelift runs them in the browser while it is open. Use <em>Run Automation Now</em> to refresh immediately, or open <a href="#/logs" className="font-bold text-[#101ec5] hover:underline">Logs, Sync &amp; Cron</a> for the scheduler settings.
             </div>
           </div>
         </div>
@@ -860,7 +860,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
               </div>
 
               <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                <label htmlFor="retention-syncLogsDays" className="block text-slate-700 mb-1 font-bold">Sync & Cron Logs</label>
+                <label htmlFor="retention-syncLogsDays" className="block text-slate-700 mb-1 font-bold">Sync & Cron log</label>
                 <div className="flex items-center gap-1.5">
                   <input
                     id="retention-syncLogsDays"
