@@ -217,7 +217,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
               <ol className="space-y-3">
                 {[
                   { n: 1, t: 'Add your website', d: 'Enter the name and domain you want to monitor.', cta: 'Add website', tab: 'websites' },
-                  { n: 2, t: 'Connect Google (once)', d: 'Upload a service-account key or sign in with Google — works for all websites.', cta: 'Open Google setup', tab: 'settings' },
+                  { n: 2, t: 'Connect Google (once)', d: 'Upload a service-account key or sign in with Google. It works for all your websites.', cta: 'Open Google setup', tab: 'settings' },
                   { n: 3, t: 'Pick GA4 & Search Console properties', d: 'Choose the matching properties and import up to 16 months of data.', cta: '', tab: '' }
                 ].map(s => (
                   <li key={s.n} className="flex items-start gap-3 p-3.5 rounded-xl border border-slate-200 bg-slate-50/60">
