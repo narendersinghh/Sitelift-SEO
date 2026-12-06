@@ -675,6 +675,13 @@ switch ($r0) {
         sitescan_route($me);
         break;
 
+    /* ------------- Built-in AI relay (used when the browser cannot reach the provider) ------------- */
+    case 'ai':
+        $me = require_user();
+        require_once __DIR__ . '/lib/ai_proxy.php';
+        ai_proxy_route($me, $r1, $method);
+        break;
+
     /* ------------------- Research modules (audit, competitors, market) ------------------- */
     case 'audit':
     case 'competitors':
