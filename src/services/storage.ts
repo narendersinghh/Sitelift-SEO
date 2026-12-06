@@ -21,7 +21,9 @@ import {
   GitHubReleaseInfo,
   AuthUser,
   UserAccount,
-  CompanyProfile
+  CompanyProfile,
+  ReportBranding,
+  ReportDesign
 } from '../types';
 
 import { api } from './api';
@@ -80,6 +82,32 @@ export const initialCompanyProfile: CompanyProfile = {
   preparedBy: ''
 };
 
+/** A saved company profile: always has an id; exactly one profile in the list is the default. */
+export type StoredCompanyProfile = CompanyProfile & { id: string; isDefault?: boolean; updatedAt?: string };
+
+/** Id given to the profile migrated from the single legacy `sitelift_company_profile` key. */
+export const LEGACY_COMPANY_PROFILE_ID = 'default';
+
+const HEX = /^#[0-9a-f]{6}$/i;
+const BRANDING_COLORS: (keyof ReportBranding)[] = ['primaryColor', 'accentColor', 'backgroundColor', 'surfaceColor', 'textColor'];
+const BRANDING_TEXT: (keyof ReportBranding)[] = ['headingFont', 'bodyFont', 'logoUrl', 'logoDarkUrl', 'logoIconUrl'];
+
+/** Keep only known, well-formed branding fields (colours must be #rrggbb; empty values are dropped). */
+export const cleanBranding = (b: unknown): Partial<ReportBranding> => {
+  const out: Partial<ReportBranding> = {};
+  if (!b || typeof b !== 'object') return out;
+  const src = b as Record<string, unknown>;
+  BRANDING_COLORS.forEach(k => {
+    const v = typeof src[k] === 'string' ? (src[k] as string).trim() : '';
+    if (HEX.test(v)) (out as any)[k] = v;
+  });
+  BRANDING_TEXT.forEach(k => {
+    const v = typeof src[k] === 'string' ? (src[k] as string).trim() : '';
+    if (v) (out as any)[k] = v;
+  });
+  return out;
+};
+
 const STORAGE_KEYS = {
   WEBSITES: 'sitelift_websites',
   GA_CONNECTIONS: 'sitelift_ga_connections',
@@ -102,6 +130,8 @@ const STORAGE_KEYS = {
   SUBMITTED_PAGES: 'sitelift_submitted_pages',
   HIDDEN_PAGES: 'sitelift_hidden_pages',
   COMPANY_PROFILE: 'sitelift_company_profile',
+  COMPANY_PROFILES: 'sitelift_company_profiles',
+  REPORT_DESIGNS: 'sitelift_report_designs',
   SEARCH_EXTRAS: 'sitelift_search_extras'
 };
 
@@ -879,16 +909,114 @@ class StorageService {
     this.set(STORAGE_KEYS.GLOBAL_SETTINGS, settings);
   }
 
-  // Company / agency profile (used on reports)
-  public getCompanyProfile(): CompanyProfile {
-    const p = this.get<Partial<CompanyProfile>>(STORAGE_KEYS.COMPANY_PROFILE, initialCompanyProfile);
-    const merged: CompanyProfile = { ...initialCompanyProfile, ...(p && typeof p === 'object' ? p : {}) };
-    if (!/^#[0-9a-f]{6}$/i.test(merged.brandColor || '')) merged.brandColor = initialCompanyProfile.brandColor;
+  // Company / agency profiles (used on reports). Several can be saved; one is the default.
+  private normalizeProfile(p: unknown, id?: string): StoredCompanyProfile {
+    const src = (p && typeof p === 'object' ? p : {}) as Partial<StoredCompanyProfile>;
+    const merged: StoredCompanyProfile = { ...initialCompanyProfile, ...src, id: String(src.id || id || LEGACY_COMPANY_PROFILE_ID) };
+    (['name', 'logoUrl', 'website', 'email', 'phone', 'address', 'footerText', 'preparedBy'] as const).forEach(k => {
+      if (typeof merged[k] !== 'string') merged[k] = '';
+    });
+    // brandColor is the legacy single colour. It now mirrors branding.primaryColor; empty = use the design's colour.
+    // A custom legacy colour (anything but the old default) becomes the profile's primary colour.
+    const branding = cleanBranding(src.branding);
+    const legacyColor = typeof src.brandColor === 'string' && HEX.test(src.brandColor.trim()) ? src.brandColor.trim().toLowerCase() : '';
+    if (!branding.primaryColor && legacyColor && legacyColor !== initialCompanyProfile.brandColor) branding.primaryColor = legacyColor;
+    merged.brandColor = branding.primaryColor || '';
+    merged.branding = branding;
+    if (typeof merged.label !== 'string') delete merged.label;
+    if (typeof merged.defaultDesignId !== 'string' || !merged.defaultDesignId) delete merged.defaultDesignId;
+    merged.isDefault = !!src.isDefault;
     return merged;
   }
 
-  public saveCompanyProfile(profile: CompanyProfile): void {
-    this.set(STORAGE_KEYS.COMPANY_PROFILE, { ...initialCompanyProfile, ...profile });
+  /**
+   * All saved company profiles (default flagged with `isDefault`). Workspaces from before profiles
+   * existed get their single `sitelift_company_profile` as the default profile (id "default");
+   * it is written to the list the first time a profile is saved, and the old key stays readable.
+   */
+  public getCompanyProfiles(): StoredCompanyProfile[] {
+    const raw = this.get<unknown>(STORAGE_KEYS.COMPANY_PROFILES, null);
+    let list: StoredCompanyProfile[] = Array.isArray(raw)
+      ? raw.filter(x => x && typeof x === 'object' && (x as any).id).map(x => this.normalizeProfile(x))
+      : [];
+    if (!list.length) {
+      const legacy = this.get<unknown>(STORAGE_KEYS.COMPANY_PROFILE, null);
+      list = [{ ...this.normalizeProfile(legacy, LEGACY_COMPANY_PROFILE_ID), id: LEGACY_COMPANY_PROFILE_ID, isDefault: true }];
+    }
+    const def = list.find(p => p.isDefault) || list[0];
+    return list.map(p => ({ ...p, isDefault: p.id === def.id }));
+  }
+
+  /** The profile with this id, or the default profile when the id is missing or no longer exists. */
+  public getCompanyProfile(id?: string): StoredCompanyProfile {
+    const list = this.getCompanyProfiles();
+    return (id && list.find(p => p.id === id)) || list.find(p => p.isDefault) || list[0];
+  }
+
+  public getDefaultCompanyProfileId(): string {
+    return this.getCompanyProfile().id;
+  }
+
+  private saveCompanyProfileList(list: StoredCompanyProfile[]): void {
+    const def = list.find(p => p.isDefault) || list[0];
+    const next = list.map(p => ({ ...p, isDefault: !!def && p.id === def.id }));
+    this.set(STORAGE_KEYS.COMPANY_PROFILES, next);
+    // Mirror the default profile to the legacy key so older readers keep working.
+    if (def) {
+      const { isDefault: _d, updatedAt: _u, ...legacy } = def;
+      this.set(STORAGE_KEYS.COMPANY_PROFILE, legacy);
+    }
+  }
+
+  /**
+   * Insert or update a profile (matched by id). A profile without an id updates the default profile,
+   * so older callers that only know one profile keep working. Returns the saved profile.
+   */
+  public saveCompanyProfile(profile: CompanyProfile & { isDefault?: boolean }): StoredCompanyProfile {
+    const list = this.getCompanyProfiles();
+    const id = profile.id || list.find(p => p.isDefault)?.id || LEGACY_COMPANY_PROFILE_ID;
+    const idx = list.findIndex(p => p.id === id);
+    const saved: StoredCompanyProfile = {
+      ...this.normalizeProfile({ ...profile, id }),
+      isDefault: profile.isDefault ?? (idx >= 0 ? list[idx].isDefault : false),
+      updatedAt: new Date().toISOString()
+    };
+    if (idx >= 0) list[idx] = saved;
+    else list.push(saved);
+    if (saved.isDefault) list.forEach(p => (p.isDefault = p.id === saved.id));
+    this.saveCompanyProfileList(list);
+    return saved;
+  }
+
+  /** Delete a profile. The last profile cannot be deleted; deleting the default makes the first remaining one the default. */
+  public deleteCompanyProfile(id: string): boolean {
+    const list = this.getCompanyProfiles();
+    if (list.length <= 1 || !list.some(p => p.id === id)) return false;
+    const next = list.filter(p => p.id !== id);
+    if (!next.some(p => p.isDefault)) next[0].isDefault = true;
+    this.saveCompanyProfileList(next);
+    return true;
+  }
+
+  public setDefaultCompanyProfile(id: string): void {
+    const list = this.getCompanyProfiles();
+    if (!list.some(p => p.id === id)) return;
+    this.saveCompanyProfileList(list.map(p => ({ ...p, isDefault: p.id === id })));
+  }
+
+  // Custom report designs (built-in designs live in src/components/reports/themes.ts)
+  public getReportDesigns(): ReportDesign[] {
+    const raw = this.get<unknown>(STORAGE_KEYS.REPORT_DESIGNS, []);
+    return Array.isArray(raw) ? raw.filter(d => d && typeof d === 'object' && (d as any).id && (d as any).defaults) : [];
+  }
+
+  public saveReportDesign(design: ReportDesign): void {
+    const list = this.getReportDesigns().filter(d => d.id !== design.id);
+    this.set(STORAGE_KEYS.REPORT_DESIGNS, [...list, { ...design, builtIn: false }]);
+  }
+
+  public deleteReportDesign(id: string): void {
+    this.set(STORAGE_KEYS.REPORT_DESIGNS, this.getReportDesigns().filter(d => d.id !== id));
   }
 
   // Sync Jobs

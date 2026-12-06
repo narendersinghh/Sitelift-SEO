@@ -1,237 +1,351 @@
-import React, { useRef, useState } from 'react';
-import { Building2, Upload, X, Image as ImageIcon, FileText, AlertCircle } from 'lucide-react';
-import { CompanyProfile } from '../../types';
-import { safeLogoUrl, safeColor, tint } from './reportShared';
+import React, { useMemo, useState } from 'react';
+import { Building2, FileText, Plus, Copy, Trash2, Star, Palette, Type, Image as ImageIcon, LayoutTemplate, CheckCircle2 } from 'lucide-react';
+import { CompanyProfile, ReportBranding } from '../../types';
+import { storage, StoredCompanyProfile } from '../../services/storage';
+import { BUILT_IN_DESIGNS, resolveDesign, resolveBranding } from './themes';
+import { ColorField, CoverPreview, DesignPicker, FontSelect, LogoField, inputCls as input, labelCls, smallBtn } from './brandingControls';
 
-/** Max size of an uploaded logo once stored as a data URL (bytes of the data URL string). */
-const MAX_LOGO_BYTES = 300 * 1024;
-const RASTER = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+const newId = () => `cp-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+export const profileLabel = (p: CompanyProfile) => (p.label || '').trim() || p.name.trim() || 'Untitled profile';
 
-const readAsDataUrl = (blob: Blob) =>
-  new Promise<string>((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result || ''));
-    r.onerror = () => reject(new Error('Could not read the file.'));
-    r.readAsDataURL(blob);
-  });
+const COLOR_FIELDS: { key: keyof ReportBranding; label: string }[] = [
+  { key: 'primaryColor', label: 'Primary' },
+  { key: 'accentColor', label: 'Accent' },
+  { key: 'backgroundColor', label: 'Background' },
+  { key: 'surfaceColor', label: 'Surface (cards)' },
+  { key: 'textColor', label: 'Text' }
+];
 
-/** Downscale a raster logo so it fits in ~300 KB (logos are printed small anyway). */
-const shrinkImage = async (dataUrl: string, type: string): Promise<string> => {
-  const img = new Image();
-  await new Promise<void>((res, rej) => {
-    img.onload = () => res();
-    img.onerror = () => rej(new Error('That file is not a readable image.'));
-    img.src = dataUrl;
-  });
-  for (const maxW of [800, 600, 400, 300]) {
-    const scale = Math.min(1, maxW / img.naturalWidth, (maxW / 2.5) / img.naturalHeight);
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-    const ctx = canvas.getContext('2d');
-    if (!ctx) break;
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const out = canvas.toDataURL(type === 'image/jpeg' ? 'image/jpeg' : 'image/png', 0.88);
-    if (out.length <= MAX_LOGO_BYTES) return out;
-  }
-  throw new Error('The logo is too large. Use an image under 300 KB (a PNG or SVG around 400×150 px works well).');
-};
-
-const input = 'w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 text-xs focus:bg-white focus:border-blue-500 focus:outline-none';
-const labelCls = 'block text-slate-700 font-bold mb-1 text-xs';
-
+/**
+ * Settings → Company: several company / agency profiles, each with contact details, branding
+ * (fonts, colours, three logo variations) and a default report design. Profiles save as you type;
+ * `onChange` receives the current default profile so the page's own Save keeps the same data.
+ */
 export const CompanyProfileSettings: React.FC<{
   value: CompanyProfile;
   onChange: (next: CompanyProfile) => void;
 }> = ({ value, onChange }) => {
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [logoError, setLogoError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const set = <K extends keyof CompanyProfile>(k: K, v: CompanyProfile[K]) => onChange({ ...value, [k]: v });
+  const [profiles, setProfiles] = useState<StoredCompanyProfile[]>(() => storage.getCompanyProfiles());
+  const [selId, setSelId] = useState<string>(() => {
+    const list = storage.getCompanyProfiles();
+    return (value.id && list.some(p => p.id === value.id) ? value.id : list.find(p => p.isDefault)?.id) || list[0].id;
+  });
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const customDesigns = useMemo(() => storage.getReportDesigns(), []);
+  const designs = useMemo(() => [...BUILT_IN_DESIGNS, ...customDesigns], [customDesigns]);
 
-  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setLogoError('');
-    setBusy(true);
-    try {
-      if (!RASTER.includes(file.type) && file.type !== 'image/svg+xml') throw new Error('Upload a PNG, JPG, WebP, GIF or SVG image.');
-      let url = await readAsDataUrl(file);
-      if (url.length > MAX_LOGO_BYTES) {
-        if (file.type === 'image/svg+xml') throw new Error('The SVG is larger than 300 KB. Simplify it or use a hosted logo URL.');
-        url = await shrinkImage(url, file.type);
-      }
-      if (!safeLogoUrl(url)) throw new Error('That image format is not supported.');
-      set('logoUrl', url);
-    } catch (err: any) {
-      setLogoError(err?.message || 'Could not use that image.');
-    } finally {
-      setBusy(false);
-    }
+  const sel = profiles.find(p => p.id === selId) || profiles[0];
+  const design = resolveDesign(sel.defaultDesignId, customDesigns);
+  const effective = resolveBranding(design, sel);
+  const b = sel.branding || {};
+
+  const refresh = (nextSel?: string) => {
+    const list = storage.getCompanyProfiles();
+    setProfiles(list);
+    if (nextSel) setSelId(nextSel);
+    onChange(storage.getCompanyProfile());
   };
 
-  const logo = safeLogoUrl(value.logoUrl);
-  const isDataLogo = value.logoUrl.startsWith('data:');
-  const color = safeColor(value.brandColor);
-  const contact = [value.website, value.email, value.phone].map(s => s.trim()).filter(Boolean);
-  const logoUrlInvalid = !!value.logoUrl.trim() && !logo;
+  const update = (patch: Partial<StoredCompanyProfile>) => {
+    storage.saveCompanyProfile({ ...sel, ...patch });
+    refresh();
+  };
+  const set = <K extends keyof CompanyProfile>(k: K, v: CompanyProfile[K]) => update({ [k]: v } as Partial<StoredCompanyProfile>);
+  const setBranding = <K extends keyof ReportBranding>(k: K, v: ReportBranding[K] | undefined) => {
+    const next: Partial<ReportBranding> = { ...b };
+    if (v === undefined || v === '') delete next[k];
+    else next[k] = v;
+    // brandColor (legacy) mirrors the primary colour; empty means "use the design's colour".
+    update({ branding: next, brandColor: next.primaryColor || '' });
+  };
+
+  const add = () => {
+    const id = newId();
+    storage.saveCompanyProfile({
+      id,
+      label: `Profile ${profiles.length + 1}`,
+      name: '',
+      logoUrl: '',
+      website: '',
+      email: '',
+      phone: '',
+      address: '',
+      brandColor: '',
+      footerText: '',
+      preparedBy: '',
+      branding: {},
+      isDefault: false
+    });
+    setConfirmDelete(false);
+    refresh(id);
+  };
+  const duplicate = () => {
+    const id = newId();
+    const { isDefault: _d, updatedAt: _u, ...rest } = sel;
+    storage.saveCompanyProfile({ ...structuredClone(rest), id, label: `${profileLabel(sel)} (copy)`, isDefault: false });
+    setConfirmDelete(false);
+    refresh(id);
+  };
+  const remove = () => {
+    if (!storage.deleteCompanyProfile(sel.id)) return;
+    setConfirmDelete(false);
+    refresh(storage.getCompanyProfile().id);
+  };
+  const makeDefault = () => {
+    storage.setDefaultCompanyProfile(sel.id);
+    refresh();
+  };
+
+  const card = 'bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4 shadow-xs min-w-0';
+  const heading = 'text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-2';
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-5 gap-6">
-      <div className="xl:col-span-3 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-4 shadow-xs min-w-0">
-        <div>
-          <div className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-2">
-            <Building2 className="w-4 h-4 text-blue-600" />
-            Company / Agency profile
+    <div className="grid grid-cols-1 xl:grid-cols-5 gap-6 min-w-0">
+      <div className="xl:col-span-3 space-y-6 min-w-0">
+        {/* Profiles list */}
+        <div className={card}>
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <div className="min-w-0">
+              <div className={heading}>
+                <Building2 className="w-4 h-4 text-blue-600" />
+                Company profiles
+              </div>
+              <p className="text-xs text-slate-600 mt-1">
+                Save one profile per brand or agency you report as. Pick a profile when you generate a report; the default is used otherwise.
+              </p>
+            </div>
+            <button type="button" onClick={add} className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#101ec5] hover:bg-blue-800 rounded-xl text-xs font-bold text-white whitespace-nowrap shrink-0">
+              <Plus className="w-3.5 h-3.5" />
+              Add profile
+            </button>
           </div>
-          <p className="text-xs text-slate-600 mt-1">
-            Shown on the cover and footer of every monthly report you generate. Leave a field empty to hide it.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label htmlFor="cp-company-name" className={labelCls}>Company name</label>
-            <input id="cp-company-name" className={input} value={value.name} onChange={e => set('name', e.target.value)} placeholder="Your agency name" maxLength={120} />
-          </div>
-          <div>
-            <label htmlFor="cp-prepared-by-default" className={labelCls}>Prepared by (default)</label>
-            <input id="cp-prepared-by-default" className={input} value={value.preparedBy} onChange={e => set('preparedBy', e.target.value)} placeholder="e.g. account manager name" maxLength={120} />
-          </div>
-        </div>
-
-        <div>
-          <label htmlFor="cp-logo" className={labelCls}>Logo</label>
-          <div className="flex flex-col sm:flex-row gap-2">
-            <input id="cp-logo"
-              className={`${input} min-w-0`}
-              value={isDataLogo ? '' : value.logoUrl}
-              onChange={e => set('logoUrl', e.target.value)}
-              placeholder={isDataLogo ? 'Uploaded image in use' : 'https://… logo URL, or upload'}
-            />
-            <div className="flex gap-2 shrink-0">
+          <ul className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-72 overflow-y-auto" aria-label="Company profiles">
+            {profiles.map(p => {
+              const on = p.id === sel.id;
+              const pd = resolveDesign(p.defaultDesignId, customDesigns);
+              const pb = resolveBranding(pd, p);
+              return (
+                <li key={p.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelId(p.id);
+                      setConfirmDelete(false);
+                    }}
+                    aria-current={on ? 'true' : undefined}
+                    data-profile={p.id}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 text-left text-xs ${on ? 'bg-blue-50' : 'bg-white hover:bg-slate-50'}`}
+                  >
+                    <span className="w-3 h-8 rounded-full shrink-0" style={{ background: `linear-gradient(${pb.primaryColor} 60%, ${pb.accentColor} 60%)` }} aria-hidden="true" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-bold text-slate-900 truncate">{profileLabel(p)}</span>
+                      <span className="block text-[10px] text-slate-500 truncate">
+                        {p.name.trim() || 'No company name'} · {pd.name}
+                      </span>
+                    </span>
+                    {p.isDefault && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5 whitespace-nowrap shrink-0">
+                        <Star className="w-3 h-3" />
+                        Default
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-slate-500 mr-auto min-w-0 truncate">
+              Selected: <strong className="text-slate-800">{profileLabel(sel)}</strong>
+            </span>
+            {!sel.isDefault && (
+              <button type="button" onClick={makeDefault} className={smallBtn}>
+                <Star className="w-3.5 h-3.5 text-amber-500" />
+                Set default
+              </button>
+            )}
+            <button type="button" onClick={duplicate} className={smallBtn}>
+              <Copy className="w-3.5 h-3.5 text-blue-600" />
+              Duplicate
+            </button>
+            {confirmDelete ? (
+              <>
+                <button type="button" onClick={remove} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 rounded-xl text-[11px] font-bold text-white whitespace-nowrap shrink-0">
+                  Delete “{profileLabel(sel).slice(0, 24)}”
+                </button>
+                <button type="button" onClick={() => setConfirmDelete(false)} className={smallBtn}>
+                  Keep
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
-                onClick={() => fileRef.current?.click()}
-                disabled={busy}
-                className="px-3 py-2 bg-white hover:bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 flex items-center gap-1.5"
+                onClick={() => setConfirmDelete(true)}
+                disabled={profiles.length <= 1}
+                className={`${smallBtn} hover:!bg-rose-50 hover:text-rose-700`}
+                title={profiles.length <= 1 ? 'At least one profile is needed' : 'Delete this profile'}
               >
-                <Upload className="w-3.5 h-3.5 text-blue-600" />
-                {busy ? 'Reading…' : 'Upload'}
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete
               </button>
-              {value.logoUrl && (
-                <button
-                  type="button"
-                  onClick={() => set('logoUrl', '')}
-                  className="px-3 py-2 bg-white hover:bg-rose-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-600 flex items-center gap-1.5"
-                  title="Remove logo"
-                >
-                  <X className="w-3.5 h-3.5" />
-                  Remove
-                </button>
-              )}
-            </div>
-            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" className="hidden" onChange={onFile} />
+            )}
           </div>
-          <p className="text-[11px] text-slate-500 mt-1">PNG, JPG, WebP, GIF or SVG. Uploads are stored inside the workspace (max ~300 KB; large images are scaled down).</p>
-          {(logoError || logoUrlInvalid) && (
-            <p className="text-[11px] text-rose-700 mt-1 flex items-center gap-1">
-              <AlertCircle className="w-3 h-3 shrink-0" />
-              {logoError || 'The logo URL must start with https:// or http://.'}
-            </p>
-          )}
+          {confirmDelete && <p className="text-[11px] text-rose-700">Reports that use this profile will switch to the default profile.</p>}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label htmlFor="cp-website" className={labelCls}>Website</label>
-            <input id="cp-website" className={input} value={value.website} onChange={e => set('website', e.target.value)} placeholder="www.example.com" maxLength={200} />
+        {/* Details */}
+        <div className={card} key={`details-${sel.id}`}>
+          <div className={heading}>
+            <FileText className="w-4 h-4 text-blue-600" />
+            Details
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="cp-label" className={labelCls}>Profile label</label>
+              <input id="cp-label" className={input} value={sel.label || ''} onChange={e => set('label', e.target.value)} placeholder={sel.name || 'e.g. Agency (main)'} maxLength={80} />
+            </div>
+            <div>
+              <label htmlFor="cp-company-name" className={labelCls}>Company name</label>
+              <input id="cp-company-name" className={input} value={sel.name} onChange={e => set('name', e.target.value)} placeholder="Your agency name" maxLength={120} />
+            </div>
+            <div>
+              <label htmlFor="cp-prepared-by-default" className={labelCls}>Prepared by (default)</label>
+              <input id="cp-prepared-by-default" className={input} value={sel.preparedBy} onChange={e => set('preparedBy', e.target.value)} placeholder="e.g. account manager name" maxLength={120} />
+            </div>
+            <div>
+              <label htmlFor="cp-website" className={labelCls}>Website</label>
+              <input id="cp-website" className={input} value={sel.website} onChange={e => set('website', e.target.value)} placeholder="www.example.com" maxLength={200} />
+            </div>
+            <div>
+              <label htmlFor="cp-email" className={labelCls}>Email</label>
+              <input id="cp-email" className={input} type="email" value={sel.email} onChange={e => set('email', e.target.value)} placeholder="hello@example.com" maxLength={200} />
+            </div>
+            <div>
+              <label htmlFor="cp-phone" className={labelCls}>Phone</label>
+              <input id="cp-phone" className={input} value={sel.phone} onChange={e => set('phone', e.target.value)} placeholder="+1 555 0100" maxLength={60} />
+            </div>
           </div>
           <div>
-            <label htmlFor="cp-email" className={labelCls}>Email</label>
-            <input id="cp-email" className={input} type="email" value={value.email} onChange={e => set('email', e.target.value)} placeholder="hello@example.com" maxLength={200} />
+            <label htmlFor="cp-address" className={labelCls}>Address</label>
+            <textarea id="cp-address" className={input} rows={2} value={sel.address} onChange={e => set('address', e.target.value)} placeholder="Street, city, country" maxLength={300} />
           </div>
           <div>
-            <label htmlFor="cp-phone" className={labelCls}>Phone</label>
-            <input id="cp-phone" className={input} value={value.phone} onChange={e => set('phone', e.target.value)} placeholder="+1 555 0100" maxLength={60} />
+            <label htmlFor="cp-report-footer-disclaimer" className={labelCls}>Report footer / disclaimer</label>
+            <textarea
+              id="cp-report-footer-disclaimer"
+              className={input}
+              rows={3}
+              value={sel.footerText}
+              onChange={e => set('footerText', e.target.value)}
+              placeholder="e.g. Confidential. Data from Google Search Console and Google Analytics 4; figures may differ slightly from the Google interfaces."
+              maxLength={1000}
+            />
+          </div>
+        </div>
+
+        {/* Branding */}
+        <div className={card} key={`brand-${sel.id}`}>
+          <div className="flex items-start justify-between gap-2 flex-wrap">
+            <div className={heading}>
+              <Palette className="w-4 h-4 text-blue-600" />
+              Branding
+            </div>
+            {Object.keys(b).length > 0 && (
+              <button type="button" onClick={() => update({ branding: {}, brandColor: '' })} className="text-[11px] font-semibold text-blue-700 hover:underline whitespace-nowrap shrink-0">
+                Use design defaults
+              </button>
+            )}
+          </div>
+          <p className="text-[11px] text-slate-500 -mt-2">Empty fields use the colours and fonts of the design. A single report can still override them.</p>
+          <div>
+            <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+              <Type className="w-3.5 h-3.5" /> Fonts
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <FontSelect id="cp-heading-font" label="Heading font" value={b.headingFont} effective={effective.headingFont} inheritedLabel="Design default" onChange={v => setBranding('headingFont', v)} />
+              <FontSelect id="cp-body-font" label="Body font" value={b.bodyFont} effective={effective.bodyFont} inheritedLabel="Design default" onChange={v => setBranding('bodyFont', v)} />
+            </div>
           </div>
           <div>
-            <label htmlFor="cp-brand-colour" className={labelCls}>Brand colour</label>
-            <div className="flex gap-2">
-              <input id="cp-brand-colour"
-                type="color"
-                value={color}
-                onChange={e => set('brandColor', e.target.value)}
-                className="w-11 h-9 shrink-0 bg-slate-50 border border-slate-300 rounded-xl cursor-pointer"
-                aria-label="Pick brand colour"
+            <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+              <Palette className="w-3.5 h-3.5" /> Colours
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {COLOR_FIELDS.map(f => (
+                <ColorField
+                  key={f.key}
+                  id={`cp-color-${f.key}`}
+                  label={f.label}
+                  value={b[f.key] as string | undefined}
+                  effective={effective[f.key] as string}
+                  inheritedLabel="design"
+                  onChange={v => setBranding(f.key, v)}
+                />
+              ))}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+              <ImageIcon className="w-3.5 h-3.5" /> Logos
+            </div>
+            <div className="space-y-3">
+              <LogoField id="cp-logo" label="Main logo (for light backgrounds)" value={sel.logoUrl} onChange={v => set('logoUrl', v)} previewBg="#ffffff" />
+              <LogoField
+                id="cp-logo-dark"
+                label="Logo for dark backgrounds"
+                hint="Used on coloured cover bands and dark designs."
+                value={b.logoDarkUrl || ''}
+                onChange={v => setBranding('logoDarkUrl', v)}
+                fallback={sel.logoUrl}
+                fallbackLabel="Using the main logo"
+                previewBg={effective.primaryColor}
               />
-              <input className={`${input} font-mono`} value={value.brandColor} onChange={e => set('brandColor', e.target.value)} placeholder="#101ec5" maxLength={7} />
+              <LogoField
+                id="cp-logo-icon"
+                label="Square icon"
+                hint="Page headers and small spaces."
+                value={b.logoIconUrl || ''}
+                onChange={v => setBranding('logoIconUrl', v)}
+                fallback={sel.logoUrl}
+                fallbackLabel="Using the main logo"
+                square
+              />
             </div>
+            <p className="text-[11px] text-slate-500 mt-2">PNG, JPG, WebP, GIF or SVG, by https:// URL or upload. Uploads are stored inside the workspace (max ~300 KB each; large images are scaled down).</p>
           </div>
         </div>
 
-        <div>
-          <label htmlFor="cp-address" className={labelCls}>Address</label>
-          <textarea id="cp-address" className={input} rows={2} value={value.address} onChange={e => set('address', e.target.value)} placeholder="Street, city, country" maxLength={300} />
-        </div>
-
-        <div>
-          <label htmlFor="cp-report-footer-disclaimer" className={labelCls}>Report footer / disclaimer</label>
-          <textarea id="cp-report-footer-disclaimer"
-            className={input}
-            rows={3}
-            value={value.footerText}
-            onChange={e => set('footerText', e.target.value)}
-            placeholder="e.g. Confidential. Data from Google Search Console and Google Analytics 4; figures may differ slightly from the Google interfaces."
-            maxLength={1000}
+        {/* Default design */}
+        <div className={card}>
+          <div className={heading}>
+            <LayoutTemplate className="w-4 h-4 text-blue-600" />
+            Default report design
+          </div>
+          <DesignPicker
+            name="Default report design"
+            designs={designs}
+            value={design.id}
+            onChange={id => set('defaultDesignId', id)}
+            brandingFor={d => resolveBranding(d, sel)}
           />
         </div>
       </div>
 
-      {/* Live preview of the report header */}
-      <div className="xl:col-span-2 space-y-2 min-w-0">
-        <div className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-2">
-          <FileText className="w-4 h-4" /> Report header preview
-        </div>
-        <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
-          <div className="h-1.5" style={{ background: color }} />
-          <div className="p-5 space-y-5">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                {logo ? (
-                  <img src={logo} alt="" className="max-h-10 max-w-[160px] object-contain mb-1.5" />
-                ) : (
-                  <div className="w-10 h-10 rounded-lg bg-slate-100 border border-dashed border-slate-300 flex items-center justify-center mb-1.5">
-                    <ImageIcon className="w-4 h-4 text-slate-400" />
-                  </div>
-                )}
-                <div className="text-xs font-bold text-slate-900 truncate">{value.name || 'Company name'}</div>
-                {contact.length > 0 && <div className="text-[10px] text-slate-500 break-words">{contact.join(' · ')}</div>}
-              </div>
-              <span className="text-[10px] font-bold rounded-full px-2.5 py-1 whitespace-nowrap shrink-0" style={{ background: tint(color, 0.9), color }}>
-                Month 2026
-              </span>
-            </div>
-            <div>
-              <div className="text-[10px] font-bold uppercase tracking-widest" style={{ color }}>Monthly SEO report</div>
-              <div className="text-lg font-bold text-slate-900 font-heading leading-tight mt-1">SEO Performance Report</div>
-              <div className="text-xs text-slate-600 font-semibold">Client website</div>
-            </div>
-            <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3 text-[10px]">
-              <div>
-                <div className="uppercase tracking-wider font-bold text-slate-400">Prepared by</div>
-                <div className="font-semibold text-slate-800 truncate">{[value.preparedBy, value.name].filter(Boolean).join(', ') || 'Not set'}</div>
-              </div>
-              <div>
-                <div className="uppercase tracking-wider font-bold text-slate-400">Generated</div>
-                <div className="font-semibold text-slate-800">{new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</div>
-              </div>
-            </div>
-            {value.footerText.trim() && <div className="text-[10px] text-slate-500 border-t border-slate-100 pt-2 whitespace-pre-line break-words">{value.footerText}</div>}
+      {/* Live preview */}
+      <div className="xl:col-span-2 min-w-0">
+        <div className="xl:sticky xl:top-4 space-y-2">
+          <div className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-2">
+            <FileText className="w-4 h-4" /> Cover preview
+          </div>
+          <CoverPreview design={design} branding={effective} company={sel} />
+          <div className="text-[11px] text-slate-500 space-y-1">
+            <p className="flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              Profiles save automatically.
+            </p>
+            <p>Changes apply to every report that uses this profile, including ones generated earlier.</p>
           </div>
         </div>
-        <p className="text-[11px] text-slate-500">Changes apply to all reports, including ones generated earlier. Click “Save Changes” to keep them.</p>
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 # Sitelift SEO: status and roadmap
 
-_Last reviewed: 5 December 2026_
+_Last reviewed: 6 December 2026_
 
 This is based on a full code audit and a browser test of every screen on desktop and mobile. Status legend:
 - ✅ done in this update
@@ -28,6 +28,11 @@ This is based on a full code audit and a browser test of every screen on desktop
 | Per-project Google account | Each project can use the workspace Google connection, its own service-account key, or its own Google sign-in. |
 | Tabs and badges | Tabs are wrapping, selectable capsules everywhere, and badges no longer break onto two lines. |
 | Server-side scheduler | Google syncs, keyword rank checks and retention cleanup run on the server from an hourly cron job (`api/lib/cron-cli.php`) or a secret cron URL, even when no one is signed in. Sync & Cron Logs shows the scheduler status, recent runs and the next sync, with Run now, the sync hour and an on/off switch. The app tells you when new data arrived in the background. Insights, activity plans and reports are still prepared in the browser. |
+| Automatic scheduling | No hosting panel setup. The app adds an hourly line to the account's crontab where PHP allows it, stores its cron URL as a GitHub Actions secret for the included `sitelift-cron.yml` workflow (uses the App Updates repository and token), and falls back to signed-in visits. Sync & Cron Logs shows each layer with a "Set up automatically" button. |
+| Activity Log and Error Logs | Users page, for full administrators. Activity: sign-ins, user and access changes, Google connections, scheduler and update actions, data saves; kept for a configurable number of days (default 90). Errors: backend exceptions, warnings and 5xx responses, scheduler failures, browser errors, failed API calls, save conflicts; deduplicated, secrets removed, bulk resolve or delete, txt download. |
+| Report customization | Several saved company profiles, each with fonts, five colours, three logo variants and a default design. Per report: profile, design, branding overrides, section order, and excluding metrics, keywords, pages and queries. |
+| Report designs and PDF | Six designs (Classic, Modern, Minimal, Bold, Executive dark, Editorial). PDF in portrait, landscape or one continuous page with no page breaks, with page headers, footers and page numbers. |
+| Rank estimates by market | The built-in rank engine uses Search Console data for each keyword's own country and device. Every rank is labelled Est. (Search Console estimate) or Live (rank provider check), in the app and in reports. |
 
 ## 2. What the report now contains
 
@@ -64,14 +69,14 @@ Each section can be turned on or off, reordered, and given your own commentary. 
    - Use the PageSpeed Insights / CrUX APIs for Core Web Vitals.
    _Effort: M._
 9. **Charts and annotations** on the dashboard (for example "title changed on 12 Nov"), so wins can be tied to work done. _Effort: M._
-10. **Rank tracking depth.** Store the top 10 results and SERP features from each check, label each rank live or estimate, and check beyond position 10 where the provider allows. _Effort: S–M._
+10. **Rank tracking depth.** Store the top 10 results and SERP features from each check, and check beyond position 10 where the provider allows. (Live or estimate labels and per-market estimates: done.) _Effort: S–M._
 
 11. **AI Overviews data by API.** When Google adds the Generative AI report to the Search Console API, fetch it automatically instead of importing the export. _Effort: S._
 12. **URL Inspection and hourly data.** Index status for key pages, plus Search Console hourly data for the last 10 days. _Effort: S–M._
+13. **AI-made report designs.** Describe a look and let the built-in AI create a new report design next to the six built-in ones. _Effort: S–M._
 
 ### 🗓 Later
 - Two-factor login (TOTP) for staff.
-- Audit log of logins, user changes and settings changes.
 - Full data backup and download.
 - GA4 conversions broken down by event (key events).
 - Competitor tracking and share of voice from stored SERP results.

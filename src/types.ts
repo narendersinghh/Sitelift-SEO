@@ -699,6 +699,9 @@ export interface ReportKeywordRow {
   url?: string;
   category?: string;
   isBranded: boolean;
+  /** Where the rank came from (Search Console estimate or live check) and the market it covers. */
+  source?: RankSource;
+  scope?: string;
 }
 
 export interface ReportActivityRow {

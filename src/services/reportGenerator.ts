@@ -18,9 +18,12 @@ import {
   ReportAiVisibility,
   ReportSearchTotals,
   ExtraSearchType,
-  KeywordRankSnapshot
+  KeywordRankSnapshot,
+  ReportExclusions,
+  ReportPdfOptions
 } from '../types';
-import { storage } from './storage';
+import { storage, cleanBranding } from './storage';
+import { logActivity } from './activityLog';
 import { computeDecliningPages, resolvePageCategory } from './decliningPagesEngine';
 import { computeOptimizationPipeline } from './optimizationPipelineEngine';
 import { aiService } from './aiService';
@@ -68,7 +71,45 @@ export const ACTIVITY_STATUS_LABELS: Record<string, string> = {
   snoozed: 'Snoozed'
 };
 
-/** Fill in defaults so every report config has all sections, a full order and a notes map. */
+export const DEFAULT_REPORT_PDF: ReportPdfOptions = { orientation: 'portrait', pageBreaks: true };
+export const DEFAULT_REPORT_DESIGN_ID = 'classic';
+export const emptyExclusions = (): ReportExclusions => ({ metrics: [], keywords: [], pages: [], queries: [] });
+
+/**
+ * Normalised exclusion keys (the same matching the renderers use in reportShared): keywords and queries
+ * lower-case with single spaces; pages as a lower-case path without origin, query, fragment or trailing slash.
+ */
+export const exclusionKey = (kind: keyof ReportExclusions, v: string): string => {
+  const t = String(v || '').trim();
+  if (kind === 'keywords' || kind === 'queries') return t.toLowerCase().replace(/\s+/g, ' ');
+  if (kind === 'pages') {
+    if (!t) return '';
+    let s = t.replace(/^https?:\/\/[^/]+/i, '').split(/[?#]/)[0];
+    if (!s.startsWith('/')) s = '/' + s;
+    if (s.length > 1) s = s.replace(/\/+$/, '') || '/';
+    return s.toLowerCase();
+  }
+  return t;
+};
+
+const cleanList = (kind: keyof ReportExclusions, v: unknown): string[] =>
+  Array.isArray(v) ? Array.from(new Set(v.filter(x => typeof x === 'string').map(x => exclusionKey(kind, x)).filter(Boolean))) : [];
+
+export const normalizeExclusions = (e: unknown): ReportExclusions => {
+  const src = (e && typeof e === 'object' ? e : {}) as Record<string, unknown>;
+  return { metrics: cleanList('metrics', src.metrics), keywords: cleanList('keywords', src.keywords), pages: cleanList('pages', src.pages), queries: cleanList('queries', src.queries) };
+};
+
+export const normalizePdfOptions = (p: unknown): ReportPdfOptions => {
+  const src = (p && typeof p === 'object' ? p : {}) as Record<string, unknown>;
+  return { orientation: src.orientation === 'landscape' ? 'landscape' : 'portrait', pageBreaks: src.pageBreaks !== false };
+};
+
+/**
+ * Fill in defaults so every report config has all sections, a full order, a notes map, exclusions and
+ * PDF options. `companyProfileId` / `designId` stay empty when missing (the default profile and the
+ * profile's default design are used at render time).
+ */
 export function normalizeReportConfig(c?: Partial<ReportConfig> | null): ReportConfig {
   const src: any = c && typeof c === 'object' ? c : {};
   const valid = new Set<string>(DEFAULT_SECTION_ORDER);
@@ -98,9 +139,23 @@ export function normalizeReportConfig(c?: Partial<ReportConfig> | null): ReportC
     sections,
     sectionOrder: order,
     notes,
-    topLimit: Number.isFinite(limit) && limit >= 3 ? Math.min(50, Math.round(limit)) : 10
+    topLimit: Number.isFinite(limit) && limit >= 3 ? Math.min(50, Math.round(limit)) : 10,
+    ...(typeof src.companyProfileId === 'string' && src.companyProfileId ? { companyProfileId: src.companyProfileId } : {}),
+    ...(typeof src.designId === 'string' && src.designId ? { designId: src.designId } : {}),
+    branding: cleanBranding(src.branding),
+    exclusions: normalizeExclusions(src.exclusions),
+    pdf: normalizePdfOptions(src.pdf)
   };
 }
+
+/** A stored report with its config completed (older reports have no design, branding, exclusions or PDF settings). */
+export const withReportDefaults = (r: MonthlyReport): MonthlyReport => (isCurrentReport(r) ? { ...r, config: normalizeReportConfig(r.config) } : r);
+
+/** Company profile and design a report should use: the report's own choice, else the default profile and its default design. */
+export const reportProfileAndDesign = (config: Partial<ReportConfig>): { companyProfileId: string; designId: string } => {
+  const profile = storage.getCompanyProfile(config.companyProfileId);
+  return { companyProfileId: profile.id, designId: config.designId || profile.defaultDesignId || DEFAULT_REPORT_DESIGN_ID };
+};
 
 /** Reports saved by older versions have a different snapshot shape and must be regenerated. */
 export const isCurrentReport = (r: any): r is MonthlyReport =>
@@ -351,6 +406,8 @@ export async function generateReportSnapshot(
     sections: { ...(existingCfg.sections || {}), ...(customConfig?.sections || {}) } as any,
     notes: { ...(existingCfg.notes || {}), ...(customConfig?.notes || {}) }
   });
+  // New reports (and older ones being regenerated) get the default company profile and its default design.
+  if (!config.companyProfileId || !config.designId) Object.assign(config, reportProfileAndDesign(config));
   const limit = config.topLimit;
 
   /* ---------- Period ---------- */
@@ -552,6 +609,7 @@ export async function generateReportSnapshot(
     let prevRank: number | null = null;
     let checked = false;
     let prevChecked = false;
+    let src: Pick<ReportKeywordRow, 'source' | 'scope'> = {};
     if (rankSource === 'snapshots') {
       const list = byKw.get(k.id) || [];
       const c = latestIn(list, mFrom, mTo);
@@ -560,15 +618,17 @@ export async function generateReportSnapshot(
       prevChecked = !!p;
       rank = c?.rank ?? null;
       prevRank = p?.rank ?? null;
+      if (c?.source) src = { source: c.source, scope: c.scope };
     } else if (rankSource === 'latest') {
       checked = !!k.lastTrackedAt;
       rank = k.currentRank;
       prevRank = k.previousRank;
       prevChecked = k.previousRank !== null && k.previousRank !== undefined;
+      if (k.rankSource) src = { source: k.rankSource, scope: k.rankScope };
     }
     if (rank !== null && rank > 100) rank = null;
     if (prevRank !== null && prevRank > 100) prevRank = null;
-    return { keyword: k.keyword, rank, prevRank, checked, prevChecked, url: k.rankedUrl || k.targetUrl || undefined, category: k.category || undefined, isBranded: !!k.isBranded };
+    return { keyword: k.keyword, rank, prevRank, checked, prevChecked, url: k.rankedUrl || k.targetUrl || undefined, category: k.category || undefined, isBranded: !!k.isBranded, ...src };
   });
   const checkedRows = kwRows.filter(r => r.checked);
   const prevCheckedRows = kwRows.filter(r => r.prevChecked);
@@ -874,6 +934,7 @@ export async function generateReportSnapshot(
   };
 
   storage.saveMonthlyReport(report);
+  logActivity('report_generated', `${report.title} (${label})`, siteId);
   return report;
 }
 
