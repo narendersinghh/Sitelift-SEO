@@ -27,7 +27,8 @@ import {
   KpiCard,
   Tone,
   ToneFlags,
-  rankSourceTag
+  rankSourceTag,
+  reportRecommendations
 } from './reportShared';
 import { reportPdfFileName } from './pdf';
 import { resolveDesign, resolveBranding, reportPalette, fontLinkHref, REPORT_FONTS, ReportPalette, mixHex, coverDarkStart, coverLogoSurface, logoOnSurface, surfaceTone, SurfaceLogo } from './themes';
@@ -127,12 +128,16 @@ const toneCls = (t: Tone) => (t === 'good' ? 'good' : t === 'bad' ? 'bad' : 'fla
 const toneOf = (diff: number, higherIsBetter = true): Tone => (Math.abs(diff) < 1e-9 ? 'flat' : diff > 0 === higherIsBetter ? 'good' : 'bad');
 const note = (text: string, kind: 'info' | 'warn' = 'warn') => (text ? `<div class="note ${kind}">${esc(text)}</div>` : '');
 /** Table; columns from `numericFrom` are right aligned, columns in `opt` are hidden on narrow screens. Cells are HTML. */
-const table = (head: string[], rows: string[][], o: { numericFrom?: number; opt?: number[]; cls?: string } = {}) => {
+const table = (head: string[], rows: string[][], o: { numericFrom?: number; opt?: number[]; cls?: string; rawHead?: boolean; rowCls?: (i: number) => string } = {}) => {
   const nf = o.numericFrom ?? 1;
   const cls = (i: number) => [i >= nf ? 'r' : '', o.opt?.includes(i) ? 'opt' : ''].filter(Boolean).join(' ');
   const attr = (i: number) => (cls(i) ? ` class="${cls(i)}"` : '');
-  return `<div class="tbl${o.cls ? ' ' + o.cls : ''}"><table><thead><tr>${head.map((h, i) => `<th${attr(i)}>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows
-    .map(r => `<tr>${r.map((c, i) => `<td${attr(i)}>${c}</td>`).join('')}</tr>`)
+  const trCls = (i: number) => {
+    const c = o.rowCls?.(i);
+    return c ? ` class="${esc(c)}"` : '';
+  };
+  return `<div class="tbl${o.cls ? ' ' + o.cls : ''}"><table><thead><tr>${head.map((h, i) => `<th${attr(i)}>${o.rawHead ? h : esc(h)}</th>`).join('')}</tr></thead><tbody>${rows
+    .map((r, ri) => `<tr${trCls(ri)}>${r.map((c, i) => `<td${attr(i)}>${c}</td>`).join('')}</tr>`)
     .join('')}</tbody></table></div>`;
 };
 /** Row label cell: `main` is HTML (usually from the editor), `sub` plain text. */
@@ -203,6 +208,363 @@ const cellKit = (E: Ed, flags: ToneFlags) => {
           .join('')}</div>`
       : '';
   return { hideBad, num, change, position, count, rankChange, kpiGrid };
+};
+
+/* ------------------------------------------------------------------ */
+/* Research sections (Site audit, Competitors, Market analysis)        */
+/* ------------------------------------------------------------------ */
+type SourceKind = 'measured' | 'third_party' | 'estimated' | 'ai';
+const SOURCE_TAGS: Record<SourceKind, { label: string; title: string }> = {
+  measured: { label: 'Measured', title: 'Read directly from the crawl, Search Console or the Chrome UX Report.' },
+  third_party: { label: 'Third party', title: 'From an outside provider (named next to the label).' },
+  estimated: { label: 'Estimated', title: 'Calculated with a model (click-through curve and keyword weights).' },
+  ai: { label: 'AI estimate', title: 'Written by AI from the data shown only. Check before use.' }
+};
+/** Compact source label placed right after a heading or figure ("Measured", "Third party", "Estimated", "AI estimate"). */
+const srcTag = (kind: SourceKind, detail?: string) => {
+  const t = SOURCE_TAGS[kind];
+  return ` <span class="stag st-${kind}" title="${esc(detail ? `${t.title} ${detail}` : t.title)}">${esc(t.label)}${detail ? `<i>${esc(detail)}</i>` : ''}</span>`;
+};
+/** Section sub-heading with a source label after the text. */
+const h3s = (title: string, kind?: SourceKind, detail?: string, extra = '') => `<h3><span>${esc(title)}</span>${kind ? srcTag(kind, detail) : ''}${extra}</h3>`;
+const pct01 = (v: number | null | undefined, d = 1) => (v === null || v === undefined || !Number.isFinite(v) ? 'n/a' : `${fmt(v * 100, d)}%`);
+const pctVal = (v: number | null | undefined, d = 1) => (v === null || v === undefined || !Number.isFinite(v) ? 'n/a' : `${fmt(v, d)}%`);
+const signedPct = (v: number | null | undefined, d = 1) => (v === null || v === undefined || !Number.isFinite(v) ? 'n/a' : signed(v, d, '%'));
+const posText = (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? 'n/a' : `#${fmt(v, 1)}`);
+const dayText = (iso?: string | null) => {
+  if (!iso) return 'n/a';
+  const t = new Date(iso.length > 10 ? iso : iso + 'T12:00:00');
+  return Number.isNaN(t.getTime()) ? iso.slice(0, 10) : t.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+};
+const sevLabel = (s: string) => (s === 'error' ? 'Error' : s === 'warning' ? 'Warning' : 'Notice');
+/** A metric card with a source label (value and change are editable numbers). */
+const metricCard = (E: Ed, k: ReturnType<typeof cellKit>, o: { key: string; label: string; value: string; kind: SourceKind; detail?: string; delta?: { text: string; tone: Tone } | null; sub?: string }) => {
+  const delta = o.delta && o.delta.text !== 'n/a' && !k.hideBad(o.delta.tone) ? `<span class="kpi-d ${toneCls(o.delta.tone)}">${E(`${o.key}.delta`, `${o.label} change`, o.delta.text, { num: true })}</span>` : '';
+  return `<div class="card kpi rs-kpi"><div class="kpi-l"><span>${E(`${o.key}.label`, `${o.label} label`, o.label)}</span>${srcTag(o.kind, o.detail)}</div><div class="kpi-v">${E(`${o.key}.value`, `${o.label} value`, o.value, { num: true })}</div><div class="kpi-f">${delta}${
+    o.sub ? `<span class="kpi-s">${E(`${o.key}.sub`, `${o.label} note`, o.sub)}</span>` : ''
+  }</div></div>`;
+};
+const ratingPill = (r: string | null | undefined) =>
+  r === 'good' ? '<span class="pill win">Good</span>' : r === 'ni' ? '<span class="pill warn" title="Needs improvement">Needs work</span>' : r === 'poor' ? '<span class="pill loss">Poor</span>' : '';
+
+const siteAuditBody = (c: Ctx): string => {
+  const a = c.r.snapshotData.siteAudit;
+  if (!a) return note('No site audit data was kept with this report.', 'info');
+  const E = c.ed.at('site_audit', 'site_audit');
+  const k = cellKit(E, c.flags);
+  const scoreDelta = a.previousScore !== null ? { text: signed(a.score - a.previousScore, 0), tone: toneOf(a.score - a.previousScore) } : null;
+  const prevLine = a.previousScore !== null ? `was ${fmt(a.previousScore)}${a.previousRunDate ? ` on ${dayText(a.previousRunDate)}` : ''}` : 'First audit: no change yet';
+  const cards = [
+    metricCard(E, k, { key: 'score', label: 'Health score', value: `${fmt(a.score)} / 100`, kind: 'measured', delta: scoreDelta, sub: k.hideBad(scoreDelta?.tone || 'none') ? '' : prevLine }),
+    metricCard(E, k, { key: 'errors', label: 'Errors', value: fmt(a.counts.error), kind: 'measured', sub: `${fmt(a.types.error)} issue ${a.types.error === 1 ? 'type' : 'types'}` }),
+    metricCard(E, k, { key: 'warnings', label: 'Warnings', value: fmt(a.counts.warning), kind: 'measured', sub: `${fmt(a.types.warning)} issue ${a.types.warning === 1 ? 'type' : 'types'}` }),
+    metricCard(E, k, { key: 'notices', label: 'Notices', value: fmt(a.counts.notice), kind: 'measured', sub: `${fmt(a.types.notice)} issue ${a.types.notice === 1 ? 'type' : 'types'}` })
+  ].join('');
+  const crawl = `<p class="caption">${esc(`Audit finished ${dayText(a.runDate)} · ${fmt(a.pagesCrawled)} pages crawled, ${fmt(a.indexablePages)} indexable`)}${a.home ? ` · ${esc(a.home.replace(/^https?:\/\//, '').replace(/\/$/, ''))}` : ''}.</p>${
+    a.partial ? note('This audit was stopped before it finished, so it covers part of the site.', 'info') : ''
+  }`;
+  const cats = a.categories.length
+    ? `${h3s('Category scores', 'measured')}<div class="bars rs-bars">${[...a.categories]
+        .sort((x, y) => x.score - y.score)
+        .map(ct => {
+          const key = rowKey('cat', ct.id);
+          const counts = [ct.error ? `${fmt(ct.error)} E` : '', ct.warning ? `${fmt(ct.warning)} W` : '', ct.notice ? `${fmt(ct.notice)} N` : ''].filter(Boolean).join(' · ');
+          return `<div class="bar"><span class="bl">${E(`${key}.label`, `Category: ${ct.label}`, ct.label)}</span><span class="bt"><span style="width:${Math.max(0, Math.min(100, ct.score)).toFixed(1)}%;background:${
+            ct.score >= 90 ? c.p.good : ct.score >= 70 ? c.p.primaryInk : c.p.bad
+          }"></span></span><span class="bv">${E(`${key}.score`, `${ct.label} score`, fmt(ct.score), { num: true })}${counts ? `<small>${esc(counts)}</small>` : ''}</span></div>`;
+        })
+        .join('')}</div><p class="caption">Score per category out of 100 (lowest first). E = errors, W = warnings, N = notices.</p>`
+    : '';
+  const issues = a.topIssues.length
+    ? `${h3s('Top issues', 'measured')}${table(
+        ['Issue', 'Severity', 'Count', 'Status'],
+        a.topIssues.map(i => {
+          const key = rowKey('issue', i.id);
+          const diff = i.count - i.previousCount;
+          const t = toneOf(-diff);
+          const was = i.status === 'new' ? 'not found before' : k.hideBad(t) ? '' : `was ${fmt(i.previousCount)}${diff ? ` <b class="${toneCls(t)}">${signed(diff)}</b>` : ''}`;
+          return [
+            cell(E(`${key}.title`, `Issue: ${i.title}`, i.title), i.categoryLabel),
+            `<span class="pill sev-${esc(i.severity)}">${sevLabel(i.severity)}</span>`,
+            `${k.num(`${key}.count`, `Count for ${i.title}`, fmt(i.count))}${was ? `<div class="sub">${was}</div>` : ''}`,
+            `<span class="pill${i.status === 'new' ? ' loss' : ''}">${i.status === 'new' ? 'New' : 'Persisting'}</span>`
+          ];
+        }),
+        { numericFrom: 2, opt: [1] }
+      )}`
+    : `${h3s('Top issues', 'measured')}${note('The audit found no issues.', 'info')}`;
+  const cmp = a.compare;
+  const fixedIds = uniqueIds();
+  const fixed =
+    a.previousRunDate || a.fixedIssues.length
+      ? `${h3s('Fixed since the previous audit', 'measured')}${
+          a.fixedIssues.length
+            ? `<ul class="tasks rs-list">${a.fixedIssues
+                .map(f => `<li><div class="main">${E(`${fixedIds(rowKey('fixed', f.id))}.title`, `Fixed: ${f.title}`, f.title)} <span class="pill win">Fixed</span></div><div class="sub">${esc(`${sevLabel(f.severity)} · ${fmt(f.previousCount)} before`)}</div></li>`)
+                .join('')}</ul>`
+            : note('No issue type was fixed since the previous audit.', 'info')
+        }${
+          cmp ? `<p class="caption">${esc(`Compared with the previous audit: ${fmt(cmp.fixedTypes)} issue types fixed (${fmt(cmp.fixedInstances)} instances), ${fmt(cmp.newTypes)} new (${fmt(cmp.newInstances)} instances), ${fmt(cmp.persistingTypes)} persisting.`)}</p>` : ''
+        }`
+      : '';
+  const cwvRow = (label: string, v: NonNullable<typeof a.cwv.phone> | null) => {
+    if (!v) return [cell(esc(label)), '<span class="muted">n/a</span>', '<span class="muted">n/a</span>', '<span class="muted">n/a</span>'];
+    const m = (n: number | null, r: string | null, f: (x: number) => string) => (n === null ? '<span class="muted">n/a</span>' : `<div class="num">${esc(f(n))}</div><div>${ratingPill(r)}</div>`);
+    return [
+      `<div class="main">${esc(label)}</div><div>${v.passed ? '<span class="pill win">Passed</span>' : '<span class="pill loss">Not passed</span>'}</div>`,
+      m(v.lcpMs, v.lcpRating, x => `${fmt(x / 1000, 1)} s`),
+      m(v.inpMs, v.inpRating, x => `${fmt(x)} ms`),
+      m(v.cls, v.clsRating, x => fmt(x, 2))
+    ];
+  };
+  const cw = a.cwv;
+  const psi = cw.psiMobile !== null || cw.psiDesktop !== null ? `<p class="caption">PageSpeed Insights lab score: mobile <b>${E('psi.mobile', 'PageSpeed mobile score', fmt(cw.psiMobile), { num: true })}</b>, desktop <b>${E('psi.desktop', 'PageSpeed desktop score', fmt(cw.psiDesktop), { num: true })}</b> (average of ${fmt(cw.psiUrls)} ${cw.psiUrls === 1 ? 'URL' : 'URLs'}).${srcTag('measured', 'PageSpeed Insights')}</p>` : '';
+  const vitals = `${h3s('Core Web Vitals', 'measured', 'Chrome UX Report')}${
+    cw.available
+      ? `${cw.phone || cw.desktop ? table(['Device', 'LCP', 'INP', 'CLS'], [cwvRow('Phone', cw.phone), cwvRow('Desktop', cw.desktop)], { numericFrom: 1 }) : note(cw.note || 'No field data for this site.', 'info')}${psi}<p class="caption">Field data of real Chrome users over 28 days for the whole site. Good: LCP up to 2.5 s, INP up to 200 ms, CLS up to 0.1. Needs work: Google's “needs improvement” band.</p>`
+      : note(cw.note || 'No speed data in this audit.', 'info')
+  }`;
+  const ix = a.indexing;
+  const ixCards = (
+    [
+      ['inspected', 'URLs inspected', ix.inspected],
+      ['indexed', 'Indexed', ix.indexed],
+      ['notIndexed', 'Not indexed', ix.notIndexed],
+      ['canonical', 'Canonical mismatch', ix.canonicalMismatch],
+      ['rich', 'Rich result issues', ix.richIssues]
+    ] as [string, string, number][]
+  )
+    .map(([key, label, v]) => `<div class="card"><b>${E(`ix.${key}`, label, fmt(v), { num: true })}</b> ${esc(label)}</div>`)
+    .join('');
+  const indexing = `${h3s('Indexing', 'measured', 'Search Console URL Inspection')}${
+    ix.available
+      ? `<div class="mini rs-mini">${ixCards}</div>${
+          ix.coverage.length ? `<p class="caption">${esc('Coverage: ' + ix.coverage.slice(0, 6).map(x => `${x.state} (${fmt(x.count)})`).join(', '))}.</p>` : ''
+        }`
+      : note(ix.note || 'Indexing was not checked in this audit.', 'info')
+  }`;
+  return `<div class="kpis">${cards}</div>${crawl}${cats}${issues}${fixed}${vitals}${indexing}<p class="caption fine">${E('scoreNote', 'Score note', a.scoreNote, { multi: true })}</p>`;
+};
+
+const competitorsBody = (c: Ctx): string => {
+  const d = c.r.snapshotData.competitors;
+  if (!d) return note('No competitor analysis data was kept with this report.', 'info');
+  const o = c.orig.snapshotData.competitors;
+  const E = c.ed.at('competitors', 'competitors');
+  const k = cellKit(E, c.flags);
+  const prov = d.provider || 'SERP provider';
+  const site = d.shareOfVoice.find(x => x.isSite);
+  const sovTone = (v: number | null) => (v === null ? 'none' : toneOf(v));
+  const cards = [
+    metricCard(E, k, {
+      key: 'sov',
+      label: 'Share of voice',
+      value: pct01(site?.sov ?? null),
+      kind: 'estimated',
+      delta: site && site.change !== null ? { text: `${signed(site.change * 100, 1)} pt`, tone: sovTone(site.change) } : null,
+      sub: d.previousRunDate ? `since ${dayText(d.previousRunDate)}` : 'First run: no change yet'
+    }),
+    metricCard(E, k, { key: 'top10', label: 'Keywords in top 10', value: site ? `${fmt(site.top10)} / ${fmt(d.keywordsCounted)}` : 'n/a', kind: 'third_party', detail: prov, sub: site ? `${fmt(site.top3)} in the top 3` : '' }),
+    metricCard(E, k, { key: 'gaps', label: 'Keyword gaps', value: fmt(d.gapCount), kind: 'third_party', detail: prov, sub: 'A competitor is top 10, this site is not in the top 20' }),
+    metricCard(E, k, { key: 'aio', label: 'AI Overviews', value: `${fmt(d.aioCount)} / ${fmt(d.keywordsCounted)}`, kind: 'third_party', detail: prov, sub: 'Sampled keywords showing one' })
+  ].join('');
+  const hasDr = d.shareOfVoice.some(x => typeof x.dr === 'number' && Number.isFinite(x.dr));
+  const sovRows = d.shareOfVoice.map(x => {
+    const key = rowKey('domain', exclusionText(x.domain));
+    const ch = x.change !== null && !k.hideBad(sovTone(x.change)) ? `<div class="sub"><b class="${toneCls(sovTone(x.change))}">${signed(x.change * 100, 1)} pt</b></div>` : '';
+    return [
+      `<div class="main">${E(`${key}.label`, `Domain: ${x.domain}`, x.domain)}${x.isSite ? ' <span class="pill site">This site</span>' : ''}</div>${x.label && x.label !== x.domain ? `<div class="sub">${esc(x.label)}</div>` : ''}`,
+      `${k.num(`${key}.sov`, `Share of voice of ${x.domain}`, pct01(x.sov))}${ch}`,
+      k.num(`${key}.top3`, `Top 3 keywords of ${x.domain}`, fmt(x.top3)),
+      k.num(`${key}.top10`, `Top 10 keywords of ${x.domain}`, fmt(x.top10)),
+      x.avgPosition === null ? '<span class="muted">n/a</span>' : k.num(`${key}.avg`, `Average position of ${x.domain}`, fmt(x.avgPosition, 1)),
+      ...(hasDr ? [typeof x.dr === 'number' ? k.num(`${key}.dr`, `Domain Rating of ${x.domain}`, fmt(x.dr)) : '<span class="muted">n/a</span>'] : [])
+    ];
+  });
+  const sovHead = ['Domain', `Share of voice${srcTag('estimated')}`, `Top 3${srcTag('third_party')}`, 'Top 10', 'Avg pos.', ...(hasDr ? [`DR${srcTag('third_party', 'Ahrefs')}`] : [])];
+  const sov = `${h3s('Share of voice', 'estimated', 'CTR model')}${
+    d.shareOfVoice.length
+      ? table(sovHead, sovRows, { opt: hasDr ? [2, 4, 5] : [2], rawHead: true, rowCls: i => (d.shareOfVoice[i].isSite ? 'hl' : '') })
+      : note('No domains were found in the sampled results.', 'info')
+  }${hasDr ? '<p class="caption">DR: <a href="https://ahrefs.com/" rel="noopener">Domain Rating by Ahrefs</a>.</p>' : ''}`;
+  const gapIds = uniqueIds();
+  const gaps = `${h3s('Top keyword gaps', 'third_party', prov)}${
+    d.topGaps.length
+      ? table(
+          ['Keyword', 'Competitor', 'Their pos.', 'This site'],
+          d.topGaps.map(g => {
+            const key = gapIds(textKey('gap', g.keyword));
+            return [
+              cell(E(`${key}.label`, `Gap keyword: ${g.keyword}`, g.keyword), `${fmt(g.competitorsInTop10)} ${g.competitorsInTop10 === 1 ? 'competitor' : 'competitors'} in the top 10`),
+              `<div class="main">${esc(g.competitor)}</div>`,
+              k.num(`${key}.them`, `Competitor position for ${g.keyword}`, `#${fmt(g.competitorPosition)}`),
+              g.sitePosition ? k.num(`${key}.site`, `Site position for ${g.keyword}`, `#${fmt(g.sitePosition)}`) : '<span class="muted">not in top 20</span>'
+            ];
+          }),
+          { numericFrom: 2, opt: [1] }
+        )
+      : excludedAll(o?.topGaps.length || 0, 0) || note('No keyword gaps in the sample.', 'info')
+  }${d.gapCount > d.topGaps.length ? `<p class="caption">${esc(`Showing ${fmt(d.topGaps.length)} of ${fmt(d.gapCount)} gaps, the ones with the most search impressions first.`)}</p>` : ''}`;
+  const winIds = uniqueIds();
+  const wins = `${h3s('Top wins', 'third_party', prov)}${
+    d.topWins.length
+      ? table(
+          ['Keyword', 'This site', 'Next competitor', 'Their pos.'],
+          d.topWins.map(w => {
+            const key = winIds(textKey('win', w.keyword));
+            return [
+              cell(E(`${key}.label`, `Win keyword: ${w.keyword}`, w.keyword)),
+              w.sitePosition ? k.num(`${key}.site`, `Site position for ${w.keyword}`, `#${fmt(w.sitePosition)}`) : '<span class="muted">n/a</span>',
+              `<div class="main">${esc(w.competitor || 'n/a')}</div>`,
+              w.competitorPosition ? k.num(`${key}.them`, `Competitor position for ${w.keyword}`, `#${fmt(w.competitorPosition)}`) : '<span class="muted">not in top 20</span>'
+            ];
+          }),
+          { numericFrom: 1, opt: [2] }
+        )
+      : excludedAll(o?.topWins.length || 0, 0) || note('No keyword where this site beats every competitor in the sample.', 'info')
+  }`;
+  const f = d.featureOwnership;
+  const owners = f.snippetOwners.slice(0, 6);
+  const features = `${h3s('SERP features', 'third_party', prov)}${
+    f.features.length
+      ? table(
+          ['Feature', 'Keywords', 'Share'],
+          [...f.features]
+            .sort((x, y) => y.keywords - x.keywords)
+            .map(x => {
+              const key = rowKey('feature', x.feature);
+              return [cell(E(`${key}.label`, `Feature: ${x.label}`, x.label)), k.num(`${key}.count`, `Keywords with ${x.label}`, fmt(x.keywords)), k.num(`${key}.share`, `Share with ${x.label}`, pct01(x.share, 0))];
+            })
+        )
+      : note('No SERP features were recorded in the sample.', 'info')
+  }${
+    owners.length
+      ? `<p class="caption">Featured snippet owners: ${owners.map(w => `${w.isSite ? '<b>' : ''}${esc(w.domain)} (${fmt(w.count)})${w.isSite ? '</b>' : ''}`).join(', ')}.</p>`
+      : ''
+  }`;
+  const sample = `<p class="caption">${esc(
+    `Run ${dayText(d.runDate)} · sample of ${fmt(d.sampleSize)} keywords, ${fmt(d.keywordsCounted)} counted · ${prov}, ${(d.market?.country || '').toUpperCase() || 'n/a'}, ${d.market?.device || 'n/a'}`
+  )}.</p>`;
+  return `<div class="kpis">${cards}</div>${sample}${sov}${gaps}${wins}${features}<p class="caption fine">${E('method', 'Method note', d.methodNote, { multi: true })}</p>`;
+};
+
+const INTENT_LABELS: Record<string, string> = { informational: 'Informational', commercial: 'Commercial', transactional: 'Transactional', navigational: 'Navigational', unclear: 'Mixed intent' };
+const QUESTION_STATUS: Record<string, string> = { ranking: 'Ranking', new: 'Not covered yet', competitor: 'A competitor ranks' };
+
+const marketAnalysisBody = (c: Ctx): string => {
+  const m = c.r.snapshotData.marketAnalysis;
+  if (!m) return note('No market analysis data was kept with this report.', 'info');
+  const E = c.ed.at('market_analysis', 'market_analysis');
+  const k = cellKit(E, c.flags);
+  const dm = m.demand;
+  const pctTone = (v: number | null): Tone => (v === null ? 'none' : toneOf(v));
+  const cards = [
+    metricCard(E, k, {
+      key: 'demand',
+      label: 'Non-brand impressions',
+      value: fmt(dm.nonBrandImpressions),
+      kind: 'measured',
+      detail: 'Search Console',
+      delta: dm.nonBrandChangePct !== null ? { text: signedPct(dm.nonBrandChangePct), tone: pctTone(dm.nonBrandChangePct) } : null,
+      sub: dm.nonBrandImpressionsPrev !== null ? `vs ${fmt(dm.nonBrandImpressionsPrev)}` : 'No previous period'
+    }),
+    metricCard(E, k, { key: 'yoy', label: 'Year over year', value: signedPct(dm.nonBrandYoyPct), kind: 'measured', sub: 'Non-brand impressions, last 90 days' }),
+    metricCard(E, k, {
+      key: 'slope',
+      label: 'Trend',
+      value: signedPct(dm.slopePctPer30d),
+      kind: 'measured',
+      sub: `per 30 days${dm.slopePrevPctPer30d === null ? '' : `, was ${signed(dm.slopePrevPctPer30d, 1, '%')}`}`
+    }),
+    metricCard(E, k, { key: 'brand', label: 'Brand share of clicks', value: pctVal(dm.brandSharePct), kind: 'measured', sub: dm.nonBrandClicks !== null ? `${fmt(dm.nonBrandClicks)} non-brand clicks` : '' })
+  ].join('');
+  const split =
+    dm.clicksChangeDemand !== null && dm.clicksChangePerformance !== null
+      ? `<p class="caption">${esc(`Change in clicks explained by demand: ${signed(dm.clicksChangeDemand)}; by the site's own performance (rankings and CTR): ${signed(dm.clicksChangePerformance)}.`)}${srcTag('measured')}</p>`
+      : '';
+  const period = `<p class="caption">${esc(
+    `${dayText(m.period.start)} to ${dayText(m.period.end)} (${fmt(m.period.days)} days)${m.period.prevStart && m.period.prevEnd ? ` compared with ${dayText(m.period.prevStart)} to ${dayText(m.period.prevEnd)}` : ''} · ${m.sourceLabel} · ${fmt(m.historyDays)} days of history`
+  )}.</p>`;
+  const topicTable = (rows: typeof m.growingTopics, kind: string) => {
+    const ids = uniqueIds();
+    return table(
+      ['Topic', 'Impressions', 'Clicks'],
+      rows.map(t => {
+        const key = ids(textKey(kind, t.label));
+        const ch = t.changePct !== null && !k.hideBad(pctTone(t.changePct)) ? `<div class="sub">${t.impressionsPrev !== null ? `${fmt(t.impressionsPrev)} → ` : ''}<b class="${toneCls(pctTone(t.changePct))}">${signedPct(t.changePct)}</b></div>` : '';
+        return [cell(E(`${key}.label`, `Topic: ${t.label}`, t.label), INTENT_LABELS[t.intent] || t.intent), `${k.num(`${key}.impr`, `Impressions for ${t.label}`, fmt(t.impressions))}${ch}`, k.num(`${key}.clicks`, `Clicks for ${t.label}`, fmt(t.clicks))];
+      }),
+      { opt: [2] }
+    );
+  };
+  const growing = `<div>${h3s('Growing topics', 'measured')}${m.growingTopics.length ? topicTable(m.growingTopics, 'up') : note('No topic grew clearly in this period.', 'info')}</div>`;
+  const declining = c.flags.hideDeclines ? '' : `<div>${h3s('Declining topics', 'measured')}${m.decliningTopics.length ? topicTable(m.decliningTopics, 'down') : note('No topic declined clearly in this period.', 'info')}</div>`;
+  const topics = declining ? `<div class="two even">${growing}${declining}</div>` : growing;
+  const s = m.seasonality;
+  const months = (list: { month: string; index: number }[]) => list.map(x => `${esc(x.month)} (${fmt(x.index, 2)})`).join(', ') || 'none';
+  const season = `${h3s('Seasonality', 'measured', '', s?.provisional ? ' <span class="pill warn">Provisional</span>' : '')}${
+    s
+      ? `<div class="split"><div class="card"><div class="kpi-l">Peak months</div><div class="rs-months">${months(s.peaks)}</div></div><div class="card"><div class="kpi-l">Low months</div><div class="rs-months">${months(s.lows)}</div></div></div><p class="caption">${esc(
+          `Index 1.00 = an average month (impressions after removing the long-term trend). Based on ${fmt(s.monthsCovered)} months of data.`
+        )}${s.provisional ? ' Provisional: under 24 months of data, so one unusual year can shift a month.' : ''}</p>`
+      : note('Not enough history to show seasonality yet.', 'info')
+  }`;
+  const oppIds = uniqueIds();
+  const target = m.opportunities[0]?.targetPosition;
+  const opps = `${h3s('Top opportunities', 'estimated', 'CTR model')}${
+    m.opportunities.length
+      ? `${table(
+          ['Topic', 'Extra clicks', 'Impressions', 'Position'],
+          m.opportunities.map(t => {
+            const key = oppIds(textKey('opp', t.label));
+            return [
+              cell(E(`${key}.label`, `Opportunity: ${t.label}`, t.label), INTENT_LABELS[t.intent] || t.intent),
+              `${k.num(`${key}.gain`, `Estimated extra clicks for ${t.label}`, `+${fmt(t.opportunityClicks)}`)}`,
+              k.num(`${key}.impr`, `Impressions for ${t.label}`, fmt(t.impressions)),
+              t.position === null ? '<span class="muted">n/a</span>' : k.num(`${key}.pos`, `Position for ${t.label}`, fmt(t.position, 1))
+            ];
+          }),
+          { opt: [2] }
+        )}<p class="caption">${esc(`Estimated extra clicks over ${fmt(m.period.days)} days if the topic reached position ${target ?? 'n/a'}, from a click-through model. Impressions and positions are measured.`)}</p>`
+      : note('No topic has a sizeable click opportunity right now.', 'info')
+  }`;
+  const qIds = uniqueIds();
+  const anyVolume = m.questions.some(q => q.volume !== null);
+  const questions = `${h3s('Top questions', 'measured', '', anyVolume ? srcTag('third_party', 'search volume') : '')}${
+    m.questions.length
+      ? `<ul class="tasks rs-list">${m.questions
+          .map(q => {
+            const key = qIds(textKey('q', q.text));
+            const meta = [QUESTION_STATUS[q.status] || q.status, q.position !== null ? `position ${fmt(q.position, 1)}` : '', q.volume !== null ? `${fmt(q.volume)} searches a month (third party)` : ''].filter(Boolean).join(' · ');
+            return `<li><div class="main">${E(`${key}.text`, `Question: ${q.text}`, q.text)}</div><div class="sub">${esc(meta)}</div></li>`;
+          })
+          .join('')}</ul>`
+      : note('No questions were found in the search data yet.', 'info')
+  }`;
+  const b = m.brief;
+  const briefList = (title: string, items: string[], kind: string) => {
+    if (!items.length) return '';
+    const ids = uniqueIds();
+    return `<div><div class="kpi-l">${esc(title)}</div><ul class="bullets">${items.map((t, i) => `<li>${E(`brief.${kind}.${ids(textHash(t))}`, `${title} ${i + 1}`, t)}</li>`).join('')}</ul></div>`;
+  };
+  const sizing = b?.sizing?.length
+    ? `<ul class="bullets">${b.sizing
+        .slice(0, 6)
+        .map(x => {
+          const range = x.low !== null && x.high !== null ? ` (range ${fmt(x.low)} to ${fmt(x.high)})` : '';
+          return `<li>${esc(`${x.label}: ${x.value === null ? 'n/a' : fmt(x.value)}${x.unit ? ` ${x.unit}` : ''}${range}, ${x.confidence} confidence`)}</li>`;
+        })
+        .join('')}</ul>`
+    : '';
+  const brief = b
+    ? `${h3s('AI brief', 'ai')}<div class="card rs-brief">${b.summary ? `<p class="prose">${E('brief.summary', 'AI brief summary', b.summary, { multi: true })}</p>` : ''}<div class="two even">${briefList('Opportunities', b.opportunities, 'opp')}${briefList(
+        'Risks',
+        b.risks,
+        'risk'
+      )}</div>${sizing ? `<div class="kpi-l">Sizing</div>${sizing}` : ''}<p class="caption">${esc(`AI estimate written ${dayText(b.generatedAt)} from the market data only. Check before use.`)}</p></div>`
+    : '';
+  const caveats = m.caveats.length ? `<ul class="fine-list">${m.caveats.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '';
+  return `<div class="kpis">${cards}</div>${period}${split}${dm.breakNote ? note(dm.breakNote, 'info') : ''}${topics}${season}${opps}${questions}${brief}<div class="fine">${E('method', 'Method note', m.method, { multi: true })}${caveats}</div>`;
 };
 
 /* ------------------------------------------------------------------ */
@@ -528,10 +890,17 @@ const sectionBody = (id: ReportSectionId, c: Ctx): string => {
         Number.isNaN(taken.getTime()) ? '' : ` as of ${esc(taken.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }))}`
       }.</p>`;
     }
+    case 'site_audit':
+      return siteAuditBody(c);
+    case 'competitors':
+      return competitorsBody(c);
+    case 'market_analysis':
+      return marketAnalysisBody(c);
     case 'recommendations': {
       const rec = uniqueIds();
-      return s.recommendations.length
-        ? `<ol class="recs">${s.recommendations.map((t, i) => `<li class="card"><span class="rec-n">${i + 1}</span><span>${E(`rec.${rec(textHash(t))}`, `Recommendation ${i + 1}`, t)}</span></li>`).join('')}</ol>`
+      const recs = reportRecommendations(r);
+      return recs.length
+        ? `<ol class="recs">${recs.map((t, i) => `<li class="card"><span class="rec-n">${i + 1}</span><span>${E(`rec.${rec(textHash(t))}`, `Recommendation ${i + 1}`, t)}</span></li>`).join('')}</ol>`
         : note('No recommendations for this period.', 'info');
     }
     case 'appendix': {
@@ -1022,6 +1391,38 @@ ${S} .mk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
 ${S} .mk-card { min-width: 0; }
 ${S} .mk-card h3 { margin-top: 0; }
 ${S} .mk-card .bullets li { margin-bottom: 4px; }
+/* research sections: source labels, highlighted rows, small print */
+${S} .stag { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; white-space: nowrap; padding: 0 6px; border: 1px solid currentColor; border-radius: 999px; font-family: var(--font-b); font-size: 8.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; line-height: 14px; vertical-align: 1px; }
+${S} .stag i { font-style: normal; font-weight: 600; text-transform: none; letter-spacing: 0; opacity: .85; }
+${S} .stag.st-measured { color: var(--good); }
+${S} .stag.st-third_party { color: var(--primary-ink); }
+${S} .stag.st-estimated { color: var(--warn-tx); background: var(--warn-bg); border-color: var(--warn-bd); }
+${S} .stag.st-ai { color: var(--heading); background: var(--accent-soft); border-color: var(--accent); }
+${S} .sec h3 .stag { text-transform: uppercase; letter-spacing: .05em; }
+${S} th .stag { display: flex; width: max-content; margin: 3px 0 0 auto; }
+${S} th:first-child .stag { margin-left: 0; }
+${S} .rs-kpi .kpi-l { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; white-space: normal; overflow: visible; }
+${S} .rs-kpi .kpi-l > span:first-child { min-width: 0; }
+${S}.card-filled .rs-kpi .stag { color: inherit; background: transparent; border-color: currentColor; }
+${S} .tbl tbody tr.hl td { background: var(--primary-soft); }
+${S} .tbl tbody tr.hl .main { color: var(--primary-ink); }
+${S} .pill.site { background: var(--primary); color: var(--on-primary); border-color: transparent; }
+${S} .pill.warn { background: var(--warn-bg); color: var(--warn-tx); border-color: var(--warn-bd); }
+${S} .pill.sev-error { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
+${S} .pill.sev-warning { background: var(--warn-bg); color: var(--warn-tx); border-color: var(--warn-bd); }
+${S} .rs-bars .bar { grid-template-columns: minmax(0, 190px) 1fr 92px; }
+${S} .rs-bars .bl { overflow-wrap: anywhere; line-height: 1.25; }
+${S} .rs-bars .bv small { display: block; font-size: 9.5px; font-weight: 600; color: var(--muted); }
+${S} .rs-mini { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+${S} .rs-mini b { color: var(--heading); }
+${S} .rs-list .main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+${S} .rs-months { font-family: var(--font-h); font-weight: 700; color: var(--heading); font-size: 15px; margin-top: 4px; overflow-wrap: anywhere; }
+${S} .rs-brief .two { margin-top: 6px; }
+${S} .rs-brief .kpi-l { margin: 8px 0 4px; }
+${S} .fine, ${S} .caption.fine { font-size: 10px; line-height: 1.5; color: var(--muted); margin-top: 14px; }
+${S} .fine { border-top: 1px solid var(--hair); padding-top: 10px; }
+${S} .fine-list { list-style: disc; padding-left: 16px; margin-top: 6px; }
+${S} .fine-list li { margin-bottom: 2px; }
 ${S} .recs li { display: flex; gap: 14px; align-items: flex-start; }
 ${S} .rec-n { flex: 0 0 auto; width: 26px; height: 26px; border-radius: 999px; background: var(--primary); color: var(--on-primary); display: grid; place-items: center; font-weight: 800; font-size: 12px; font-family: var(--font-h); }
 ${S}.card-filled .recs li { background: var(--surface); }
@@ -1041,6 +1442,8 @@ ${S} .end-note { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(
 @container (max-width: 600px) {
   ${S} .kpis, ${S} .kpis.k3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   ${S} .charts, ${S} .two, ${S} .two.even, ${S} .split, ${S} .ov-grid, ${S} .mk-grid { grid-template-columns: 1fr; }
+  ${S} .rs-mini { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  ${S} .rs-bars .bar { grid-template-columns: minmax(0, 130px) 1fr 80px; }
   ${S} .overview, ${S} .sec { padding: 22px 18px; }
   ${S} .doc-end { padding: 18px; }
   ${S} .cover { min-height: 0; }
@@ -1067,6 +1470,7 @@ ${S} .end-note { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(
 }
 @container (max-width: 480px) {
   ${S} .opt { display: none; }
+  ${S} .rs-bars .bar { grid-template-columns: 96px 1fr 64px; }
   ${S} .kpi-v { font-size: 21px; }
   ${S} th, ${S} td { padding-left: 8px; padding-right: 8px; }
   ${S} .bar { grid-template-columns: 70px 1fr 56px; gap: 6px; }
@@ -1092,7 +1496,7 @@ ${P}.rpt .doc-end { padding: 5mm 0 0; margin-top: 4mm; }
 ${P}.rpt .cover { height: calc(${sz.h}mm - 2px); min-height: 0; ${paged ? 'page: cover; break-after: page; page-break-after: always;' : ''} }
 ${P}.rpt .tbl { overflow: visible; }
 ${P}.rpt .sec-h, ${P}.rpt .sec h3, ${P}.rpt .eyebrow { break-after: avoid; page-break-after: avoid; }
-${P}.rpt .card, ${P}.rpt .chart, ${P}.rpt tr, ${P}.rpt .comment, ${P}.rpt .note, ${P}.rpt .tasks li, ${P}.rpt .bar, ${P}.rpt .recs li, ${P}.rpt .split, ${P}.rpt .kpis, ${P}.rpt .doc-end { break-inside: avoid; page-break-inside: avoid; }
+${P}.rpt .card, ${P}.rpt .chart, ${P}.rpt tr, ${P}.rpt .fine, ${P}.rpt .comment, ${P}.rpt .note, ${P}.rpt .tasks li, ${P}.rpt .bar, ${P}.rpt .recs li, ${P}.rpt .split, ${P}.rpt .kpis, ${P}.rpt .doc-end { break-inside: avoid; page-break-inside: avoid; }
 ${paged ? `${P}.rpt .sec + .sec { break-before: page; page-break-before: always; }${pdf.orientation === 'landscape' ? ` ${P}.rpt .overview { break-after: page; page-break-after: always; }` : ''}` : `${P}.rpt { width: ${sz.w}mm; } ${P}.rpt .rpt-body { padding: 12mm 13mm 10mm; }`}
 `;
 };
@@ -1249,6 +1653,37 @@ export const buildReportCsv = (raw: MonthlyReport, website: Website): string => 
       block('AI assistants', ['Assistant', 'Sessions', 'Prev sessions', 'Engaged sessions', 'Key events'], ref.sources.map(x => [x.label, x.sessions, x.prevSessions, x.engagedSessions, x.keyEvents]));
     if (ref.pages.length)
       block('Landing pages from AI assistants', ['Page', 'Sessions', 'Prev sessions', 'Key events', 'Main assistant'], ref.pages.map(x => [x.path, x.sessions, x.prevSessions, x.keyEvents, x.topSource]));
+  }
+  // Research sections, when they are shown in the report
+  const shown = new Set(visibleSections(report));
+  const sa = s.siteAudit;
+  if (sa && shown.has('site_audit')) {
+    block('Site audit (measured)', ['Metric', 'Value', 'Previous'], [
+      ['Health score', sa.score, sa.previousScore ?? 'n/a'],
+      ['Errors', sa.counts.error, ''],
+      ['Warnings', sa.counts.warning, ''],
+      ['Notices', sa.counts.notice, ''],
+      ['Pages crawled', sa.pagesCrawled, ''],
+      ['Audit finished', sa.runDate, sa.previousRunDate ?? 'n/a']
+    ]);
+    block('Site audit issues', ['Issue', 'Severity', 'Category', 'Count', 'Previous count', 'Status'], sa.topIssues.map(i => [i.title, i.severity, i.categoryLabel, i.count, i.previousCount, i.status]));
+  }
+  const cp = s.competitors;
+  if (cp && shown.has('competitors'))
+    block(`Share of voice (estimated; positions from ${cp.provider})`, ['Domain', 'This site', 'Share of voice %', 'Change (points)', 'Top 3', 'Top 10', 'Avg position'],
+      cp.shareOfVoice.map(x => [x.domain, x.isSite ? 'yes' : 'no', x.sov === null ? 'n/a' : Number((x.sov * 100).toFixed(1)), x.change === null ? 'n/a' : Number((x.change * 100).toFixed(1)), x.top3, x.top10, x.avgPosition ?? 'n/a']));
+  const mk = s.marketAnalysis;
+  if (mk && shown.has('market_analysis')) {
+    const d = mk.demand;
+    block('Market demand (measured, Search Console)', ['Metric', 'Value'], [
+      ['Non-brand impressions', d.nonBrandImpressions ?? 'n/a'],
+      ['Previous period', d.nonBrandImpressionsPrev ?? 'n/a'],
+      ['Change %', d.nonBrandChangePct ?? 'n/a'],
+      ['Year over year %', d.nonBrandYoyPct ?? 'n/a'],
+      ['Trend % per 30 days', d.slopePctPer30d ?? 'n/a'],
+      ['Brand share of clicks %', d.brandSharePct ?? 'n/a']
+    ]);
+    block('Market opportunities (estimated)', ['Topic', 'Extra clicks', 'Impressions', 'Position', 'Target position'], mk.opportunities.map(o => [o.label, o.opportunityClicks, o.impressions, o.position ?? 'n/a', o.targetPosition]));
   }
   return '\ufeff' + out.map(r => r.map(csvCell).join(',')).join('\r\n');
 };

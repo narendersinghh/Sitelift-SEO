@@ -34,6 +34,10 @@ import { hasBusiness } from './businessAi';
 import { aiReferralSummary, aiOverviewTotals, sumDaily, SEARCH_TYPE_LABELS } from './searchExtras';
 import { today, addDays, monthLabel } from '../utils/dates';
 import { fmt, signed } from '../components/ui/metrics';
+import { isModuleEnabled, type ModuleId } from './modules';
+import type { AuditReportData } from '../types/audit';
+import type { CompetitorsReportData } from '../types/competitors';
+import type { MarketReportData } from '../types/market';
 
 /* ------------------------------------------------------------------ */
 /* Section metadata (shared by the generator, viewer and exports)      */
@@ -49,13 +53,134 @@ export const REPORT_SECTIONS: { id: ReportSectionId; label: string; description:
   { id: 'declining', label: 'Declining pages', description: 'Pages that lost traffic and the recovery plan' },
   { id: 'work', label: 'Work & next month', description: 'Completed, in progress and planned work' },
   { id: 'pipeline', label: 'Optimization wins', description: 'Before / after results of optimized pages' },
+  { id: 'site_audit', label: 'Site audit', description: 'Health score, issues found and fixed, Core Web Vitals and indexing (from the Site audit module)' },
+  { id: 'competitors', label: 'Competitors', description: 'Share of voice, keyword gaps and wins, SERP features (from the Competitor analysis module)' },
+  { id: 'market_analysis', label: 'Market analysis', description: 'Search demand, growing and declining topics, seasonality and opportunities (from the Market analysis module)' },
   { id: 'recommendations', label: 'Recommendations', description: 'Data-driven next steps' },
   { id: 'appendix', label: 'Appendix: all keywords', description: 'Full tracked keyword list' }
 ];
 export const DEFAULT_SECTION_ORDER: ReportSectionId[] = REPORT_SECTIONS.map(s => s.id);
-/** Optional sections that are off unless switched on. */
-export const SECTIONS_OFF_BY_DEFAULT: ReportSectionId[] = ['market'];
+/** Optional sections that are off unless switched on (the research sections too, so existing monthly setups do not change). */
+export const SECTIONS_OFF_BY_DEFAULT: ReportSectionId[] = ['market', 'site_audit', 'competitors', 'market_analysis'];
 export const sectionLabel = (id: ReportSectionId) => REPORT_SECTIONS.find(s => s.id === id)?.label || id;
+
+/** The feature module a section's data comes from (Settings, Modules). A section is hidden while its module is off. */
+export const SECTION_MODULES: Partial<Record<ReportSectionId, ModuleId>> = {
+  topPages: 'seo',
+  declining: 'seo',
+  aiVisibility: 'ai_visibility',
+  keywords: 'keywords',
+  appendix: 'keywords',
+  work: 'activities',
+  pipeline: 'pipeline',
+  site_audit: 'audit',
+  competitors: 'competitors',
+  market_analysis: 'market'
+};
+/** True when the section's module is switched off. Sections without a module are never off. */
+export const sectionModuleOff = (id: ReportSectionId): boolean => {
+  const m = SECTION_MODULES[id];
+  return !!m && !isModuleEnabled(m);
+};
+/** The research sections (each built from one module's report data). */
+export const RESEARCH_SECTIONS: ReportSectionId[] = ['site_audit', 'competitors', 'market_analysis'];
+/** Sections the "Research report" preset turns on (everything else goes off). */
+export const RESEARCH_PRESET_SECTIONS: ReportSectionId[] = [...RESEARCH_SECTIONS, 'recommendations'];
+/** Sections switched on by the "Research report" preset, all others off. */
+export const researchPresetSections = (): Record<ReportSectionId, boolean> =>
+  Object.fromEntries(DEFAULT_SECTION_ORDER.map(id => [id, RESEARCH_PRESET_SECTIONS.includes(id)])) as Record<ReportSectionId, boolean>;
+
+/**
+ * Where the research data comes from (the modules' get*ReportData, loaded on demand). Replaceable in tests.
+ * Each returns null when its module is off or has no data.
+ */
+export const researchSources: {
+  audit: (siteId: string) => Promise<AuditReportData | null>;
+  competitors: (siteId: string) => Promise<CompetitorsReportData | null>;
+  market: (siteId: string) => Promise<MarketReportData | null>;
+} = {
+  audit: siteId => import('./auditReport').then(m => m.getAuditReportData(siteId)),
+  competitors: siteId => import('./competitorsReport').then(m => m.getCompetitorsReportData(siteId)),
+  market: siteId => import('./marketReport').then(m => m.getMarketReportData(siteId))
+};
+const RESEARCH_TIMEOUT_MS = 25000;
+const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | null> =>
+  new Promise(resolve => {
+    const t = setTimeout(() => resolve(null), ms);
+    p.then(
+      v => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      () => {
+        clearTimeout(t);
+        resolve(null);
+      }
+    );
+  });
+/** A plain JSON copy (drops functions and undefined values), or undefined for null / failed copies. */
+const plainCopy = <T,>(v: T | null | undefined): T | undefined => {
+  if (!v || typeof v !== 'object') return undefined;
+  try {
+    return JSON.parse(JSON.stringify(v)) as T;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Snapshot of the three research modules' report data (taken when the report data is built, so saved reports
+ * keep the figures they were made with). A module that is off, has no data, fails or takes too long is left out.
+ */
+export async function buildResearchSnapshot(siteId: string): Promise<Pick<ReportSnapshotData, 'siteAudit' | 'competitors' | 'marketAnalysis'>> {
+  const run = <T,>(on: boolean, f: (id: string) => Promise<T | null>): Promise<T | null> => {
+    if (!on) return Promise.resolve(null);
+    try {
+      return withTimeout(f(siteId), RESEARCH_TIMEOUT_MS);
+    } catch {
+      return Promise.resolve(null);
+    }
+  };
+  const [audit, competitors, market] = await Promise.all([
+    run(isModuleEnabled('audit'), researchSources.audit),
+    run(isModuleEnabled('competitors'), researchSources.competitors),
+    run(isModuleEnabled('market'), researchSources.market)
+  ]);
+  const out: Pick<ReportSnapshotData, 'siteAudit' | 'competitors' | 'marketAnalysis'> = {};
+  const a = plainCopy(audit);
+  if (a && typeof a.score === 'number') out.siteAudit = a;
+  const c = plainCopy(competitors);
+  if (c && Array.isArray(c.shareOfVoice)) out.competitors = c;
+  const m = plainCopy(market);
+  if (m && m.demand) out.marketAnalysis = m;
+  return out;
+}
+
+/** Data-driven next steps from the research data (one per module at most). Rendered only while that section is shown. */
+export function researchRecommendations(d: Pick<ReportSnapshotData, 'siteAudit' | 'competitors' | 'marketAnalysis'>): { section: ReportSectionId; text: string }[] {
+  const out: { section: ReportSectionId; text: string }[] = [];
+  const a = d.siteAudit;
+  const err = a?.topIssues.find(i => i.severity === 'error') || a?.topIssues.find(i => i.severity === 'warning');
+  if (a && err && err.count > 0)
+    out.push({
+      section: 'site_audit',
+      text: `Fix “${err.title}” (${err.severity === 'error' ? 'error' : 'warning'}, ${fmt(err.count)} ${err.count === 1 ? 'instance' : 'instances'} in the site audit of ${fmt(a.pagesCrawled)} pages)${err.status === 'new' ? ': it is new since the previous audit' : ''}.`
+    });
+  const g = d.competitors?.topGaps[0];
+  if (g)
+    out.push({
+      section: 'competitors',
+      text: `Close the keyword gap for “${g.keyword}”: ${g.competitor} ranks #${g.competitorPosition}, while this site is ${g.sitePosition ? `at #${g.sitePosition}` : 'not in the top 20'}. Build or improve a page that answers this search.`
+    });
+  const m = d.marketAnalysis;
+  const o = m?.opportunities[0];
+  if (m && o && o.opportunityClicks >= 1)
+    out.push({
+      section: 'market_analysis',
+      text: `Grow the “${o.label}” topic: reaching position ${o.targetPosition} could bring about ${fmt(o.opportunityClicks)} more clicks over ${fmt(m.period.days)} days (estimated with a click-through model).`
+    });
+  return out;
+}
 
 export const ACTIVITY_TYPE_LABELS: Record<string, string> = {
   content_refresh: 'Content refresh',
@@ -874,7 +999,9 @@ export async function generateReportSnapshot(
   }
   /* ---------- AI & search visibility ---------- */
   const aiVisibility = buildAiVisibility(siteId, from, to, prevFrom, prevTo);
-  const aiOn = config.sections.aiVisibility;
+  // Highlights and next steps leave out modules that are switched off (Settings, Modules).
+  const on = { seo: isModuleEnabled('seo'), keywords: isModuleEnabled('keywords'), activities: isModuleEnabled('activities') };
+  const aiOn = config.sections.aiVisibility && isModuleEnabled('ai_visibility');
   {
     const r = aiVisibility.referrals;
     const o = aiVisibility.aiOverview;
@@ -898,7 +1025,7 @@ export async function generateReportSnapshot(
     }
     if (aiOn && parts.length) say(parts.join(' '), moves.includes('down') ? 'down' : moves.includes('up') ? 'up' : 'neutral');
   }
-  if (checkedRows.length) {
+  if (checkedRows.length && on.keywords) {
     const best = gainers[0];
     say(
       `${top10} of the ${checkedRows.length} keyword${checkedRows.length === 1 ? '' : 's'} checked this month rank${top10 === 1 ? 's' : ''} in the top 10${hasPrevRanks ? ` (${signed(top10 - prevTop10)} vs last month)` : ''}` +
@@ -906,8 +1033,8 @@ export async function generateReportSnapshot(
       hasPrevRanks && top10 < prevTop10 ? 'down' : (hasPrevRanks && top10 > prevTop10) || best ? 'up' : 'neutral'
     );
   }
-  const worstPage = declining[0];
-  const worstKw = losers[0];
+  const worstPage = on.seo ? declining[0] : undefined;
+  const worstKw = on.keywords ? losers[0] : undefined;
   if (worstPage) {
     say(
       `Main loss: ${worstPage.path} dropped ${fmt(worstPage.loss)} sessions (${signed(-Math.abs(worstPage.dropPct), 1, '%')}); ${worstPage.actions.length ? `${worstPage.actions.length} recovery task${worstPage.actions.length === 1 ? ' is' : 's are'} in the plan.` : 'a recovery plan is recommended below.'}`,
@@ -916,7 +1043,9 @@ export async function generateReportSnapshot(
   } else if (worstKw) {
     say(`Biggest ranking drop: “${worstKw.keyword}” moved from ${worstKw.prevRank ? '#' + worstKw.prevRank : 'not ranking'} to ${worstKw.rank ? '#' + worstKw.rank : 'outside the top 100'}.`, 'down');
   }
-  if (completed.length) {
+  if (!on.activities) {
+    // no task highlights while the Activity planner is off
+  } else if (completed.length) {
     const names = completed.slice(0, 2).map(a => `“${a.title}”`).join(' and ');
     say(`The team completed ${completed.length} SEO task${completed.length === 1 ? '' : 's'} this month, including ${names}${inProgress.length ? `; ${inProgress.length} more ${inProgress.length === 1 ? 'is' : 'are'} in progress` : ''}.`, 'up');
   } else if (inProgress.length) {
@@ -933,13 +1062,13 @@ export async function generateReportSnapshot(
     return acc;
   }, {});
   const lowCtr = Object.entries(ctrMap)
-    .filter(([path, v]) => v.i >= 500 && v.c / v.i < 0.02 && path !== worstPage?.path)
+    .filter(([path, v]) => on.seo && v.i >= 500 && v.c / v.i < 0.02 && path !== worstPage?.path)
     .sort((a, b) => b[1].i - a[1].i)[0];
   if (lowCtr) recommendations.push(`Rewrite the title and meta description of ${lowCtr[0]}: ${fmt(lowCtr[1].i)} impressions but only ${fmt((lowCtr[1].c / lowCtr[1].i) * 100, 1)}% CTR.`);
-  const striking = checkedRows.filter(r => r.rank !== null && r.rank > 3 && r.rank <= 15).sort((a, b) => R(a.rank) - R(b.rank))[0];
+  const striking = on.keywords ? checkedRows.filter(r => r.rank !== null && r.rank > 3 && r.rank <= 15).sort((a, b) => R(a.rank) - R(b.rank))[0] : undefined;
   if (striking) recommendations.push(`Push “${striking.keyword}” (position ${striking.rank}) into the top 3 with internal links and a content upgrade.`);
   if (worstKw && worstKw.keyword !== striking?.keyword) recommendations.push(`Investigate the drop for “${worstKw.keyword}” (from ${worstKw.prevRank ? '#' + worstKw.prevRank : 'not ranking'} to ${worstKw.rank ? '#' + worstKw.rank : 'not ranking'}) and check the ranking URL and competitors.`);
-  if (!keywords.length) recommendations.push('Add the target keywords for this site so rankings can be tracked month over month.');
+  if (!keywords.length && on.keywords) recommendations.push('Add the target keywords for this site so rankings can be tracked month over month.');
   const aiPages = aiVisibility.referrals.pages.filter(p => p.sessions >= 2).slice(0, 3);
   const aiRec =
     aiOn && aiPages.length
@@ -960,9 +1089,9 @@ export async function generateReportSnapshot(
           totalClicks: clicks,
           totalImpressions: impressions,
           avgCtr: kpis.ctr.cur || 0,
-          topDecliningPages: declining.map(p => ({ path: p.path, loss: p.loss })),
-          topLosingKeywords: losers.map(m => ({ keyword: m.keyword, oldRank: m.prevRank || 0, newRank: m.rank || 0 })),
-          completedTasksCount: completed.length
+          topDecliningPages: on.seo ? declining.map(p => ({ path: p.path, loss: p.loss })) : [],
+          topLosingKeywords: on.keywords ? losers.map(m => ({ keyword: m.keyword, oldRank: m.prevRank || 0, newRank: m.rank || 0 })) : [],
+          completedTasksCount: on.activities ? completed.length : 0
         }
       });
       if (ai?.executiveSummary) aiSummary = ai.executiveSummary;
@@ -973,6 +1102,10 @@ export async function generateReportSnapshot(
   }
   // Data-driven AI visibility advice is kept even when an AI-written list replaces the others.
   if (aiRec && !recommendations.includes(aiRec)) recommendations.push(aiRec);
+
+  /* ---------- Research modules (site audit, competitors, market) ---------- */
+  const research = await buildResearchSnapshot(siteId);
+  const researchRecs = researchRecommendations(research);
 
   const report: MonthlyReport = {
     id: reportId,
@@ -1023,7 +1156,9 @@ export async function generateReportSnapshot(
       recommendations,
       aiVisibility,
       // the latest saved profile (it may have been analysed since the screen loaded the website)
-      business: businessSnapshot((storage.getWebsites().find(w => w.id === siteId) || website).business || website.business)
+      business: businessSnapshot((storage.getWebsites().find(w => w.id === siteId) || website).business || website.business),
+      ...research,
+      ...(researchRecs.length ? { researchRecs } : {})
     }
   };
   if (!report.snapshotData.business) delete report.snapshotData.business;

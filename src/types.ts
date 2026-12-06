@@ -1,3 +1,7 @@
+import type { AuditReportData } from './types/audit';
+import type { CompetitorsReportData } from './types/competitors';
+import type { MarketReportData } from './types/market';
+
 export type WebsiteStatus = 'active' | 'paused' | 'archived' | 'deleted';
 
 /** What the business is and who it serves. Filled by "Analyze with AI" on the project or by hand; reports use it. */
@@ -654,7 +658,11 @@ export type ReportSectionId =
   | 'pipeline'
   | 'recommendations'
   | 'appendix'
-  | 'market';
+  | 'market'
+  /* research modules (data from the Site audit, Competitor analysis and Market analysis modules) */
+  | 'site_audit'
+  | 'competitors'
+  | 'market_analysis';
 
 export interface ReportConfig {
   /** Overrides the website name on the cover. */
@@ -929,7 +937,21 @@ export interface ReportSnapshotData {
   aiVisibility?: ReportAiVisibility;
   /** The project's business profile as it was when the data was built (Business & market context section); missing when none was set. */
   business?: ReportBusinessSnapshot;
+  /**
+   * Research module data as it was when the data was built (getAuditReportData, getCompetitorsReportData,
+   * getMarketReportData). Missing when the module was off, had no data, or the report is older than these sections.
+   */
+  siteAudit?: AuditReportData;
+  competitors?: ReportCompetitorsData;
+  marketAnalysis?: MarketReportData;
+  /** Next steps from the research data; the Recommendations section lists each one while its section is shown. */
+  researchRecs?: { section: ReportSectionId; text: string }[];
 }
+
+/** Competitors report data; share-of-voice rows may carry an Ahrefs Domain Rating when the module provides one. */
+export type ReportCompetitorsData = Omit<CompetitorsReportData, 'shareOfVoice'> & {
+  shareOfVoice: (CompetitorsReportData['shareOfVoice'][number] & { dr?: number | null })[];
+};
 
 /** Snapshot of a project's business profile kept in a report, so later profile edits do not change old reports. */
 export interface ReportBusinessSnapshot {
