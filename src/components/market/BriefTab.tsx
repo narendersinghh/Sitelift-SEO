@@ -5,13 +5,14 @@ import { buildFacts, generateBrief, marketAiAvailable } from '../../services/mar
 import { clearBrief, saveBrief } from '../../services/marketApi';
 import { hasBusiness } from '../../services/businessAi';
 import { errorMessage } from '../../services/api';
+import { buildDemandFacts } from '../../services/marketDemand';
 import type { BriefFact, BriefItem, BriefNumber } from '../../types/market';
 import { Empty, Note, Pill, Section, SourceBadge, btnGhost, btnPrimary, fmtDateTime, fmtN, type SourceKind } from './ui';
 
 const KIND: Record<BriefNumber['type'], SourceKind> = { measured: 'measured', third_party: 'third_party', estimated: 'estimated', ai_estimate: 'ai' };
 
 const NumberLine: React.FC<{ n: BriefNumber; facts: Map<string, BriefFact> }> = ({ n, facts }) => (
-  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+  <div className="flex flex-wrap items-center gap-1.5 text-xs">
     <span className="text-slate-600">{n.label}:</span>
     <span className={`font-mono font-bold ${n.unverified ? 'text-rose-800 line-through decoration-rose-400' : 'text-slate-900'}`}>
       {n.type === 'ai_estimate' ? `${fmtN(n.low)} to ${fmtN(n.high)}` : fmtN(n.value, Math.abs(n.value || 0) < 10 ? 1 : 0)} {n.unit}
@@ -34,7 +35,7 @@ const Items: React.FC<{ title: string; items: BriefItem[]; facts: Map<string, Br
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-xs font-bold text-slate-900">{it.title}</span>
               {it.unverified && <Pill className="bg-rose-50 border-rose-200 text-rose-800" title="Contains a number that is not in the cited facts">Check numbers</Pill>}
-              {it.source_ids.length > 0 && <span className="text-[10px] text-slate-400" title={it.source_ids.map(id => `${id}: ${facts.get(id)?.label}`).join('\n')}>[{it.source_ids.join(', ')}]</span>}
+              {it.source_ids.length > 0 && <span className="text-xs text-slate-400" title={it.source_ids.map(id => `${id}: ${facts.get(id)?.label}`).join('\n')}>[{it.source_ids.join(', ')}]</span>}
             </div>
             <p className="text-xs text-slate-700 leading-relaxed">{it.text}</p>
             {it.numbers?.map((n, k) => <NumberLine key={k} n={n} facts={facts} />)}
@@ -51,13 +52,25 @@ export const BriefTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
   const store = m.server?.brief || null;
   const aiOk = marketAiAvailable();
   const facts = new Map((store?.facts || []).map(f => [f.id, f]));
+  const hasDemand = !!m.demand && m.demand.keywords.length > 0;
+  const canWrite = !!m.analysis || hasDemand;
+
+  /** Search Console facts for projects; demand facts (Google Ads or Bing, Wikipedia, questions) are added when a demand run exists. */
+  const factsNow = (): BriefFact[] => {
+    const questions = m.ideas.filter(i => i.isQuestion).slice(0, 10).map(i => i.text);
+    if (!m.analysis) return buildDemandFacts(m.website, m.demand, m.kwvol, questions);
+    const base = buildFacts(m.website, m.analysis, m.ideas, m.server?.volumes || null, m.settings?.targetPosition ?? 3);
+    if (!hasDemand) return base;
+    const extra = buildDemandFacts(m.website, m.demand, m.kwvol, []).filter(x => x.kind !== 'profile');
+    return [...base, ...extra.map((x, i) => ({ ...x, id: `F${base.length + i + 1}` }))];
+  };
 
   const run = async () => {
-    if (!m.analysis) return;
+    if (!canWrite) return;
     setBusy(true);
     setErr(null);
     try {
-      const f = buildFacts(m.website, m.analysis, m.ideas, m.server?.volumes || null, m.settings?.targetPosition ?? 3);
+      const f = factsNow();
       const r = await generateBrief(m.website, f);
       const saved = await saveBrief(m.website.id, { model: r.model, facts: f, brief: r.brief, warnings: r.warnings });
       m.patchServer({ brief: saved });
@@ -80,7 +93,7 @@ export const BriefTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
   if (!aiOk && !store)
     return (
       <Empty icon={Bot} title="AI market brief is optional">
-        <p>Turn on AI in Settings (AI provider and key) to get a brief built from your business profile and the measured tables on this screen: audience segments, positioning, opportunities and risks. Every number must cite a row of the data.</p>
+        <p>Turn on AI in Settings (AI provider and key) to get a brief built from {m.external ? 'the seed keywords, search volumes and questions' : 'your business profile and the measured tables on this screen'}: audience segments, positioning, opportunities and risks. Every number must cite a row of the data.</p>
         <p>Everything else in Market analysis works without AI.</p>
       </Empty>
     );
@@ -91,11 +104,11 @@ export const BriefTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
         icon={Sparkles}
         title="AI market brief"
         badge={<SourceBadge kind="ai" />}
-        subtitle="Written by AI from the business profile and the computed tables only. Numbers cite fact ids and are checked against them; sizing is an AI estimate range, never measured data."
+        subtitle={`Written by AI from ${m.external ? 'the seeds, search volumes, Wikipedia interest and questions' : 'the business profile and the computed tables'} only. Numbers cite fact ids and are checked against them; sizing is an AI estimate range, never measured data.`}
         right={
           m.canRun && aiOk ? (
             <>
-              <button type="button" onClick={run} disabled={busy || !m.analysis} className={btnPrimary}>
+              <button type="button" onClick={run} disabled={busy || !canWrite} className={btnPrimary}>
                 {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />} {store ? 'Write again' : 'Write brief'}
               </button>
               {store && (
@@ -107,14 +120,14 @@ export const BriefTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
           ) : undefined
         }
       >
-        {!hasBusiness(m.website.business) && <Note tone="warn">This project has no business profile yet, so the brief can only describe the search data. Add the profile in the project settings for audience and positioning.</Note>}
-        {!m.analysis && <Note>The brief needs Search Console data first.</Note>}
+        {!m.external && !hasBusiness(m.website.business) && <Note tone="warn">This project has no business profile yet, so the brief can only describe the search data. Add the profile in the project settings for audience and positioning.</Note>}
+        {!canWrite && <Note>{m.external ? 'The brief needs a demand run first (Search volume tab).' : 'The brief needs Search Console data or a demand run (Search volume tab) first.'}</Note>}
         {err && <Note tone="error">{err}</Note>}
         {!store ? (
           <p className="text-xs text-slate-500">No brief yet.</p>
         ) : (
           <div className="space-y-4">
-            <p className="text-[11px] text-slate-500">
+            <p className="text-xs text-slate-500">
               Written {fmtDateTime(store.generatedAt)} by {store.by || 'a user'}
               {store.model ? ` with ${store.model}` : ''} from {store.facts.length} facts. Data may have changed since.
             </p>
@@ -145,20 +158,20 @@ export const BriefTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
                   {store.brief.sizing.map((n, i) => (
                     <NumberLine key={i} n={n} facts={facts} />
                   ))}
-                  <p className="text-[10px] text-slate-500">AI estimates are ranges with their basis. They are not measured, are never shown in the charts and should be checked before use.</p>
+                  <p className="text-xs text-slate-500">AI estimates are ranges with their basis. They are not measured, are never shown in the charts and should be checked before use.</p>
                 </div>
               ) : (
                 <p className="text-xs text-slate-500">The AI gave no sizing it could base on the data (n/a).</p>
               )}
             </div>
             <div>
-              <button type="button" onClick={() => setShowFacts(!showFacts)} className="inline-flex items-center gap-1 text-[11px] font-bold text-[#101ec5]" aria-expanded={showFacts}>
+              <button type="button" onClick={() => setShowFacts(!showFacts)} className="inline-flex items-center gap-1 text-xs font-bold text-[#101ec5]" aria-expanded={showFacts}>
                 {showFacts ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />} Facts the AI was given ({store.facts.length})
               </button>
               {showFacts && (
                 <div className="overflow-x-auto mt-2">
-                  <table className="w-full text-[11px] min-w-[560px]">
-                    <thead className="text-[10px] uppercase text-slate-500 tracking-wider">
+                  <table className="w-full text-xs min-w-[560px]">
+                    <thead className="text-xs uppercase text-slate-500 tracking-wider">
                       <tr>
                         <th className="text-left py-1 pr-2">Id</th>
                         <th className="text-left pr-2">Fact</th>

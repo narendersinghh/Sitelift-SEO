@@ -97,13 +97,13 @@ export const TrendChart: React.FC<{ dates: string[]; series: LineSeries[]; annot
           {ticks.map((t, k) => (
             <g key={k}>
               <line x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} stroke={C.grid} strokeWidth={1} />
-              <text x={pad.l - 6} y={y(t) + 3} textAnchor="end" fontSize={10} fill="#64748b" fontFamily="ui-monospace, monospace">
+              <text x={pad.l - 6} y={y(t) + 3} textAnchor="end" fontSize={12} fill="#64748b" fontFamily="ui-monospace, monospace">
                 {compact(t)}
               </text>
             </g>
           ))}
           {shownMonths.map(i => (
-            <text key={i} x={x(i)} y={H - 6} textAnchor="middle" fontSize={10} fill="#64748b">
+            <text key={i} x={x(i)} y={H - 6} textAnchor="middle" fontSize={12} fill="#64748b">
               {fmtMonth(dates[i])}
             </text>
           ))}
@@ -111,7 +111,7 @@ export const TrendChart: React.FC<{ dates: string[]; series: LineSeries[]; annot
             <g key={a.date}>
               <line x1={x(a.i)} x2={x(a.i)} y1={pad.t - 4} y2={pad.t + ih} stroke="#a16207" strokeWidth={1.5} strokeDasharray="3 3" />
               <rect x={Math.min(W - pad.r - 118, Math.max(pad.l, x(a.i) - 59))} y={2} width={118} height={16} rx={4} fill={C.annotate} />
-              <text x={Math.min(W - pad.r - 59, Math.max(pad.l + 59, x(a.i)))} y={13} textAnchor="middle" fontSize={10} fontWeight={700} fill="#0f172a">
+              <text x={Math.min(W - pad.r - 59, Math.max(pad.l + 59, x(a.i)))} y={13} textAnchor="middle" fontSize={12} fontWeight={700} fill="#0f172a">
                 {a.label}
               </text>
               <title>{a.detail}</title>
@@ -143,7 +143,7 @@ export const TrendChart: React.FC<{ dates: string[]; series: LineSeries[]; annot
         </svg>
       )}
       {hover !== null && n > 0 && (
-        <div className="absolute pointer-events-none z-10 bg-white border border-slate-200 rounded-lg shadow-md px-2.5 py-2 text-[11px] min-w-[150px]" style={{ top: 24, left: tipLeft ? undefined : x(hover) + 10, right: tipLeft ? W - x(hover) + 10 : undefined }}>
+        <div className="absolute pointer-events-none z-10 bg-white border border-slate-200 rounded-lg shadow-md px-2.5 py-2 text-xs min-w-[150px]" style={{ top: 24, left: tipLeft ? undefined : x(hover) + 10, right: tipLeft ? W - x(hover) + 10 : undefined }}>
           <div className="text-slate-500 font-semibold mb-1">{fmtDay(dates[hover])}</div>
           {series.map(s => (
             <div key={s.id} className="flex items-center gap-2 justify-between">
@@ -155,9 +155,9 @@ export const TrendChart: React.FC<{ dates: string[]; series: LineSeries[]; annot
             </div>
           ))}
           {ann.filter(a => Math.abs(a.i - hover) <= 2).map(a => (
-            <div key={a.date} className="mt-1 text-[10px] text-amber-800 max-w-[220px] whitespace-normal">{a.detail}</div>
+            <div key={a.date} className="mt-1 text-xs text-amber-800 max-w-[220px] whitespace-normal">{a.detail}</div>
           ))}
-          <div className="text-[10px] text-slate-400 mt-1">{unit}</div>
+          <div className="text-xs text-slate-400 mt-1">{unit}</div>
         </div>
       )}
     </div>
@@ -166,7 +166,7 @@ export const TrendChart: React.FC<{ dates: string[]; series: LineSeries[]; annot
 
 /** Legend with line keys (identity never by colour alone: the label sits next to the key). */
 export const Legend: React.FC<{ items: { label: string; color: string; dash?: boolean; bar?: boolean }[] }> = ({ items }) => (
-  <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
+  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
     {items.map(i => (
       <span key={i.label} className="inline-flex items-center gap-1.5">
         {i.bar ? (
@@ -202,7 +202,7 @@ export const IndexBars: React.FC<{ items: { label: string; value: number | null;
         {[lo, 1, hi].map((t, k) => (
           <g key={k}>
             <line x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} stroke={t === 1 ? C.axis : C.grid} strokeWidth={1} />
-            <text x={pad.l - 4} y={y(t) + 3} textAnchor="end" fontSize={10} fill="#64748b" fontFamily="ui-monospace, monospace">
+            <text x={pad.l - 4} y={y(t) + 3} textAnchor="end" fontSize={12} fill="#64748b" fontFamily="ui-monospace, monospace">
               {t.toFixed(2)}
             </text>
           </g>
@@ -216,22 +216,22 @@ export const IndexBars: React.FC<{ items: { label: string; value: number | null;
               {v !== null ? (
                 <rect x={cx - bw / 2} y={Math.min(y(v), y(1))} width={bw} height={Math.max(1, Math.abs(y(v) - y(1)))} rx={3} fill={v >= 1 ? C.primary : C.second} opacity={hover === null || hover === i ? 1 : 0.6} />
               ) : (
-                <text x={cx} y={y(1) - 4} textAnchor="middle" fontSize={9} fill="#94a3b8">
+                <text x={cx} y={y(1) - 4} textAnchor="middle" fontSize={11} fill="#94a3b8">
                   n/a
                 </text>
               )}
-              <text x={cx} y={height - 6} textAnchor="middle" fontSize={10} fill="#64748b">
-                {it.label}
+              <text x={cx} y={height - 6} textAnchor="middle" fontSize={12} fill="#64748b">
+                {slot < 30 ? it.label.slice(0, 1) : it.label}
               </text>
             </g>
           );
         })}
       </svg>
       {hover !== null && (
-        <div className="absolute pointer-events-none z-10 bg-white border border-slate-200 rounded-lg shadow-md px-2.5 py-1.5 text-[11px]" style={{ top: 0, left: Math.min(W - 160, Math.max(0, pad.l + slot * hover)) }}>
+        <div className="absolute pointer-events-none z-10 bg-white border border-slate-200 rounded-lg shadow-md px-2.5 py-1.5 text-xs" style={{ top: 0, left: Math.min(W - 160, Math.max(0, pad.l + slot * hover)) }}>
           <div className="font-mono font-bold text-slate-900">{items[hover].value === null ? 'n/a' : items[hover].value!.toFixed(2)}</div>
           <div className="text-slate-500">{items[hover].label}</div>
-          {items[hover].sub && <div className="text-[10px] text-slate-400">{items[hover].sub}</div>}
+          {items[hover].sub && <div className="text-xs text-slate-400">{items[hover].sub}</div>}
         </div>
       )}
     </div>
@@ -264,6 +264,59 @@ export const SplitBar: React.FC<{ parts: { label: string; value: number; color: 
         .map(p => (
           <div key={p.label} title={`${p.label}: ${fmt(p.value)} (${fmt((p.value / total) * 100, 1)}%)`} style={{ width: `${(p.value / total) * 100}%`, background: p.color }} />
         ))}
+    </div>
+  );
+};
+
+/** Bars per calendar month (e.g. total monthly searches), oldest first, with a hover value. */
+export const MonthBars: React.FC<{ points: [string, number][]; unit: string; ariaLabel: string; height?: number; color?: string }> = ({ points, unit, ariaLabel, height = 180, color = C.primary }) => {
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const [hover, setHover] = useState<number | null>(null);
+  const W = Math.max(280, width);
+  const pad = { l: 44, r: 6, t: 8, b: 22 };
+  const ih = height - pad.t - pad.b;
+  const max = niceMax(Math.max(1, ...points.map(p => p[1])));
+  const slot = (W - pad.l - pad.r) / Math.max(1, points.length);
+  const bw = Math.max(2, slot - (slot > 10 ? 3 : 1));
+  const y = (v: number) => pad.t + ih - (v / max) * ih;
+  // Label every n-th month so labels never overlap (about 44 px per label).
+  const every = Math.max(1, Math.ceil(64 / Math.max(1, slot)));
+  // The last label is right-aligned so it is never cut at the edge.
+  const labelX = (i: number) => {
+    const cx = pad.l + slot * i + slot / 2;
+    return i === points.length - 1 ? Math.min(cx, W - pad.r) : cx;
+  };
+  return (
+    <div ref={ref} className="relative w-full">
+      <svg width={W} height={height} role="img" aria-label={ariaLabel} className="block">
+        {[0, max / 2, max].map((t, k) => (
+          <g key={k}>
+            <line x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} stroke={C.grid} strokeWidth={1} />
+            <text x={pad.l - 4} y={y(t) + 4} textAnchor="end" fontSize={12} fill="#64748b" fontFamily="ui-monospace, monospace">
+              {compact(t)}
+            </text>
+          </g>
+        ))}
+        {points.map(([m, v], i) => (
+          <g key={m} onPointerEnter={() => setHover(i)} onPointerLeave={() => setHover(null)}>
+            <rect x={pad.l + slot * i} y={pad.t} width={slot} height={ih} fill="transparent" />
+            <rect x={pad.l + slot * i + (slot - bw) / 2} y={y(v)} width={bw} height={Math.max(1, ih - (y(v) - pad.t))} rx={bw > 6 ? 2 : 0} fill={color} opacity={hover === null || hover === i ? 1 : 0.55} />
+            {(points.length - 1 - i) % every === 0 && (
+              <text x={labelX(i)} y={height - 6} textAnchor={i === points.length - 1 && slot < 44 ? 'end' : 'middle'} fontSize={12} fill="#64748b">
+                {fmtMonth(m + '-01')}
+              </text>
+            )}
+          </g>
+        ))}
+      </svg>
+      {hover !== null && points[hover] && (
+        <div className="absolute pointer-events-none z-10 bg-white border border-slate-200 rounded-lg shadow-md px-2.5 py-1.5 text-xs" style={{ top: 0, left: Math.min(W - 170, Math.max(0, pad.l + slot * hover - 40)) }}>
+          <div className="font-mono font-bold text-slate-900">{fmt(points[hover][1])}</div>
+          <div className="text-slate-500">
+            {unit}, {fmtMonth(points[hover][0] + '-01')}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

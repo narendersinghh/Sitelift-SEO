@@ -24,23 +24,37 @@ function sitescan_public_ip(string $host): ?string
     return $ips[0] ?? null;
 }
 
+/** User-Agent for website reads: a normal browser string (some sites and firewalls block bot-like agents) plus the app name. */
+const SITESCAN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Sitelift-SEO/2';
+
 /** @return array{0:int,1:string,2:string} status, final url, body */
 function sitescan_get(string $url): array
 {
-    for ($hop = 0; $hop < 4; $hop++) {
+    $r = sitescan_fetch($url);
+    return [$r['status'], $r['url'], $r['body']];
+}
+
+/**
+ * GET a public page (redirects followed by hand, each hop re-checked).
+ * @return array{status:int,url:string,body:string,error:string} error: '', 'blocked', 'dns', 'timeout', 'connect', 'redirects'
+ */
+function sitescan_fetch(string $url): array
+{
+    for ($hop = 0; $hop < 5; $hop++) {
         $p = parse_url($url);
         $scheme = strtolower((string) ($p['scheme'] ?? ''));
         $host = strtolower((string) ($p['host'] ?? ''));
         if (!in_array($scheme, ['http', 'https'], true) || $host === '' || isset($p['user']) || isset($p['pass'])) {
-            return [0, $url, ''];
+            return ['status' => 0, 'url' => $url, 'body' => '', 'error' => 'blocked'];
         }
         $port = (int) ($p['port'] ?? ($scheme === 'https' ? 443 : 80));
         if (!in_array($port, [80, 443], true)) {
-            return [0, $url, ''];
+            return ['status' => 0, 'url' => $url, 'body' => '', 'error' => 'blocked'];
         }
         $ip = sitescan_public_ip($host);
         if ($ip === null) {
-            return [0, $url, ''];
+            $known = filter_var($host, FILTER_VALIDATE_IP) || gethostbynamel($host);
+            return ['status' => 0, 'url' => $url, 'body' => '', 'error' => $known ? 'blocked' : 'dns'];
         }
         $body = '';
         $ch = curl_init($url);
@@ -50,8 +64,13 @@ function sitescan_get(string $url): array
             CURLOPT_TIMEOUT => 15,
             CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_RESOLVE => [$host . ':' . $port . ':' . $ip],
-            CURLOPT_HTTPHEADER => ['Accept: text/html,application/xhtml+xml', 'Accept-Language: en'],
-            CURLOPT_USERAGENT => 'Mozilla/5.0 (compatible; SiteliftBot/2.0; business profile)',
+            CURLOPT_HTTPHEADER => [
+                'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                'Accept-Language: en-US,en;q=0.9',
+                'Cache-Control: no-cache',
+                'Upgrade-Insecure-Requests: 1',
+            ],
+            CURLOPT_USERAGENT => SITESCAN_UA,
             CURLOPT_ENCODING => '',
             CURLOPT_WRITEFUNCTION => function ($ch, $chunk) use (&$body) {
                 $body .= $chunk;
@@ -59,6 +78,7 @@ function sitescan_get(string $url): array
             },
         ]);
         curl_exec($ch);
+        $errno = curl_errno($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $loc = (string) (curl_getinfo($ch, CURLINFO_REDIRECT_URL) ?: '');
         curl_close($ch);
@@ -66,9 +86,11 @@ function sitescan_get(string $url): array
             $url = $loc;
             continue;
         }
-        return [$status, $url, $body];
+        // 23 = the write callback stopped at the size cap: the page is used as read so far.
+        $error = $status === 0 && $errno !== 23 ? ($errno === CURLE_OPERATION_TIMEDOUT ? 'timeout' : 'connect') : '';
+        return ['status' => $status, 'url' => $url, 'body' => $body, 'error' => $error];
     }
-    return [0, $url, ''];
+    return ['status' => 0, 'url' => $url, 'body' => '', 'error' => 'redirects'];
 }
 
 function sitescan_text(string $html): array
@@ -129,24 +151,76 @@ function sitescan_text(string $html): array
     return $out;
 }
 
-/** GET /api/site-scan?domain=example.com */
+/** Plain-words reason a website could not be read, for the business profile screens. */
+function sitescan_reason(array $r): string
+{
+    $s = (int) $r['status'];
+    if ($s === 403 || $s === 401 || $s === 429 || $s === 503) {
+        return 'the site refused the request (HTTP ' . $s . '); it probably blocks automated visits or uses a firewall';
+    }
+    if ($s >= 400) {
+        return 'the site answered with HTTP ' . $s;
+    }
+    if ($s === 200) {
+        return 'the page was empty';
+    }
+    return match ($r['error']) {
+        'dns' => 'the domain could not be found (DNS)',
+        'blocked' => 'the address is private or not allowed',
+        'timeout' => 'the site did not answer in time',
+        'redirects' => 'the site redirects too many times',
+        default => 'the server could not connect to it',
+    };
+}
+
+/**
+ * GET /api/site-scan?domain=example.com
+ * Always answers 200 for a valid domain: {ok:true, ...pages} or {ok:false, status, reason, tried}. A site that cannot be
+ * read is not an error for the caller: the business profile is then written from the name, domain and other signals.
+ */
 function sitescan_route(array $me): void
 {
     $domain = strtolower(trim((string) ($_GET['domain'] ?? '')));
     $domain = preg_replace('#^https?://#', '', $domain);
     $domain = explode('/', $domain)[0];
+    $domain = explode(':', $domain)[0];
     if ($domain === '' || !preg_match('/^[a-z0-9.-]+\.[a-z]{2,}$/', $domain)) {
         json_error(422, 'BAD_DOMAIN', 'Enter a valid domain first, e.g. example.com.');
     }
     throttle('sitescan:' . ($me['id'] ?? ''), 30, 3600);
-    [$status, $final, $html] = sitescan_get('https://' . $domain . '/');
-    if ($status !== 200 || $html === '') {
-        [$status, $final, $html] = sitescan_get('http://' . $domain . '/');
+    $bare = preg_replace('/^www\./', '', $domain);
+    // The domain as entered first, then the other www variant; https before http.
+    $hosts = array_values(array_unique([$domain, $domain === $bare ? 'www.' . $bare : $bare]));
+    $tried = [];
+    $res = null;
+    $first = null;
+    $noDns = [];
+    foreach (['https', 'http'] as $scheme) {
+        foreach ($hosts as $h) {
+            if (isset($noDns[$h])) {
+                continue;
+            }
+            $r = sitescan_fetch($scheme . '://' . $h . '/');
+            $tried[] = $scheme . '://' . $h . '/ ' . ($r['status'] ? 'HTTP ' . $r['status'] : ($r['error'] ?: 'no answer'));
+            $first ??= $r;
+            // Prefer an answer with an HTTP status over a connection failure when reporting why.
+            if ($first['status'] === 0 && $r['status'] !== 0) {
+                $first = $r;
+            }
+            if ($r['status'] === 200 && trim($r['body']) !== '') {
+                $res = $r;
+                break 2;
+            }
+            if ($r['error'] === 'dns') {
+                $noDns[$h] = true;
+            }
+        }
     }
-    if ($status !== 200 || $html === '') {
-        json_error(502, 'FETCH_FAILED', 'Could not read ' . $domain . ' (HTTP ' . $status . '). Check the domain, or fill in the business profile by hand.');
+    if ($res === null) {
+        json_out(['ok' => false, 'domain' => $domain, 'status' => (int) ($first['status'] ?? 0), 'reason' => sitescan_reason($first ?? ['status' => 0, 'error' => 'connect']), 'tried' => $tried]);
     }
-    $home = sitescan_text($html);
+    $final = $res['url'];
+    $home = sitescan_text($res['body']);
     $pages = [['url' => $final, 'title' => $home['title'], 'description' => $home['description'], 'headings' => $home['headings'], 'text' => $home['text']]];
     // One more page that usually describes the business best.
     foreach ($home['links'] as $l) {
@@ -154,7 +228,7 @@ function sitescan_route(array $me): void
             continue;
         }
         $u = $l['href'];
-        if (str_starts_with($u, '/')) {
+        if (str_starts_with($u, '/') && !str_starts_with($u, '//')) {
             $p = parse_url($final);
             $u = $p['scheme'] . '://' . $p['host'] . $u;
         }
@@ -168,5 +242,5 @@ function sitescan_route(array $me): void
         }
         break;
     }
-    json_out(['domain' => $domain, 'lang' => $home['lang'], 'nav' => $home['nav'], 'schemaTypes' => $home['schemaTypes'], 'pages' => $pages]);
+    json_out(['ok' => true, 'domain' => $domain, 'lang' => $home['lang'], 'nav' => $home['nav'], 'schemaTypes' => $home['schemaTypes'], 'pages' => $pages]);
 }

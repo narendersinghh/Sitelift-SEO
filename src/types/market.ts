@@ -64,15 +64,29 @@ export interface MarketSettings {
   maxSerpRequests: number;
   dataforseo: { configured: boolean; login: string; passwordMasked: string };
   dataforseoMaxKeywords: number;
+  /** Stack Exchange site for question ideas (e.g. stackoverflow, diy). */
+  seSite?: string;
+  /** Most keywords one demand run looks up (20-300). */
+  demandMaxKeywords?: number;
   updatedAt?: string;
 }
 
-export type IdeaSource = 'autocomplete' | 'autocomplete_az' | 'autocomplete_question' | 'paa' | 'related' | 'gsc_question';
+export type IdeaSource = 'autocomplete' | 'autocomplete_az' | 'autocomplete_question' | 'paa' | 'related' | 'gsc_question' | 'youtube' | 'bing' | 'duckduckgo' | 'amazon' | 'stackexchange';
+
+/** Extra facts for a Stack Exchange question. */
+export interface IdeaMeta {
+  link: string | null;
+  score: number | null;
+  answers: number | null;
+  views: number | null;
+  site: string;
+}
 
 export interface IdeaRaw {
   text: string;
   sources: IdeaSource[];
   seeds: string[];
+  meta?: IdeaMeta;
 }
 
 export interface IdeasStore {
@@ -95,6 +109,9 @@ export interface ExpandJobPublic {
   total: number;
   seeds: string[];
   errors: string[];
+  /** Autocomplete sources asked: google plus the extra ones. */
+  sources?: string[];
+  seSite?: string | null;
 }
 
 export interface VolumeItem {
@@ -196,6 +213,131 @@ export interface MarketSnapshotSummary {
   opportunityClicks: number | null;
 }
 
+/* ------------------------------ Keyword demand (integrations) ------------------------------ */
+
+/** Where demand size and seasonality come from, in fallback order. */
+export type DemandSource = 'google_ads' | 'bing' | 'wikipedia' | 'trends';
+
+/** What Settings > Integrations offers to Market (no secrets). */
+export interface MarketIntegrations {
+  available: boolean;
+  volumeSource: 'google_ads' | 'bing' | 'none';
+  volumeLabel: string;
+  demandSource: DemandSource;
+  demandLabel: string;
+  /** Google Ads keyword ideas available. */
+  ideas: boolean;
+  autocomplete: { enabled: boolean; sources: Record<string, boolean> };
+  wikipedia: boolean;
+  trendsRss: boolean;
+  stackexchange: boolean;
+}
+
+/** Search volume for one keyword from Google Ads or Bing. monthly: [YYYY-MM, searches] oldest first (up to 48). */
+export interface KwVolRow {
+  keyword: string;
+  volume: number | null;
+  source: string;
+  competition: string | null;
+  competitionIndex: number | null;
+  lowBid: number | null;
+  highBid: number | null;
+  cpc: number | null;
+  broadVolume: number | null;
+  monthly: [string, number | null][];
+  noData: boolean;
+  fetchedAt: string;
+}
+
+export interface KwVolStore {
+  source: 'google_ads' | 'bing';
+  label: string;
+  country: string;
+  language: string;
+  updatedAt: string;
+  items: Record<string, KwVolRow>;
+}
+
+export interface DemandKeyword {
+  keyword: string;
+  from: ('seed' | 'autocomplete' | 'ideas')[];
+  seed: string;
+}
+
+/** Wikipedia pageviews for a topic: monthly [YYYY-MM, views]; seasonality [month 1-12, index 100 = average]. */
+export interface WikiTopicInterest {
+  topic: string;
+  ok: boolean;
+  article: string | null;
+  url: string | null;
+  avgDaily: number | null;
+  monthly: [string, number][];
+  yoyChangePct: number | null;
+  seasonality: [number, number | null][] | null;
+  peakMonth: number | null;
+  error: string | null;
+}
+
+/** A keyword demand run (seeds, expansion, volume lookups, Wikipedia interest). */
+export interface DemandRun {
+  id: string;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt?: string;
+  by: string;
+  status: 'running' | 'done' | 'cancelled' | 'error';
+  phase: 'expand' | 'volumes' | 'wiki' | 'done';
+  external: boolean;
+  country: string;
+  language: string;
+  homeUrl: string;
+  seeds: string[];
+  maxKeywords: number;
+  options: { expand: boolean; ideas: boolean; wiki: boolean };
+  source: DemandSource;
+  sourceLabel: string;
+  sourceKind: 'third_party' | 'measured';
+  volumeSource: 'google_ads' | 'bing' | 'none';
+  keywords: DemandKeyword[];
+  ideas: { ok: boolean; error: string | null; count: number; added: number; label: string } | null;
+  volume: { label: string; error: string | null; hint: string | null; fallbackFrom: string | null; fallbackReason: string | null; lookedUp: number };
+  wiki: { topics: string[]; pos: number; items: WikiTopicInterest[] };
+  errors: string[];
+  requests: number;
+  pendingCount: number;
+}
+
+export interface SeedSuggestion {
+  text: string;
+  from: ('saved' | 'title' | 'h1' | 'h2' | 'nav')[];
+  score: number;
+}
+
+/** Seeds read from the website's home page, for review before saving. */
+export interface SeedDraft {
+  at: string;
+  url: string;
+  finalUrl: string;
+  status: number;
+  title: string;
+  h1: string[];
+  lang: string;
+  seeds: SeedSuggestion[];
+  error: string | null;
+}
+
+/** The research website behind an "Any website" Market page. */
+export interface MarketTargetInfo {
+  id: string;
+  domain: string;
+  url: string;
+  country: string;
+  language: string;
+  keywords: string[];
+  competitors: string[];
+  canEdit: boolean;
+}
+
 /** Everything GET /market/<site>/state returns. */
 export interface MarketServerState {
   settings: MarketSettings;
@@ -214,6 +356,13 @@ export interface MarketServerState {
   brief: BriefStore | null;
   snapshots: MarketSnapshotMeta[];
   fake?: boolean;
+  /** A research website ("Any website"): no Search Console. */
+  external?: boolean;
+  integrations?: MarketIntegrations;
+  demand?: DemandRun | null;
+  kwvol?: KwVolStore | null;
+  seedDraft?: SeedDraft | null;
+  target?: MarketTargetInfo;
 }
 
 /* ------------------------------ Report data ------------------------------ */
@@ -257,4 +406,10 @@ export interface MarketReportData {
   brief: { generatedAt: string; summary: string; opportunities: string[]; risks: string[]; sizing: BriefNumber[]; label: 'AI estimate' } | null;
   method: string;
   caveats: string[];
+  /** Search volumes from Settings > Integrations (Google Ads or Bing), when looked up. Optional. */
+  keywordDemand?: {
+    sourceLabel: string;
+    keywords: { keyword: string; volume: number | null; competition: string | null }[];
+    seasonalityPeaks: { month: string; index: number }[];
+  } | null;
 }
