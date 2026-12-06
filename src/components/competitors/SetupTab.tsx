@@ -1,12 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { Ban, Calculator, Play, Plus, Search, X } from 'lucide-react';
+import { Ban, Plus, Search, X } from 'lucide-react';
 import type { TabProps } from './CompetitorsView';
-import type { CmpCompetitor, CmpEstimate, CmpSample, CmpSampleItem, CmpSettings } from '../../types/competitors';
+import type { CmpCompetitor, CmpEstimate, CmpSample, CmpSampleItem, CmpSettings, CmpWeightMode } from '../../types/competitors';
 import { competitorsApi } from '../../services/competitorsApi';
 import { errorMessage } from '../../services/api';
 import { ALL_COUNTRIES } from '../../data/geoConstants';
-import { Modal } from '../ui/Modal';
-import { Card, MoreButton, Notice, Pill, SortTh, SourceBadge, Spinner, Toggle, btnGhost, btnPrimary, input, label, num, pct, tdc, usePaged, useSort } from './ui';
+import { RunCard } from './RunCard';
+import { SamplePreview, WEIGHT_OPTIONS } from './SamplePreview';
+import { ExternalSetup } from './ExternalSetup';
+import { Card, MoreButton, Notice, Pill, SortTh, SourceBadge, Spinner, Toggle, WeightsBadge, btnGhost, btnPrimary, input, label, num, pct, tdc, thc, usePaged, useSort, weightFootnote, weightMark, weightTitle } from './ui';
 
 const MAX = 10;
 const cleanDomain = (v: string) => {
@@ -20,7 +22,12 @@ type Draft = Pick<CmpSettings, 'country' | 'language' | 'device' | 'sampleSize' 
 const toDraft = (s: CmpSettings): Draft => ({ country: s.country, language: s.language, device: s.device, sampleSize: s.sampleSize, depth: s.depth, useTracked: s.useTracked, useGsc: s.useGsc, includeBrand: s.includeBrand, gscDays: s.gscDays, weightMode: s.weightMode, manual: s.manualKeywords.join('\n'), excluded: s.excludedKeywords.join('\n') });
 
 export const SetupTab: React.FC<TabProps> = (props: TabProps) => {
-  const { data, setData, website, reload, color, onRunStarted } = props;
+  if (props.data.scope === 'external' || props.website.external) return <ExternalSetup {...props} />;
+  return <ProjectSetup {...props} />;
+};
+
+const ProjectSetup: React.FC<TabProps> = (props: TabProps) => {
+  const { data, setData, website, reload, color } = props;
   const s = data.settings;
   const can = data.canRun;
   const [draft, setDraft] = useState<Draft>(() => toDraft(s));
@@ -29,8 +36,6 @@ export const SetupTab: React.FC<TabProps> = (props: TabProps) => {
   const [err, setErr] = useState('');
   const [sample, setSample] = useState<{ sample: CmpSample; estimate: CmpEstimate | null } | null>(null);
   const [loadingSample, setLoadingSample] = useState(false);
-  const [confirm, setConfirm] = useState<CmpEstimate | null>(null);
-  const [starting, setStarting] = useState(false);
   const [newDomain, setNewDomain] = useState('');
   const [showIgnored, setShowIgnored] = useState(false);
   const up = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft(d => ({ ...d, [k]: v }));
@@ -72,7 +77,7 @@ export const SetupTab: React.FC<TabProps> = (props: TabProps) => {
     setLoadingSample(true);
     setErr('');
     try {
-      const r = await competitorsApi.sample(website.id);
+      const r = await competitorsApi.sample(website.id, true);
       setSample(r);
       return r;
     } catch (e) {
@@ -82,24 +87,9 @@ export const SetupTab: React.FC<TabProps> = (props: TabProps) => {
       setLoadingSample(false);
     }
   };
-  const prepareRun = async () => {
+  const beforeRun = async () => {
     if (dirty) await saveDraft();
-    const r = await loadSample();
-    if (r?.estimate) setConfirm(r.estimate);
-  };
-  const start = async () => {
-    if (!confirm) return;
-    setStarting(true);
-    try {
-      const st = await competitorsApi.start(website.id, confirm.credits);
-      setConfirm(null);
-      onRunStarted(st);
-    } catch (e: any) {
-      if (e?.data?.estimate) setConfirm(e.data.estimate);
-      setErr(errorMessage(e));
-    } finally {
-      setStarting(false);
-    }
+    return true;
   };
   const excludeKeyword = (k: string) => {
     const next = Array.from(new Set([...lines(draft.excluded), k]));
@@ -131,7 +121,7 @@ export const SetupTab: React.FC<TabProps> = (props: TabProps) => {
               <li key={c.domain} className="inline-flex items-center gap-1.5 border border-slate-200 rounded-full pl-2.5 pr-1 py-1 text-xs bg-white">
                 <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: color(c.domain) }} aria-hidden="true" />
                 <span className="font-semibold text-slate-900">{c.domain}</span>
-                <span className="text-[10px] text-slate-500">{c.source === 'serp' ? 'from SERPs' : c.source === 'business' ? 'business profile' : 'added'}</span>
+                <span className="text-xs text-slate-500">{c.source === 'serp' ? 'from SERPs' : c.source === 'business' ? 'business profile' : 'added'}</span>
                 {can && <button type="button" aria-label={`Remove ${c.domain}`} disabled={saving} className="p-0.5 rounded-full hover:bg-slate-100" onClick={() => setCompetitors(s.competitors.filter(x => x.domain !== c.domain))}><X className="w-3.5 h-3.5" /></button>}
               </li>
             ))}
@@ -145,7 +135,7 @@ export const SetupTab: React.FC<TabProps> = (props: TabProps) => {
         )}
         {business.length > 0 && (
           <div className="mb-4">
-            <div className="text-[11px] font-bold text-slate-600 mb-1.5">From the business profile</div>
+            <div className="text-xs font-bold text-slate-600 mb-1.5">From the business profile</div>
             <ul className="flex flex-wrap gap-2 text-xs">
               {business.map(b => {
                 const inSet = !!b.domain && s.competitors.some(c => c.domain === b.domain);
@@ -164,18 +154,18 @@ export const SetupTab: React.FC<TabProps> = (props: TabProps) => {
         {data.analysis && (
           <div>
             <div className="flex flex-wrap items-center gap-2 mb-1.5">
-              <span className="text-[11px] font-bold text-slate-600">Found in your search results</span>
+              <span className="text-xs font-bold text-slate-600">Found in your search results</span>
               <SourceBadge tag="third_party" detail={data.analysis.run.providerLabel} />
-              <label className="text-[11px] text-slate-600 inline-flex items-center gap-1 sm:ml-auto"><input type="checkbox" checked={showIgnored} onChange={e => setShowIgnored(e.target.checked)} />Show marketplaces and directories</label>
+              <label className="text-xs text-slate-600 inline-flex items-center gap-1 sm:ml-auto"><input type="checkbox" checked={showIgnored} onChange={e => setShowIgnored(e.target.checked)} />Show marketplaces and directories</label>
             </div>
             {suggestions.length === 0 ? <p className="text-xs text-slate-500">No more suggestions.</p> : (
               <div className="overflow-x-auto -mx-4 sm:-mx-5 border-t border-slate-200">
                 <table className="w-full text-xs min-w-[520px]">
                   <thead className="bg-slate-50 border-b border-slate-200"><tr>
-                    <th className="px-2.5 py-2 text-left text-[10px] uppercase text-slate-500">Domain</th>
-                    <th className="px-2.5 py-2 text-right text-[10px] uppercase text-slate-500">Share of voice</th>
-                    <th className="px-2.5 py-2 text-right text-[10px] uppercase text-slate-500">Keywords (top 10)</th>
-                    <th className="px-2.5 py-2 text-right text-[10px] uppercase text-slate-500">Avg. pos.</th>
+                    <th className="px-2.5 py-2 text-left text-xs uppercase text-slate-500">Domain</th>
+                    <th className="px-2.5 py-2 text-right text-xs uppercase text-slate-500">Share of voice</th>
+                    <th className="px-2.5 py-2 text-right text-xs uppercase text-slate-500">Keywords (top 10)</th>
+                    <th className="px-2.5 py-2 text-right text-xs uppercase text-slate-500">Avg. pos.</th>
                     <th />
                   </tr></thead>
                   <tbody className="divide-y divide-slate-100">
@@ -197,7 +187,7 @@ export const SetupTab: React.FC<TabProps> = (props: TabProps) => {
                 </table>
               </div>
             )}
-            {s.dismissed.length > 0 && can && <button type="button" className="text-[11px] text-slate-500 underline mt-2" onClick={() => setCompetitors(s.competitors, [])}>Show {s.dismissed.length} dismissed again</button>}
+            {s.dismissed.length > 0 && can && <button type="button" className="text-xs text-slate-500 underline mt-2" onClick={() => setCompetitors(s.competitors, [])}>Show {s.dismissed.length} dismissed again</button>}
           </div>
         )}
       </Card>
@@ -229,7 +219,7 @@ export const SetupTab: React.FC<TabProps> = (props: TabProps) => {
             <input id="cmp-size" type="number" min={10} max={500} step={10} className={input} disabled={!can} value={draft.sampleSize} onChange={e => up('sampleSize', Math.max(10, Math.min(500, Number(e.target.value) || 100)))} />
           </div>
         </div>
-        <p className="text-[11px] text-slate-500 mt-2">Top 20 is needed to tell "not in the top 20" for gaps. On Serper every 10 results cost one credit per keyword, so top 20 costs 2. Some providers return fewer results than asked; gaps then say how deep the check went.</p>
+        <p className="text-xs text-slate-500 mt-2">Top 20 is needed to tell "not in the top 20" for gaps. On Serper every 10 results cost one credit per keyword, so top 20 costs 2. Some providers return fewer results than asked; gaps then say how deep the check went.</p>
         <div className="grid md:grid-cols-2 gap-4 mt-4">
           <div className="space-y-3">
             <Toggle checked={draft.useTracked} disabled={!can} onChange={v => up('useTracked', v)} label="Tracked keywords" hint="Active keywords from Keyword tracking." />
@@ -241,7 +231,14 @@ export const SetupTab: React.FC<TabProps> = (props: TabProps) => {
               </div>
             )}
             <Toggle checked={draft.includeBrand} disabled={!can} onChange={v => up('includeBrand', v)} label="Include brand keywords" hint="Off by default: your own brand searches inflate your share of voice." />
-            <Toggle checked={draft.weightMode === 'auto'} disabled={!can} onChange={v => up('weightMode', v ? 'auto' : 'equal')} label="Weight keywords by Search Console impressions" hint="Off: every keyword counts the same. Keywords without impressions get the sample median." />
+            <div>
+              <label className={label} htmlFor="cmp-weight">Weight keywords by</label>
+              <select id="cmp-weight" className={input} disabled={!can} value={draft.weightMode} onChange={e => up('weightMode', e.target.value as CmpWeightMode)}>
+                {WEIGHT_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </select>
+              <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-xs text-slate-500"><span>Now used:</span><WeightsBadge w={data.weights} /></div>
+              {data.weights?.reason && <p className="text-xs text-slate-500 mt-1">{data.weights.reason}{data.integrations?.volume.source === 'none' && <> <a className="underline font-semibold text-[#101ec5]" href="#/settings?section=integrations">Connect a volume source</a>.</>}</p>}
+            </div>
           </div>
           <div className="space-y-3">
             <div>
@@ -258,96 +255,14 @@ export const SetupTab: React.FC<TabProps> = (props: TabProps) => {
           <div className="flex flex-wrap gap-2 mt-4">
             <button type="button" className={btnPrimary} disabled={!dirty || saving} onClick={saveDraft}>{saving ? 'Saving...' : 'Save changes'}</button>
             <button type="button" className={btnGhost} disabled={loadingSample} onClick={async () => { if (dirty) await saveDraft(); loadSample(); }}><Search className="w-3.5 h-3.5" />Preview the sample</button>
-            {dirty && <span className="text-[11px] text-amber-700 self-center">Unsaved changes</span>}
+            {dirty && <span className="text-xs text-amber-700 self-center">Unsaved changes</span>}
           </div>
         )}
         {loadingSample && <div className="mt-3"><Spinner label="Building the sample from your keywords and Search Console..." /></div>}
         {sample && <SamplePreview sample={sample.sample} onExclude={can ? excludeKeyword : undefined} />}
       </Card>
 
-      <Card title="3. Run" badge={data.serp.live ? <SourceBadge tag="third_party" detail={data.serp.label} /> : <Pill tone="amber">No live provider</Pill>}>
-        {!data.serp.live ? (
-          <Notice tone="warn">{data.serp.message}</Notice>
-        ) : (
-          <>
-            <p className="text-xs text-slate-500">Each keyword is searched once on Google through {data.serp.label} for the market above. Results are cached for 7 days, so a repeat run in that window is free. You see the cost and confirm before anything is spent.</p>
-            {s.competitors.length === 0 && <Notice tone="info" className="mt-3">You can run without competitors: the run lists the domains that rank for your keywords, and you pick competitors from them.</Notice>}
-            {can && (
-              <button type="button" className={`${btnPrimary} mt-3`} disabled={data.state.status === 'running' || loadingSample || saving} onClick={prepareRun}>
-                <Calculator className="w-3.5 h-3.5" />{data.state.status === 'running' ? 'A run is in progress' : 'Check the cost and run'}
-              </button>
-            )}
-          </>
-        )}
-      </Card>
-
-      {confirm && (
-        <Modal onClose={() => setConfirm(null)} ariaLabel="Confirm the run" className="bg-white rounded-2xl shadow-xl w-full max-w-md" bodyClassName="p-5">
-          <h2 className="font-heading font-bold text-slate-900 pr-8">Start the run?</h2>
-          <dl className="grid grid-cols-2 gap-y-1.5 text-xs mt-3">
-            <dt className="text-slate-500">Keywords</dt><dd className="font-mono font-semibold text-right">{confirm.keywords}</dd>
-            <dt className="text-slate-500">From the 7-day cache</dt><dd className="font-mono font-semibold text-right">{confirm.cached}</dd>
-            <dt className="text-slate-500">New searches</dt><dd className="font-mono font-semibold text-right">{confirm.requests}</dd>
-            <dt className="text-slate-500">Per search (top {confirm.depth})</dt><dd className="font-mono font-semibold text-right">{confirm.perKeyword} credit{confirm.perKeyword > 1 ? 's' : ''}</dd>
-            <dt className="text-slate-900 font-bold">Estimated credits</dt><dd className="font-mono font-bold text-right text-[#101ec5] text-sm">{confirm.credits}</dd>
-          </dl>
-          <p className="text-[11px] text-slate-500 mt-3">Provider: {confirm.providerLabel}. {confirm.provider === 'serper' ? 'Serper bills one credit per 10 results.' : 'Billing follows your provider plan (one request per keyword).'} Failed searches are not retried automatically.</p>
-          <div className="flex justify-end gap-2 mt-4">
-            <button type="button" className={btnGhost} onClick={() => setConfirm(null)}>Cancel</button>
-            <button type="button" className={btnPrimary} disabled={starting || confirm.keywords === 0} onClick={start} data-autofocus><Play className="w-3.5 h-3.5" />{starting ? 'Starting...' : `Use up to ${confirm.credits} credits`}</button>
-          </div>
-        </Modal>
-      )}
-    </div>
-  );
-};
-
-const SamplePreview: React.FC<{ sample: CmpSample; onExclude?: (key: string) => void }> = ({ sample, onExclude }: { sample: CmpSample; onExclude?: (key: string) => void }) => {
-  const [q, setQ] = useState('');
-  const rows: CmpSampleItem[] = useMemo(() => sample.items.filter(i => !q || i.keyword.toLowerCase().includes(q.toLowerCase())), [sample, q]);
-  const { sorted, sort, toggle } = useSort(rows, (r, k) => (r as any)[k], { key: 'weight', dir: 'desc' });
-  const { shown, more, left } = usePaged(sorted, 40);
-  return (
-    <div className="mt-4 border-t border-slate-200 pt-4">
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="font-bold text-slate-900">{sample.items.length} keywords</span>
-        <Pill>{sample.counts.manual} yours</Pill>
-        <Pill>{sample.counts.tracked} tracked</Pill>
-        <Pill>{sample.counts.gsc} Search Console</Pill>
-        {sample.gsc.rows > 0 && <span className="text-slate-500">Search Console {sample.gsc.from} to {sample.gsc.to}</span>}
-      </div>
-      {sample.items.length === 0 && <Notice tone="warn" className="mt-2">The sample is empty. Add your own keywords, track keywords, or connect Search Console for this project.</Notice>}
-      {sample.gsc.rows === 0 && <Notice tone="info" className="mt-2">No Search Console data is stored for this project, so keywords have equal weight.</Notice>}
-      {sample.brandTerms.length > 0 && <p className="text-[11px] text-slate-500 mt-1">Brand terms left out: {sample.brandTerms.join(', ')} (edit them in the project settings).</p>}
-      {sample.items.length > 0 && (
-        <>
-          <input className={`${input} mt-3 max-w-xs`} placeholder="Search the sample" value={q} onChange={e => setQ(e.target.value)} aria-label="Search the sample" />
-          <div className="overflow-x-auto mt-2 border border-slate-200 rounded-xl">
-            <table className="w-full text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200"><tr>
-                <SortTh k="keyword" sort={sort} onSort={toggle} firstDir="asc">Keyword</SortTh>
-                <th className="px-2.5 py-2 text-left text-[10px] uppercase text-slate-500">Source</th>
-                <SortTh k="weight" sort={sort} onSort={toggle} right>Weight</SortTh>
-                <SortTh k="gscPos" sort={sort} onSort={toggle} right firstDir="asc" title="Search Console average position">GSC pos.</SortTh>
-                <th />
-              </tr></thead>
-              <tbody className="divide-y divide-slate-100">
-                {shown.map(i => (
-                  <tr key={i.key}>
-                    <td className={`${tdc} font-semibold text-slate-900 max-w-[260px] truncate`} title={i.keyword}>{i.keyword}</td>
-                    <td className={tdc}><span className="flex flex-wrap gap-1">{i.sources.map(x => <Pill key={x}>{x === 'gsc' ? 'GSC' : x}</Pill>)}</span></td>
-                    <td className={`${tdc} text-right font-mono`} title={i.weightSource === 'gsc' ? 'Search Console impressions' : i.weightSource === 'imputed' ? 'Median of the sample (no impressions)' : 'Equal weight'}>{num(i.weight)}{i.weightSource === 'imputed' ? '*' : ''}</td>
-                    <td className={`${tdc} text-right font-mono`}>{num(i.gscPos, 1)}</td>
-                    <td className={`${tdc} text-right`}>{onExclude && <button type="button" className="text-slate-500 hover:text-rose-700" title="Never sample this keyword" aria-label={`Exclude ${i.keyword}`} onClick={() => onExclude(i.key)}><Ban className="w-3.5 h-3.5" /></button>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <MoreButton onClick={more} left={left} />
-          <p className="text-[11px] text-slate-500 mt-2">* No Search Console impressions: weighted with the sample median. Excluding a keyword adds it to "Never sample"; save to keep it.</p>
-        </>
-      )}
+      <RunCard {...props} step={3} beforeRun={beforeRun} />
     </div>
   );
 };

@@ -33,7 +33,7 @@ export const PageCompareModal: React.FC<{ siteId: string; keyword: string; compe
   const rows: Row[] = [
     ['Google position', f => (f === s ? d?.sitePos ?? 'n/a' : d?.competitorPos ?? 'n/a')],
     ['Title', f => <span className="break-words">{f.title || 'n/a'} <span className="text-slate-400">({f.titleLength} chars)</span></span>],
-    ['Keyword in title', f => <><Yes v={f.keyword?.inTitle} />{f.keyword?.titleTokens !== null && f.keyword?.titleTokens !== undefined && !f.keyword.inTitle && <span className="text-slate-500 text-[10px] ml-1">{Math.round(f.keyword.titleTokens * 100)}% of words</span>}</>],
+    ['Keyword in title', f => <><Yes v={f.keyword?.inTitle} />{f.keyword?.titleTokens !== null && f.keyword?.titleTokens !== undefined && !f.keyword.inTitle && <span className="text-slate-500 text-xs ml-1">{Math.round(f.keyword.titleTokens * 100)}% of words</span>}</>],
     ['Meta description', f => <span className="break-words">{f.description || 'n/a'} <span className="text-slate-400">({f.descriptionLength} chars)</span></span>],
     ['H1', f => f.h1.join(' | ') || 'n/a'],
     ['Keyword in H1', f => <Yes v={f.keyword?.inH1} />],
@@ -68,13 +68,13 @@ export const PageCompareModal: React.FC<{ siteId: string; keyword: string; compe
             <table className="w-full text-xs min-w-[640px]">
               <thead>
                 <tr className="border-b border-slate-200">
-                  <th className="text-left p-2 w-40 text-[10px] uppercase text-slate-500">Check</th>
-                  <th className="text-left p-2 text-[10px] uppercase text-slate-500">
+                  <th className="text-left p-2 w-40 text-xs uppercase text-slate-500">Check</th>
+                  <th className="text-left p-2 text-xs uppercase text-slate-500">
                     {competitor}
                     {c && <a href={c.url} target="_blank" rel="noopener noreferrer nofollow" className="block normal-case font-normal text-[#101ec5] break-all">{c.url}<ExternalLink className="w-3 h-3 inline ml-1" /></a>}
                     {!c && failed(d.competitor)}
                   </th>
-                  <th className="text-left p-2 text-[10px] uppercase text-slate-500">
+                  <th className="text-left p-2 text-xs uppercase text-slate-500">
                     You ({siteDomain})
                     {s && <a href={s.url} target="_blank" rel="noopener noreferrer nofollow" className="block normal-case font-normal text-[#101ec5] break-all">{s.url}<ExternalLink className="w-3 h-3 inline ml-1" /></a>}
                     {!s && failed(d.site)}
@@ -95,7 +95,7 @@ export const PageCompareModal: React.FC<{ siteId: string; keyword: string; compe
               </tbody>
             </table>
           </div>
-          <p className="text-[11px] text-slate-500">Yellow: your page has less than 70% of the competitor's count. Word counts cover the main content (the &lt;main&gt; or &lt;article&gt; element, else the body without menus and footer). SERP checked {when(d.serpDate)}; pages are cached for 7 days.</p>
+          <p className="text-xs text-slate-500">Yellow: your page has less than 70% of the competitor's count. Word counts cover the main content (the &lt;main&gt; or &lt;article&gt; element, else the body without menus and footer). SERP checked {when(d.serpDate)}; pages are cached for 7 days.</p>
           <form className="flex flex-col sm:flex-row gap-2" onSubmit={e => { e.preventDefault(); load(siteUrl.trim()); }}>
             <input className={input} placeholder={`Compare a different page of ${siteDomain} (full URL)`} value={siteUrl} onChange={e => setSiteUrl(e.target.value)} aria-label="Your page URL" />
             <button type="submit" className={`${btnPrimary} whitespace-nowrap`} disabled={!siteUrl.trim()}>Compare this page</button>

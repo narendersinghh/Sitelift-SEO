@@ -57,7 +57,7 @@ export const HeadToHeadTab: React.FC<TabProps> = (props: TabProps) => {
       ) : (
         <>
           <CapsuleTabs ariaLabel="Competitor" value={cur.domain} onChange={setSel} tabs={h2h.map(h => ({ id: h.domain, label: h.domain, dotClassName: undefined }))} />
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-4 gap-3">
             <Kpi label="You rank higher" badge={<SourceBadge tag="third_party" detail={prov} />} value={cur.wins} sub="keywords" />
             <Kpi label="They rank higher" badge={<SourceBadge tag="third_party" detail={prov} />} value={cur.losses} sub="keywords" />
             <Kpi label="Both rank" value={cur.both} sub={`in the top ${a.depth}`} />
@@ -71,14 +71,14 @@ export const HeadToHeadTab: React.FC<TabProps> = (props: TabProps) => {
               <H2HTable rows={cur.winList} kind="win" competitor={cur.domain} depth={a.depth} />
             </Card>
           </div>
-          <p className="text-[11px] text-slate-500">A keyword counts when at least one of the two ranks in the top {a.depth}. "Clicks at stake" = keyword weight times the difference in click-through share of the two positions (0 beyond position 20). Ties cannot happen: two domains never share a position.</p>
+          <p className="text-xs text-slate-500">A keyword counts when at least one of the two ranks in the top {a.depth}. "Clicks at stake" = keyword weight times the difference in click-through share of the two positions (0 beyond position 20). Ties cannot happen: two domains never share a position.</p>
         </>
       )}
 
       <Card title={`Keyword overlap (top ${a.overlapTop})`} badge={<SourceBadge tag="third_party" detail={prov} />}>
         <p className="text-xs text-slate-500 mb-3">Jaccard overlap: keywords both domains rank for in the top {a.overlapTop}, divided by the keywords either ranks for. 100% means the same keywords; low values mean different audiences or topics. Sampled keywords only.</p>
         <div className="overflow-x-auto">
-          <table className="text-[11px] border-separate" style={{ borderSpacing: 2 }}>
+          <table className="text-xs border-separate" style={{ borderSpacing: 2 }}>
             <thead>
               <tr>
                 <th />
@@ -92,7 +92,7 @@ export const HeadToHeadTab: React.FC<TabProps> = (props: TabProps) => {
                   {ov.matrix[i].map((c, j) => (
                     <td key={j} className="w-16 h-10 text-center rounded-md font-mono" style={{ background: heat(c.j), color: c.j !== null && c.j > 0.55 ? '#fff' : '#0f172a' }} title={`${r} and ${ov.domains[j]}: ${c.inter} shared of ${c.union} keywords`}>
                       {c.j === null ? 'n/a' : `${Math.round(c.j * 100)}%`}
-                      <div className="text-[9px] opacity-80">{c.inter}/{c.union}</div>
+                      <div className="text-[11px] opacity-80">{c.inter}/{c.union}</div>
                     </td>
                   ))}
                 </tr>

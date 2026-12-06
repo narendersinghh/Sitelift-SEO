@@ -5,7 +5,7 @@ import type { CmpCalibration, CmpCtrSource, CmpSettings } from '../../types/comp
 import { competitorsApi } from '../../services/competitorsApi';
 import { errorMessage } from '../../services/api';
 import { CurveChart } from './charts';
-import { Card, Notice, Pill, SourceBadge, Spinner, Toggle, btnGhost, btnPrimary, day, input, label, num, tdc, thc, when } from './ui';
+import { Card, Notice, Pill, SourceBadge, Spinner, Toggle, WeightsBadge, btnGhost, btnPrimary, day, input, label, num, tdc, thc, when } from './ui';
 
 const C_DEFAULT = '#64748b';
 const C_CUSTOM = '#f47230';
@@ -18,6 +18,8 @@ export const MethodTab: React.FC<TabProps> = (props: TabProps) => {
   const { data, setData, website } = props;
   const s = data.settings;
   const can = data.canRun;
+  const ext = data.scope === 'external';
+  const w = data.analysis?.run.weights || data.weights;
   const [err, setErr] = useState('');
   const [ok, setOk] = useState('');
   const [saving, setSaving] = useState(false);
@@ -88,22 +90,27 @@ export const MethodTab: React.FC<TabProps> = (props: TabProps) => {
       <Card title="How share of voice is calculated">
         <div className="text-xs text-slate-700 space-y-2 leading-relaxed">
           <p>Share of voice is the share of the estimated clicks in your keyword sample that go to a domain. It is <strong>relative visibility in this sample</strong>, not a share of all searches or of your market, and it changes when the sample changes.</p>
-          <pre className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-[11px] overflow-x-auto whitespace-pre-wrap">{`share of voice(domain) = sum over keywords [ weight x CTR(best position of the domain) x AI Overview factor ]
+          <pre className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs overflow-x-auto whitespace-pre-wrap">{`share of voice(domain) = sum over keywords [ weight x CTR(best position of the domain) x AI Overview factor ]
                          / sum over keywords [ weight x sum of CTR(1..N) ]`}</pre>
           <ul className="list-disc pl-5 space-y-1">
-            <li><strong>Weight</strong>: Search Console impressions for the keyword in your project. Keywords without impressions get the median of the sample; with weighting off every keyword counts 1.</li>
+            <li><strong>Weight</strong>: {ext
+              ? 'monthly search volume from the connected source (Settings > Integrations). Keywords without a volume get the lowest known volume of the sample. With no volume source, every keyword counts 1: research websites have no Search Console data.'
+              : 'monthly search volume when a volume source is connected (Settings > Integrations), otherwise Search Console impressions for the keyword in your project. Keywords without a value get the lowest volume or the median impressions of the sample; with weighting off every keyword counts 1.'}
+              <span className="inline-flex flex-wrap items-center gap-1.5 ml-1 align-middle">Now: <WeightsBadge w={w} /></span>
+              {w?.reason && <span className="block text-slate-500 mt-0.5">{w.reason}</span>}
+            </li>
             <li><strong>CTR(position)</strong>: the expected click-through share of a result at that position, from the curve below. Only the best position of each domain counts; subdomains count toward their domain.</li>
             <li><strong>N</strong>: positions 1 to {Math.min(20, s.depth)} (the results checked per keyword, at most 20). Everything beyond position 20 counts zero.</li>
             <li><strong>AI Overview factor</strong>: when the result page shows an AI Overview, organic clicks drop, so every domain's clicks for that keyword are multiplied by {s.aioFactor}. The denominator is not reduced, so pages with an AI Overview simply hold fewer clicks.</li>
           </ul>
-          <p className="text-slate-500">Rankings are <SourceBadge tag="third_party" detail={data.serp.label} />; share of voice, opportunity and clicks at stake are <SourceBadge tag="estimated" />; Search Console figures are <SourceBadge tag="measured" />.</p>
+          <p className="text-slate-500">Rankings are <SourceBadge tag="third_party" detail={data.serp.label} />; share of voice, opportunity and clicks at stake are <SourceBadge tag="estimated" />; {ext ? 'search volumes are ' : 'Search Console figures are '}{ext ? <SourceBadge tag="third_party" detail={data.integrations?.volume.shortLabel || 'n/a'} /> : <SourceBadge tag="measured" />}.</p>
         </div>
       </Card>
 
       <Card title="Click-through curve" badge={<Pill tone="blue">{sourceLabel[s.ctrSource]}</Pill>}>
         <fieldset className="flex flex-wrap gap-x-5 gap-y-2 text-xs mb-3" disabled={!can || saving}>
           <legend className="sr-only">Curve used for share of voice</legend>
-          {(['default', 'calibrated', 'custom'] as CmpCtrSource[]).map(src => (
+          {((ext ? ['default', 'custom'] : ['default', 'calibrated', 'custom']) as CmpCtrSource[]).map(src => (
             <label key={src} className={`inline-flex items-center gap-1.5 ${src === 'calibrated' && !calOk ? 'opacity-50' : ''}`}>
               <input type="radio" name="ctr-src" checked={s.ctrSource === src} disabled={src === 'calibrated' && !calOk} onChange={() => save({ ctrSource: src, ...(src === 'custom' ? { ctrCustom: customCurve } : {}) })} />
               {sourceLabel[src]}
@@ -113,6 +120,12 @@ export const MethodTab: React.FC<TabProps> = (props: TabProps) => {
         <CurveChart curves={curves} points={rawPoints} ariaLabel="Click-through rate by position for each curve" />
 
         <div className="grid lg:grid-cols-2 gap-5 mt-5">
+          {ext ? (
+            <div>
+              <h3 className="font-heading font-bold text-sm text-slate-900">Calibrate from Search Console</h3>
+              <p className="text-xs text-slate-500 mt-1">Not available for research websites: calibration fits the curve to the website's own clicks and impressions, and Google shares Search Console data only with the verified owner. Use the default or a custom curve.</p>
+            </div>
+          ) : (
           <div>
             <h3 className="font-heading font-bold text-sm text-slate-900">Calibrate from my Search Console</h3>
             <p className="text-xs text-slate-500 mt-1">Fits the curve to your own non-brand clicks and impressions by position ({s.gscDays} days). Positions with little data lean on the default shape, scaled to your overall click-through level, and the result is forced to fall with position. It falls back to the default when positions 1 to 10 have under 1,000 impressions or fewer than 3 positions have 100+.</p>
@@ -136,7 +149,8 @@ export const MethodTab: React.FC<TabProps> = (props: TabProps) => {
               </div>
             )}
           </div>
-          {cal && cal.positions.length > 0 && (
+          )}
+          {!ext && cal && cal.positions.length > 0 && (
             <div className="overflow-x-auto max-h-72 border border-slate-200 rounded-xl">
               <table className="w-full text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200 sticky top-0"><tr>
@@ -164,13 +178,13 @@ export const MethodTab: React.FC<TabProps> = (props: TabProps) => {
           <div className="grid grid-cols-5 sm:grid-cols-10 gap-2 mt-2">
             {custom.map((v, i) => (
               <div key={i}>
-                <label className="block text-[10px] text-slate-500 mb-0.5" htmlFor={`ctr-${i}`}>#{i + 1}</label>
+                <label className="block text-xs text-slate-500 mb-0.5" htmlFor={`ctr-${i}`}>#{i + 1}</label>
                 <input id={`ctr-${i}`} type="number" min={0} max={95} step={0.1} className={`${input} !px-1.5 !py-1 font-mono`} disabled={!can} value={Number.isFinite(v) ? v : ''} onChange={e => { const n = [...custom]; n[i] = e.target.value === '' ? NaN : Number(e.target.value); setCustom(n); }} />
               </div>
             ))}
           </div>
-          {customBad && <p className="text-[11px] text-rose-700 mt-1.5">Each value must be between 0 and 95.</p>}
-          {customRising && !customBad && <p className="text-[11px] text-amber-700 mt-1.5">A lower position has a higher value than the one above it. That is allowed, but unusual.</p>}
+          {customBad && <p className="text-xs text-rose-700 mt-1.5">Each value must be between 0 and 95.</p>}
+          {customRising && !customBad && <p className="text-xs text-amber-700 mt-1.5">A lower position has a higher value than the one above it. That is allowed, but unusual.</p>}
           {can && (
             <div className="flex flex-wrap gap-2 mt-3">
               <button type="button" className={btnPrimary} disabled={customBad || saving || (!customDirty && s.ctrSource === 'custom')} onClick={() => save({ ctrCustom: customCurve, ctrSource: 'custom' })}>Save and use the custom curve</button>
@@ -189,7 +203,7 @@ export const MethodTab: React.FC<TabProps> = (props: TabProps) => {
             {can && <button type="button" className={btnGhost} disabled={aioBad || saving || aioNum === s.aioFactor} onClick={() => save({ aioFactor: aioNum })}>Save</button>}
             {can && aioNum !== data.defaults.aioFactor && <button type="button" className={btnGhost} disabled={saving} onClick={() => { setAio(String(data.defaults.aioFactor)); save({ aioFactor: data.defaults.aioFactor }); }}>Default ({data.defaults.aioFactor})</button>}
           </div>
-          <p className="text-[11px] text-slate-500 mt-1.5">Studies of 2024 and 2025 data report organic click-through falling by roughly a third to a half when an AI Overview shows; {data.defaults.aioFactor} is a middle value. Use 1 to ignore AI Overviews. {!data.serp.aioDetection && data.serp.live ? `${data.serp.label} does not report AI Overviews, so the factor has no effect with it.` : ''}</p>
+          <p className="text-xs text-slate-500 mt-1.5">Studies of 2024 and 2025 data report organic click-through falling by roughly a third to a half when an AI Overview shows; {data.defaults.aioFactor} is a middle value. Use 1 to ignore AI Overviews. {!data.serp.aioDetection && data.serp.live ? `${data.serp.label} does not report AI Overviews, so the factor has no effect with it.` : ''}</p>
           <label className={`${label} mt-4`} htmlFor="cmp-ov">Keyword overlap compares</label>
           <select id="cmp-ov" className={`${input} max-w-[200px]`} disabled={!can || saving} value={s.overlapTop} onChange={e => save({ overlapTop: Number(e.target.value) })}>
             <option value={3}>Top 3</option><option value={10}>Top 10</option><option value={20}>Top 20</option>
@@ -197,9 +211,13 @@ export const MethodTab: React.FC<TabProps> = (props: TabProps) => {
         </Card>
 
         <Card title="Monthly refresh">
+          {ext ? (
+            <p className="text-xs text-slate-600">Research websites never run on a schedule, so there is no monthly refresh. Start a new run from Setup and run when you need fresh positions; results from the last 7 days are reused for free.</p>
+          ) : <>
           <Toggle checked={s.monthly} disabled={!can || saving || !data.serp.live} onChange={v => save({ monthly: v }, v ? 'The sample will be searched again every 30 days by the scheduler.' : 'Monthly refresh is off.')} label="Search the sample again every 30 days" hint="Runs in the background through the hourly scheduler, so the trend builds up without anyone opening this screen." />
           <p className="text-xs text-slate-600 mt-3">About <strong>{num(data.monthlyEstimate.credits)}</strong> credits a month for {num(data.monthlyEstimate.keywords)} keywords ({data.monthlyEstimate.basis}).</p>
-          {!data.serp.live && <p className="text-[11px] text-amber-700 mt-1">Needs a live search results provider.</p>}
+          {!data.serp.live && <p className="text-xs text-amber-700 mt-1">Needs a live search results provider.</p>}
+          </>}
         </Card>
       </div>
 
@@ -219,9 +237,10 @@ export const MethodTab: React.FC<TabProps> = (props: TabProps) => {
       <Card title="Limits to keep in mind">
         <ul className="list-disc pl-5 text-xs text-slate-700 space-y-1.5">
           <li>Results come from one location, language and device at one moment. Personalisation, local packs and daily movement are not captured.</li>
-          <li>The sample is your keywords. A competitor strong on topics outside it looks weaker than it is.</li>
+          <li>The sample is {ext ? 'the keyword list of this research website' : 'your keywords'}. A competitor strong on topics outside it looks weaker than it is.</li>
+          <li>Search volumes are third-party estimates: Google Ads rounds them into buckets, Bing counts only Bing searches.</li>
           <li>The click-through curve is an average. Real clicks depend on the result page layout, brand and intent.</li>
-          <li>Search Console positions are averages over time and devices; the snapshot positions here are single checks, so the two do not match exactly.</li>
+          {!ext && <li>Search Console positions are averages over time and devices; the snapshot positions here are single checks, so the two do not match exactly.</li>}
           <li>Changes between runs are only comparable when the market, depth and most of the sample stay the same; the overview warns when they do not.</li>
           <li>Authority scores (Open PageRank, Ahrefs Domain Rating) are third-party link metrics, not Google signals.</li>
         </ul>
@@ -278,7 +297,7 @@ const KeysCard: React.FC<TabProps> = ({ data, setData, website }: TabProps) => {
                 <span className="font-bold text-slate-900">{r.name}</span>
                 {cur.set ? <Pill tone="green">Set {cur.masked}</Pill> : <Pill>Not set</Pill>}
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">{r.help}</p>
+              <p className="text-xs text-slate-500 mt-1">{r.help}</p>
               {data.canKeys && (
                 <form className="flex flex-col sm:flex-row gap-2 mt-2" onSubmit={e => { e.preventDefault(); if (r.value.trim()) saveKey(r.field, r.value.trim()); }}>
                   <input type="password" autoComplete="off" className={input} placeholder={cur.set ? 'Paste a new key to replace it' : 'Paste the API key'} value={r.value} onChange={e => r.set(e.target.value)} aria-label={`${r.name} key`} />
@@ -293,7 +312,7 @@ const KeysCard: React.FC<TabProps> = ({ data, setData, website }: TabProps) => {
           );
         })}
       </div>
-      {k.updatedAt && <p className="text-[11px] text-slate-500 mt-3">Last changed {when(k.updatedAt)}.</p>}
+      {k.updatedAt && <p className="text-xs text-slate-500 mt-3">Last changed {when(k.updatedAt)}.</p>}
     </Card>
   );
 };
