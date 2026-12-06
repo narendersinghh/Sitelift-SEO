@@ -1,5 +1,5 @@
 import { CompanyProfile, MonthlyReport, ReportEditable, ReportSectionId, Website } from '../types';
-import { aiService } from './aiService';
+import { aiConfigured, aiService } from './aiService';
 import { storage } from './storage';
 import { sectionLabel } from './reportGenerator';
 import { listEditables } from '../components/reports/reportHtml';
@@ -45,7 +45,7 @@ const aiConfig = () => storage.getGlobalSettings().aiSettings;
 /** True when the built-in AI is configured (Settings, AI): switched on with an API key or a custom endpoint. */
 export function reportAiAvailable(): boolean {
   const ai = aiConfig();
-  return !!ai && !!ai.enabled && !!((ai.apiKey || '').trim() || (ai.customEndpoint || '').trim());
+  return aiConfigured(ai);
 }
 
 /** Reports never show em dashes: a colon in short labels, a comma elsewhere. Spaced en dashes too. */

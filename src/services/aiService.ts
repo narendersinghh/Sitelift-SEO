@@ -27,9 +27,15 @@ export const aiSetupProblem = (ai?: Partial<AiSettings> | null): string => {
   const hasKey = !!String(ai?.apiKey || '').trim();
   const hasEndpoint = !!String(ai?.customEndpoint || '').trim() && ai?.provider !== 'gemini';
   if (!ai || (!hasKey && !hasEndpoint)) return 'The built-in AI is not set up yet: add an AI provider and its API key in Settings, AI.';
-  if (!ai.enabled) return 'The built-in AI is switched off. Turn it on in Settings, AI.';
+  if (!aiSwitchedOn(ai)) return 'The built-in AI is switched off. Turn it on in Settings, AI.';
   return '';
 };
+
+/** The Settings, AI switch: only an explicit false turns it off (settings saved before the switch existed count as on, as Settings shows them). */
+export const aiSwitchedOn = (ai?: Partial<AiSettings> | null): boolean => !!ai && (ai.enabled as unknown) !== false && (ai.enabled as unknown) !== 'false';
+
+/** True when the built-in AI can be used: switched on, with a key or a custom endpoint. */
+export const aiConfigured = (ai?: Partial<AiSettings> | null): boolean => !aiSetupProblem(ai);
 
 /** Settings, AI tab. */
 export const AI_SETTINGS_HREF = '#/settings?section=ai';

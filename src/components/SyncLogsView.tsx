@@ -6,6 +6,7 @@ import { fmt, StackCell, th, td } from './ui/metrics';
 import { triggerAutomatedRun, fetchServerCronStatus, serverCron, ServerCronStatus as BaseCronStatus, ServerCronRun, ServerCronTrigger } from '../services/automationRunner';
 import { api } from '../services/api';
 import { can, isFullAdmin } from '../services/permissions';
+import { aiConfigured } from '../services/aiService';
 
 /** Scheduling layers reported by the server (GET /api/cron/status → scheduling). */
 interface SchedulingLayer { active: boolean; state: string; method?: string; message: string }
@@ -178,7 +179,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
   const [cronError, setCronError] = useState('');
   const [showAllRuns, setShowAllRuns] = useState(false);
   const settings = storage.getSettings();
-  const aiEnabled = !!(settings.aiSettings?.enabled && settings.aiSettings.apiKey?.trim());
+  const aiEnabled = aiConfigured(settings.aiSettings);
 
   const providerLabels: Record<string, string> = {
     built_in: 'Built-in engine',

@@ -1,4 +1,4 @@
-import { aiService } from '../../services/aiService';
+import { aiConfigured, aiService } from '../../services/aiService';
 import { storage } from '../../services/storage';
 import { businessContext } from '../../services/businessAi';
 import type { Website } from '../../types';
@@ -6,8 +6,7 @@ import type { CmpOverview } from '../../types/competitors';
 
 /** The workspace AI is optional: features using it are hidden when it is not set up. */
 export const aiReady = () => {
-  const ai: any = storage.getGlobalSettings().aiSettings;
-  return !!ai && !!ai.enabled && !!((ai.apiKey || '').trim() || (ai.customEndpoint || '').trim());
+  return aiConfigured(storage.getGlobalSettings().aiSettings);
 };
 export const aiModel = () => {
   const ai: any = storage.getGlobalSettings().aiSettings || {};
