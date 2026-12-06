@@ -1,0 +1,527 @@
+// Site audit module: shapes returned by /api/audit/<siteId>/...
+
+export type AuditSeverity = 'error' | 'warning' | 'notice';
+export type AuditCategoryId =
+  | 'crawl' | 'redirects' | 'indexing' | 'sitemaps' | 'onpage' | 'content' | 'links'
+  | 'international' | 'structured' | 'security' | 'performance' | 'images' | 'mobile';
+export type AuditIssueStatus = 'new' | 'persisting';
+export type AuditSchedule = 'off' | 'weekly' | 'monthly';
+export type CwvRating = 'good' | 'ni' | 'poor' | null;
+
+export interface AuditSettings {
+  maxPages: number;
+  maxDepth: number;
+  include: string[];
+  exclude: string[];
+  crawlDelay: number;
+  respectRobots: boolean;
+  concurrency: number;
+  psiLimit: number;
+  inspectLimit: number;
+  schedule: AuditSchedule;
+}
+
+export interface AuditRunListItem {
+  id: string;
+  status: 'running' | 'done' | 'failed' | 'cancelled';
+  trigger: 'manual' | 'schedule' | string;
+  startedAt: string;
+  finishedAt?: string | null;
+  score?: number | null;
+  pages?: number;
+  errors?: number;
+  warnings?: number;
+  notices?: number;
+  partial?: boolean;
+  error?: string | null;
+}
+
+export interface AuditRunProgress {
+  id: string;
+  status: 'running' | 'failed' | 'cancelled' | string;
+  phase: string;
+  phaseLabel: string;
+  progress: number;
+  startedAt: string;
+  updatedAt: string | null;
+  finishedAt: string | null;
+  trigger: string;
+  startedBy: string;
+  pausedUntil: number | null;
+  note: string | null;
+  error: string | null;
+  partial: boolean;
+  stopping: boolean;
+  counts: {
+    fetched: number; queued: number; known: number; sitemapUrls: number; sitemapFiles: number; maxPages: number;
+    psiDone: number; psiTotal: number; inspectDone: number; inspectLeft: number;
+  };
+  home: string | null;
+}
+
+export interface AuditCategorySummary {
+  id: AuditCategoryId;
+  label: string;
+  error: number;
+  warning: number;
+  notice: number;
+  issues: number;
+  score: number;
+}
+
+export interface AuditTopIssue {
+  id: string;
+  title: string;
+  sev: AuditSeverity;
+  cat: AuditCategoryId;
+  count: number;
+  status: AuditIssueStatus;
+  prevCount: number;
+}
+
+export interface AuditFixedIssue {
+  id: string;
+  sev: AuditSeverity;
+  cat: AuditCategoryId;
+  title: string;
+  prevCount: number;
+}
+
+export interface AuditCompare {
+  newTypes: number;
+  fixedTypes: number;
+  persistingTypes: number;
+  newInstances: number;
+  fixedInstances: number;
+}
+
+export interface AuditOriginCwv {
+  lcpMs: number | null;
+  inpMs: number | null;
+  cls: number | null;
+  fcpMs: number | null;
+  ttfbMs: number | null;
+  lcpRating: CwvRating;
+  inpRating: CwvRating;
+  clsRating: CwvRating;
+  /** LCP and CLS good, INP good or not measured. */
+  passed: boolean;
+}
+
+export interface AuditCwvSummary {
+  origin: { phone: AuditOriginCwv | null; desktop: AuditOriginCwv | null; phoneError?: string | null; desktopError?: string | null };
+  psiMobile: number | null;
+  psiDesktop: number | null;
+  psiUrls: number;
+}
+
+export interface AuditIndexingSummary {
+  inspected: number;
+  indexed?: number;
+  notIndexed?: number;
+  errors?: number;
+  canonicalMismatch?: number;
+  richIssues?: number;
+  coverage?: { state: string; count: number }[];
+  skipped: 'not_connected' | 'off' | null | string;
+  error: string | null;
+}
+
+export interface AuditRobotsInfo {
+  origin: string;
+  status: number;
+  mode: 'rules' | 'allow_all' | 'disallow_all';
+  group: string | null;
+  googleGroup: string | null;
+  rules: number;
+  delay: number | null;
+  sitemaps: string[];
+  error: string;
+}
+
+export interface AuditSitemapInfo {
+  url: string;
+  source: string;
+  kind: 'index' | 'urlset' | string;
+  status: number;
+  urls: number;
+  sitemaps: number;
+  gz: boolean;
+  errors: string[];
+  bytes: number;
+}
+
+export interface AuditVariantInfo {
+  url: string;
+  status: number;
+  final: string;
+  hops: number;
+  codes: number[];
+  temp: boolean;
+  error: string;
+  hsts: boolean;
+}
+
+export interface AuditSummary {
+  runId: string;
+  siteId: string;
+  startedAt: string;
+  finishedAt: string;
+  trigger: string;
+  partial: boolean;
+  home: string;
+  https: boolean;
+  score: number;
+  scoreDetail: { score: number; avgPenalty: number; sitePoints: number; pagesWithPenalty: number };
+  prevScore: number | null;
+  prevRunId: string | null;
+  prevFinishedAt: string | null;
+  pages: number;
+  counts: Record<AuditSeverity, number>;
+  types: Record<AuditSeverity, number>;
+  categories: AuditCategorySummary[];
+  top: AuditTopIssue[];
+  compare: AuditCompare | null;
+  fixed: AuditFixedIssue[];
+  stats: {
+    records: number;
+    known: number;
+    status: Record<'2xx' | '3xx' | '4xx' | '5xx' | 'blocked' | 'failed', number>;
+    indexable: number;
+    depth: number[];
+    sitemapUrls: number;
+    sitemapNotChecked: number;
+    sitemapFiles: number;
+    hreflangPages: number;
+    hreflangUnchecked: number;
+    images: { checked: number; broken: number; large: number };
+    gscPages: number;
+    avgTtfb: number | null;
+  };
+  crawl: { fetched: number; limitHit: boolean; notCrawled: number; abort: string | null; delay: number; slow: boolean };
+  robots: AuditRobotsInfo[];
+  sitemaps: AuditSitemapInfo[];
+  variants: AuditVariantInfo[];
+  probe404: { url: string; status: number; final: string } | null;
+  gsc: { connected: boolean; property?: string; pages?: number; error?: string };
+  cwv: AuditCwvSummary | null;
+  speed: { sample: number; done: number; skipped: 'no_key' | 'off' | null | string; error: string | null } | null;
+  indexing: AuditIndexingSummary | null;
+  notes: string[];
+  settings: AuditSettings;
+}
+
+export interface AuditStatus {
+  settings: AuditSettings;
+  canRun: boolean;
+  hasApiKey: boolean;
+  gsc: { connected: boolean; property: string | null };
+  run: AuditRunProgress | null;
+  latest: AuditSummary | null;
+  runs: AuditRunListItem[];
+  nextDue: string | null;
+  domain: string;
+  busy?: boolean;
+}
+
+/** [pageId (null for site-wide), url, detail] */
+export type AuditIssueSample = [number | null, string, string];
+
+export interface AuditIssueItem {
+  id: string;
+  sev: AuditSeverity;
+  cat: AuditCategoryId;
+  title: string;
+  why: string;
+  fix: string;
+  /** Information only: not counted in the score. */
+  info: boolean;
+  count: number;
+  /** Site-wide issue (not tied to pages). */
+  site: boolean;
+  status: AuditIssueStatus;
+  prevCount: number;
+  newCount: number;
+  fixedCount: number;
+  samples?: AuditIssueSample[];
+}
+
+export interface AuditIssuesResponse {
+  runId: string;
+  items: AuditIssueItem[];
+  fixed: AuditFixedIssue[];
+  categories: AuditCategorySummary[];
+  compare: AuditCompare | null;
+  prevFinishedAt: string | null;
+}
+
+export interface AuditIssueRow {
+  pageId: number | null;
+  url: string;
+  detail: string;
+  /** null when there is no previous run to compare with. */
+  isNew: boolean | null;
+}
+
+export interface AuditIssueDetailResponse {
+  issue: AuditIssueItem;
+  total: number;
+  rows: AuditIssueRow[];
+}
+
+export type AuditPageState = 'ok' | 'redirect' | 'error' | 'noindex' | 'noncanonical' | 'blocked';
+export type AuditStatusClass = '2xx' | '3xx' | '4xx' | '5xx' | 'blocked' | 'failed';
+
+export interface AuditPageRow {
+  id: number;
+  url: string;
+  status: number | null;
+  cls: AuditStatusClass;
+  state: AuditPageState;
+  indexable: boolean;
+  title: string | null;
+  titlePx: number | null;
+  words: number | null;
+  depth: number | null;
+  inlinks: number;
+  ttfb: number | null;
+  bytes: number | null;
+  ct: string | null;
+  sitemap: boolean;
+  canonical: string | null;
+  final: string | null;
+  clicks: number | null;
+  impr: number | null;
+  issues: string[];
+  e: number;
+  w: number;
+  n: number;
+}
+
+export type AuditPageSort = 'issues' | 'url' | 'status' | 'title' | 'words' | 'depth' | 'inlinks' | 'ttfb' | 'bytes' | 'clicks';
+
+export interface AuditPagesQuery {
+  q?: string;
+  cls?: AuditStatusClass | '';
+  indexable?: 'yes' | 'no' | '';
+  issue?: string;
+  sev?: AuditSeverity | 'clean' | '';
+  sitemap?: 'yes' | 'no' | '';
+  sort?: AuditPageSort;
+  dir?: 'asc' | 'desc';
+  offset?: number;
+  limit?: number;
+  run?: string;
+}
+
+export interface AuditPagesResponse {
+  total: number;
+  rows: AuditPageRow[];
+  facets: Record<AuditStatusClass, number>;
+}
+
+export interface AuditHtmlFacts {
+  charset?: string;
+  title: string | null;
+  titleCount: number;
+  titlePx: number | null;
+  desc: string | null;
+  descCount: number;
+  descPx: number | null;
+  metaRobots: string | null;
+  canon: { href: string; abs: string | null; where: 'head' | 'body'; relative: boolean }[];
+  hreflang: [string, string | null, string, boolean][];
+  lang: string | null;
+  viewport: string | null;
+  metaRefresh: string | null;
+  amp: string | null;
+  h1Count: number;
+  h1Empty: number;
+  h1: string[];
+  h2Count: number;
+  sd: { types: string[]; items: { type: string; feature: string; missing: string[]; recommended: string[] }[]; errors: string[]; retired: string[] } | null;
+  mixed: { active: number; passive: number; forms: number; samples: string[] } | null;
+  imgs: number;
+  imgNoAlt: number;
+  imgNoDim: number;
+  words: number;
+  wordsAll: number;
+}
+
+/** Stored crawl record (raw facts). Keys are short to keep files small. */
+export interface AuditPageRecord {
+  id: number;
+  u: string;
+  d: number;
+  st?: number;
+  /** Redirect chain: [url, status] per hop; status null when the chain ends off-site, blocked or in a loop. */
+  ch?: [string, number | null][];
+  fid?: number;
+  via?: number;
+  /** Blocked by robots.txt for SiteliftSEO (rule in rbs) or for Googlebot (rule in rbg). */
+  rb?: boolean;
+  rbs?: string | null;
+  rbg?: string | null;
+  bt?: boolean;
+  ext?: number;
+  nf?: number;
+  ea?: number;
+  httpl?: number;
+  trk?: number;
+  olx?: number;
+  fu?: string;
+  fst?: number | null;
+  loop?: boolean;
+  off?: boolean;
+  blocked?: boolean;
+  err?: string;
+  ct?: string;
+  b?: number;
+  ttfb?: number;
+  tt?: number;
+  xr?: string[];
+  lc?: string[];
+  lh?: [string, string | null, string, boolean][];
+  html?: AuditHtmlFacts;
+  [key: string]: unknown;
+}
+
+export interface AuditPageIssue {
+  id: string;
+  sev: AuditSeverity;
+  cat: AuditCategoryId;
+  title: string;
+  why: string;
+  fix: string;
+  detail: string;
+  info: boolean;
+}
+
+export interface AuditPsiResult {
+  ok: boolean;
+  error?: string;
+  strategy?: 'mobile' | 'desktop';
+  finalUrl?: string;
+  fetchedAt?: string;
+  scores?: { performance: number | null; accessibility: number | null; 'best-practices': number | null; seo: number | null };
+  lab?: { lcpMs: number | null; cls: number | null; tbtMs: number | null; fcpMs: number | null; speedIndexMs: number | null; ttfbMs: number | null; bytes: number | null };
+  field?: {
+    scope: 'url' | 'origin';
+    overall: string | null;
+    lcpMs: number | null; lcpCategory: string | null;
+    inpMs: number | null; inpCategory: string | null;
+    cls: number | null; clsCategory: string | null;
+    fcpMs: number | null; ttfbMs: number | null;
+  } | null;
+  opportunities?: { id: string; title: string; display: string; score: number; savingsMs: number | null; savingsBytes: number | null }[];
+  seoFailed?: string[];
+}
+
+export interface AuditInspection {
+  why?: string;
+  error?: string;
+  status?: number;
+  verdict?: string;
+  coverageState?: string;
+  robotsTxtState?: string;
+  indexingState?: string;
+  pageFetchState?: string;
+  lastCrawlTime?: string | null;
+  crawledAs?: string | null;
+  googleCanonical?: string | null;
+  userCanonical?: string | null;
+  sitemaps?: string[];
+  referring?: string[];
+  rich?: { verdict: string; items: { type: string; issues: { message: string; severity: string }[] }[] } | null;
+  link?: string | null;
+}
+
+export interface AuditPageDetail {
+  page: AuditPageRow;
+  record: AuditPageRecord | null;
+  issues: AuditPageIssue[];
+  inlinks: string[];
+  outlinks: string[];
+  inspection: AuditInspection | null;
+  psi: { mobile: AuditPsiResult; desktop: AuditPsiResult } | null;
+  detailRemoved: boolean;
+}
+
+export interface AuditCruxRecord {
+  ok: boolean;
+  status?: number;
+  error?: string;
+  scope?: 'origin' | 'url';
+  /** p75 per metric; arrays of weekly p75 values for history records. */
+  metrics?: Record<string, number | null | (number | null)[]>;
+  periods?: { firstDate: { year: number; month: number; day: number }; lastDate: { year: number; month: number; day: number } }[];
+}
+
+export interface AuditSpeedResponse {
+  data: {
+    origin: { phone: AuditCruxRecord; desktop: AuditCruxRecord; history: AuditCruxRecord } | null;
+    psi: Record<string, { mobile: AuditPsiResult; desktop: AuditPsiResult }>;
+    crux: Record<string, AuditCruxRecord>;
+  } | null;
+  summary: AuditCwvSummary | null;
+  status: AuditSummary['speed'];
+  sample: string[];
+  templates: Record<string, number>;
+  hasApiKey: boolean;
+  avgTtfb: number | null;
+}
+
+export interface AuditIndexingRow extends AuditInspection {
+  url: string;
+}
+
+export interface AuditIndexingResponse {
+  rows: AuditIndexingRow[];
+  summary: AuditIndexingSummary | null;
+  gsc: AuditSummary['gsc'] | null;
+  connectedNow: boolean;
+}
+
+/** Data for the report builder's Site audit section. */
+export interface AuditReportData {
+  runId: string;
+  /** ISO time the audit finished. */
+  runDate: string;
+  previousRunDate: string | null;
+  partial: boolean;
+  home: string;
+  pagesCrawled: number;
+  indexablePages: number;
+  score: number;
+  previousScore: number | null;
+  /** How the score is computed, ready to print under the figure. */
+  scoreNote: string;
+  counts: Record<AuditSeverity, number>;
+  /** Issue types (not instances) per severity. */
+  types: Record<AuditSeverity, number>;
+  categories: { id: AuditCategoryId; label: string; score: number; error: number; warning: number; notice: number }[];
+  topIssues: { id: string; title: string; severity: AuditSeverity; category: AuditCategoryId; categoryLabel: string; count: number; previousCount: number; status: AuditIssueStatus }[];
+  compare: { newTypes: number; fixedTypes: number; persistingTypes: number; newInstances: number; fixedInstances: number } | null;
+  fixedIssues: { id: string; title: string; severity: AuditSeverity; previousCount: number }[];
+  cwv: {
+    available: boolean;
+    /** Reason when not available. */
+    note: string | null;
+    phone: AuditOriginCwv | null;
+    desktop: AuditOriginCwv | null;
+    psiMobile: number | null;
+    psiDesktop: number | null;
+    psiUrls: number;
+  };
+  indexing: {
+    available: boolean;
+    note: string | null;
+    inspected: number;
+    indexed: number;
+    notIndexed: number;
+    canonicalMismatch: number;
+    richIssues: number;
+    coverage: { state: string; count: number }[];
+  };
+  history: { runDate: string; score: number | null }[];
+}
