@@ -121,7 +121,7 @@ function state_check_websites(array $me, $before, $value, array $deleted, bool $
             }
         }
     }
-    $core = ['name', 'domain', 'timezone', 'brandTerms', 'status', 'trafficDeclineThreshold'];
+    $core = ['name', 'domain', 'timezone', 'brandTerms', 'status', 'trafficDeclineThreshold', 'business'];
     $link = ['gscSiteUrl', 'gaPropertyId', 'googleAuthSource'];
     foreach (is_array($value) && array_is_list($value) ? $value : [] as $w) {
         if (!is_array($w) || !isset($w['id'])) {
