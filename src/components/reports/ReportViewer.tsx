@@ -20,6 +20,7 @@ const useFontStylesheet = (href: string | null) => {
 /** Extra rules for the in-app viewer (commentary editor, smaller cover). */
 const viewerCss = (S: string) => `
 ${S} .cover { min-height: 560px; }
+${S} .sec { scroll-margin-top: 200px; }
 ${S} .rpt-note { display: block; margin: 0 0 18px; }
 ${S} .rpt-note-l { display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 5px; }
 ${S} .rpt-note-l em { font-style: normal; font-weight: 500; text-transform: none; letter-spacing: 0; opacity: .85; }

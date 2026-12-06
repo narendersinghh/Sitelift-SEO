@@ -1,5 +1,5 @@
 import { CompanyProfile, MonthlyReport, ReportBranding, ReportDesign, ReportPdfOptions, ReportQueryRow, ReportSectionId, Website } from '../../types';
-import { fmt, signed, compact } from '../ui/metrics';
+import { fmt, signed } from '../ui/metrics';
 import { sectionLabel } from '../../services/reportGenerator';
 import {
   esc,
@@ -976,12 +976,3 @@ export const buildReportCsv = (raw: MonthlyReport, website: Website): string => 
 
 export const reportFileBase = (report: MonthlyReport, website: Website) =>
   `seo-report-${website.domain.replace(/[^a-z0-9.-]+/gi, '-')}-${report.month}`.toLowerCase();
-
-/** Short summary of figures in the subject line, e.g. for list items. */
-export const reportHeadline = (report: MonthlyReport) => {
-  const k = report.snapshotData.kpis;
-  const parts: string[] = [];
-  if (k.clicks.cur !== null) parts.push(`${compact(k.clicks.cur)} clicks`);
-  if (k.sessions.cur !== null) parts.push(`${compact(k.sessions.cur)} sessions`);
-  return parts.join(' · ') || 'No Google data';
-};
