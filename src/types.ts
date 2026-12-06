@@ -966,6 +966,8 @@ export interface GlobalSettings {
   };
   googleServiceAccountJson?: string;
   googleServiceAccountEmail?: string;
+  /** Google Cloud API key for PageSpeed Insights and the Chrome UX Report API. */
+  googleApiKey?: string;
   serpProvider?: 'built_in' | 'brightdata' | 'serper' | 'serpapi' | 'dataforseo' | 'custom';
   serpApiKey?: string;
   serpApiEndpoint?: string;

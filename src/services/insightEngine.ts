@@ -87,8 +87,8 @@ export function runInsightEngine(websiteId: string): Insight[] {
             type: 'ranking_drop',
             severity: kw.priority === 'critical' ? 'critical' : 'high',
             title: `Keyword "${kw.keyword}" dropped ${drop} positions (from #${kw.previousRank} to #${kw.currentRank})`,
-            description: `Tracked keyword fell on ${kw.device} in ${kw.country}. Target URL is ${kw.targetUrl}. Priority level: ${kw.priority}.`,
-            relatedPageUrl: kw.targetUrl,
+            description: `Tracked keyword fell on ${kw.device} in ${kw.country}. Page: ${kw.rankedUrl || kw.targetUrl || 'any page of the site'}. Priority level: ${kw.priority}.`,
+            relatedPageUrl: kw.rankedUrl || kw.targetUrl || undefined,
             relatedKeyword: kw.keyword,
             metricContext: {
               previousRank: kw.previousRank,
@@ -106,8 +106,8 @@ export function runInsightEngine(websiteId: string): Insight[] {
           type: 'keyword_win',
           severity: 'info',
           title: `Ranking gain: "${kw.keyword}" reached Top 5 position #${kw.currentRank}`,
-          description: `Gained +${kw.previousRank - kw.currentRank} positions. Target URL: ${kw.targetUrl}.`,
-          relatedPageUrl: kw.targetUrl,
+          description: `Gained +${kw.previousRank - kw.currentRank} positions. Ranking page: ${kw.rankedUrl || kw.targetUrl || 'n/a'}.`,
+          relatedPageUrl: kw.rankedUrl || kw.targetUrl || undefined,
           relatedKeyword: kw.keyword,
           metricContext: {
             currentRank: kw.currentRank,

@@ -1,4 +1,5 @@
 import React, { useId, useState } from 'react';
+import { urlPath } from '../utils/keywordUrl';
 import {
   FileText,
   Search,
@@ -832,13 +833,8 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
               <div className="space-y-4">
                 {/* Tracked Keywords for this URL */}
                 {(() => {
-                  const trackedKws = storage.getKeywords(website.id).filter(k => {
-                    try {
-                      return new URL(k.targetUrl).pathname === selectedPageForModal.cleanPath || k.targetUrl === selectedPageForModal.pageUrl;
-                    } catch {
-                      return k.targetUrl === selectedPageForModal.pageUrl;
-                    }
-                  });
+                  const samePage = (u?: string) => !!u && (u === selectedPageForModal.pageUrl || urlPath(u).replace(/\/+$/, '') === selectedPageForModal.cleanPath.replace(/\/+$/, ''));
+                  const trackedKws = storage.getKeywords(website.id).filter(k => samePage(k.rankedUrl) || samePage(k.targetUrl));
 
                   if (trackedKws.length === 0) return null;
 
