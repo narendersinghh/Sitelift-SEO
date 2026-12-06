@@ -1,0 +1,1 @@
+import{j as s}from"./index-DAhPi3mD.js";import"./react-CYSfZuHu.js";const a=({website:e})=>s.jsxs("div",{className:"bg-white border border-slate-200 rounded-2xl p-6 shadow-xs text-sm text-slate-600",children:["Market analysis for ",e.name," is being set up."]});export{a as MarketView};
