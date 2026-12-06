@@ -10,8 +10,6 @@
 declare(strict_types=1);
 
 const STATE_WEBSITES_KEY = 'sitelift_websites';
-// Keys only full-access administrators may change (workspace-wide configuration).
-const STATE_ADMIN_KEYS = ['sitelift_company_profile', 'sitelift_company_profiles', 'sitelift_report_designs', 'sitelift_ai_settings'];
 
 /** null = every project, otherwise the allowed website ids. */
 function user_scope(array $u): ?array
@@ -26,6 +24,122 @@ function user_scope(array $u): ?array
 function is_full_admin(array $u): bool
 {
     return ($u['role'] ?? 'admin') === 'admin' && user_scope($u) === null;
+}
+
+/* ---------------------------- Access levels ---------------------------- */
+// What a user may change. Viewing is always allowed within the user's projects; users, app updates,
+// Google credentials and the scheduler stay with Administrators (full access to all projects).
+const ACCESS_PERMS = ['projects', 'reports', 'settings', 'connections', 'keywords', 'sync', 'logs'];
+const ACCESS_LEVELS = [
+    'admin' => ACCESS_PERMS,
+    'manager' => ACCESS_PERMS,
+    'editor' => ['reports', 'keywords', 'sync'],
+    'viewer' => [],
+];
+const ACCESS_PERM_LABELS = [
+    'projects' => 'add, edit or delete projects',
+    'reports' => 'create, edit or delete reports',
+    'settings' => 'change settings',
+    'connections' => 'change Google connections',
+    'keywords' => 'change keywords, rules and pages',
+    'sync' => 'run syncs and rank checks',
+    'logs' => 'view activity and error logs',
+];
+// Saved collections and the permissions that may change them (any one of them is enough). Unlisted
+// keys hold data written by syncs and are open to everyone who can see the project.
+const STATE_KEY_PERMS = [
+    'sitelift_monthly_reports' => ['reports'],
+    'sitelift_report_designs' => ['reports', 'settings'],
+    'sitelift_global_settings' => ['settings'],
+    'sitelift_company_profile' => ['settings'],
+    'sitelift_company_profiles' => ['settings'],
+    'sitelift_ai_settings' => ['settings'],
+    'sitelift_ga_connections' => ['connections', 'sync'],
+    'sitelift_gsc_connections' => ['connections', 'sync'],
+    'sitelift_keywords' => ['keywords', 'sync'],
+    'sitelift_category_rules' => ['keywords'],
+    'sitelift_hidden_pages' => ['keywords'],
+    'sitelift_submitted_pages' => ['keywords'],
+    'sitelift_activities' => ['keywords'],
+];
+
+function user_level(array $u): string
+{
+    $r = (string) ($u['role'] ?? 'admin');
+    return isset(ACCESS_LEVELS[$r]) || $r === 'custom' ? $r : 'admin';
+}
+
+/** @return string[] */
+function user_perms(array $u): array
+{
+    $level = user_level($u);
+    if ($level === 'custom') {
+        return array_values(array_intersect(ACCESS_PERMS, array_map('strval', (array) ($u['permissions'] ?? []))));
+    }
+    return ACCESS_LEVELS[$level];
+}
+
+function user_can(array $u, string ...$perms): bool
+{
+    return (bool) array_intersect($perms, user_perms($u));
+}
+
+function require_perm(array $u, string ...$perms): void
+{
+    if (!user_can($u, ...$perms)) {
+        json_error(403, 'NO_PERMISSION', 'Your access level does not allow you to ' . (ACCESS_PERM_LABELS[$perms[0]] ?? 'do this') . '. Ask an administrator to change it.');
+    }
+}
+
+/** Clean a requested access level + permission list (for user create/update). */
+function access_input(array $b): array
+{
+    $role = (string) ($b['role'] ?? 'admin');
+    if (!isset(ACCESS_LEVELS[$role]) && $role !== 'custom') {
+        $role = 'admin';
+    }
+    $perms = $role === 'custom' ? array_values(array_intersect(ACCESS_PERMS, array_map('strval', (array) ($b['permissions'] ?? [])))) : [];
+    return [$role, $perms];
+}
+
+/** Project records: adding, removing or renaming needs "projects"; Google link fields need "connections". */
+function state_check_websites(array $me, $before, $value, array $deleted, bool $patch): void
+{
+    if (user_can($me, 'projects')) {
+        return;
+    }
+    $old = [];
+    foreach (state_is_id_list($before) ? $before : [] as $w) {
+        $old[(string) $w['id']] = $w;
+    }
+    if ($deleted) {
+        foreach ($deleted as $id) {
+            if (isset($old[(string) $id])) {
+                require_perm($me, 'projects');
+            }
+        }
+    }
+    $core = ['name', 'domain', 'timezone', 'brandTerms', 'status', 'trafficDeclineThreshold'];
+    $link = ['gscSiteUrl', 'gaPropertyId', 'googleAuthSource'];
+    foreach (is_array($value) && array_is_list($value) ? $value : [] as $w) {
+        if (!is_array($w) || !isset($w['id'])) {
+            continue;
+        }
+        $o = $old[(string) $w['id']] ?? null;
+        if ($o === null) {
+            require_perm($me, 'projects');
+        }
+        foreach ($core as $f) {
+            if (json_encode($o[$f] ?? null) !== json_encode($w[$f] ?? null)) {
+                require_perm($me, 'projects');
+            }
+        }
+        foreach ($link as $f) {
+            if (json_encode($o[$f] ?? null) !== json_encode($w[$f] ?? null)) {
+                require_perm($me, 'connections', 'projects');
+            }
+        }
+    }
 }
 
 function require_full_admin(): array
@@ -335,8 +449,8 @@ function state_route(string $r1, string $method): void
         json_out(['value' => state_filter($r1, state_read($r1), $scope, state_site_ids())]);
     }
     if ($method === 'PUT' || $method === 'POST') {
-        if (in_array($r1, STATE_ADMIN_KEYS, true) && !is_full_admin($me)) {
-            json_error(403, 'FORBIDDEN', 'Only administrators with access to all projects can change this setting.');
+        if (isset(STATE_KEY_PERMS[$r1])) {
+            require_perm($me, ...STATE_KEY_PERMS[$r1]);
         }
         $raw = state_collect_parts($r1, $me) ?? raw_body();
         if (strlen($raw) > 160 * 1024 * 1024) {
@@ -363,6 +477,9 @@ function state_route(string $r1, string $method): void
         $front = $patch && is_array($body['front'] ?? null) ? $body['front'] : [];
         $order = $patch && is_array($body['order'] ?? null) ? $body['order'] : [];
         unset($body, $raw);
+        if ($r1 === STATE_WEBSITES_KEY) {
+            state_check_websites($me, state_read($r1), $value, $deleted, (bool) $patch);
+        }
         $before = null;
         $stored = null;
         $size = 0;

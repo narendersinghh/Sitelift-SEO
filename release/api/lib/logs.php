@@ -680,8 +680,8 @@ function logs_route(string $r1, string $r2, string $method): void
     }
 
     // Everything below is for administrators with access to every project.
-    if (!is_full_admin($me)) {
-        json_error(403, 'FORBIDDEN', 'Only administrators with access to all projects can view logs.');
+    if (!user_can($me, 'logs') || user_scope($me) !== null) {
+        json_error(403, 'FORBIDDEN', 'Viewing activity and error logs needs the Logs permission and access to all projects.');
     }
 
     if ($r1 === 'settings') {
@@ -689,6 +689,9 @@ function logs_route(string $r1, string $r2, string $method): void
             json_out(['activityRetentionDays' => logs_config()['activityRetentionDays'], 'min' => LOGS_RETENTION_MIN, 'max' => LOGS_RETENTION_MAX]);
         }
         if ($method === 'POST') {
+            if (!is_full_admin($me)) {
+                json_error(403, 'FORBIDDEN', 'Only administrators can change how long logs are kept.');
+            }
             $d = body()['activityRetentionDays'] ?? null;
             if (!is_numeric($d) || (int) $d != $d || (int) $d < LOGS_RETENTION_MIN || (int) $d > LOGS_RETENTION_MAX) {
                 json_error(422, 'BAD_RETENTION', 'Activity log retention must be a whole number of days between ' . LOGS_RETENTION_MIN . ' and ' . LOGS_RETENTION_MAX . '.');
