@@ -25,7 +25,7 @@ Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), 
 Header always set Strict-Transport-Security "max-age=15552000" "expr=%{HTTPS} == 'on'"
 <FilesMatch "index\.html$">
 Header set Cache-Control "no-cache, must-revalidate"
-Header set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://api.anthropic.com https://api.openai.com https://generativelanguage.googleapis.com https://openrouter.ai; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'"
+Header set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://api.anthropic.com https://api.openai.com https://generativelanguage.googleapis.com https://openrouter.ai; frame-src 'self' https://trends.google.com; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'"
 # Keeps window.opener for the Google sign-in popup this page opens; isolates the app from other windows.
 Header set Cross-Origin-Opener-Policy "same-origin-allow-popups"
 </FilesMatch>
