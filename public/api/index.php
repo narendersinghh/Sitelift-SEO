@@ -17,6 +17,7 @@ require __DIR__ . '/lib/updater.php';
 require __DIR__ . '/lib/state.php';
 require __DIR__ . '/lib/cron_google.php';
 require __DIR__ . '/lib/cron.php';
+require __DIR__ . '/lib/sitescan.php';
 
 logs_install_php_handlers();
 
@@ -639,6 +640,13 @@ switch ($r0) {
     /* ------------------------------- Logs ------------------------------- */
     case 'logs':
         logs_route($r1, $r2, $method);
+        break;
+
+    /* --------------------------- Website scan --------------------------- */
+    case 'site-scan':
+        $me = require_user();
+        require_perm($me, 'projects');
+        sitescan_route($me);
         break;
 
     /* ------------------------------- SERP ------------------------------- */

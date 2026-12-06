@@ -11,8 +11,10 @@ import {
   Mail,
   CheckCircle2
 } from 'lucide-react';
-import { Website, WebsiteStatus } from '../types';
+import { BusinessProfile, Website, WebsiteStatus } from '../types';
 import { can } from '../services/permissions';
+import { BusinessProfileEditor } from './projects/BusinessProfileEditor';
+import { hasBusiness } from '../services/businessAi';
 import { storage } from '../services/storage';
 import { googleApi } from '../services/google';
 import { ALL_TIMEZONES } from '../data/geoConstants';
@@ -81,6 +83,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
   const [domain, setDomain] = useState('');
   const [timezone, setTimezone] = useState('Asia/Kolkata');
   const [brandTerms, setBrandTerms] = useState('');
+  const [business, setBusiness] = useState<BusinessProfile | undefined>(undefined);
   const [domainError, setDomainError] = useState('');
   const [nameError, setNameError] = useState('');
   const globalSettings = storage.getSettings();
@@ -120,6 +123,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
         timezone,
         trafficDeclineThreshold: 20, // default standard decline threshold
         brandTerms: brandArray.length > 0 ? brandArray : [name.toLowerCase().trim()],
+        ...(hasBusiness(business) ? { business } : {}),
         updatedAt: new Date().toISOString()
       };
       storage.saveWebsite(updated);
@@ -134,6 +138,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
         trafficDeclineThreshold: 20,
         brandTerms: brandArray.length > 0 ? brandArray : [name.toLowerCase().trim()],
         googleAuthSource: 'global',
+        ...(hasBusiness(business) ? { business } : {}),
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       };
@@ -147,6 +152,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
     setName('');
     setDomain('');
     setBrandTerms('');
+    setBusiness(undefined);
     onRefresh();
     if (createdId) onCreated?.(createdId);
   };
@@ -157,6 +163,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
     setDomain(site.domain);
     setTimezone(site.timezone || globalSettings.timezone || 'Asia/Kolkata');
     setBrandTerms((site.brandTerms || []).join(', '));
+    setBusiness(site.business);
     setDomainError('');
     setNameError('');
   };
@@ -203,6 +210,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
               setName('');
               setDomain('');
               setBrandTerms('');
+              setBusiness(undefined);
               setTimezone(globalSettings.timezone || 'Asia/Kolkata');
               setDomainError('');
               setNameError('');
@@ -232,6 +240,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
               setName('');
               setDomain('');
               setBrandTerms('');
+              setBusiness(undefined);
               setTimezone(globalSettings.timezone || 'Asia/Kolkata');
               setDomainError('');
               setNameError('');
@@ -431,7 +440,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
       {/* Add / Edit Modal */}
       {(showAddModal || editingSite) && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-2xl p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
             <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
               <Globe className="w-4 h-4 text-blue-600" />
               {editingSite ? 'Edit website' : 'Add a website'}
@@ -510,6 +519,8 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   Enter comma-separated brand terms. These will be evaluated as <strong>phrase match</strong> against search queries to distinguish brand traffic from non-brand discovery.
                 </span>
               </div>
+
+              <BusinessProfileEditor value={business} onChange={setBusiness} name={name} domain={normalizeDomainInput(domain).domain || ''} websiteId={editingSite?.id} />
 
               <div className="p-3.5 bg-blue-50/60 border border-blue-100 rounded-xl text-[11px] text-slate-600 leading-relaxed flex gap-2">
                 <Mail className="w-3.5 h-3.5 text-blue-600 shrink-0 mt-0.5" />

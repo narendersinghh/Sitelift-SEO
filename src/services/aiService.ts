@@ -1,4 +1,5 @@
 import { Website, Activity, DecliningPageItem, Keyword, Insight, MonthlyReport } from '../types';
+import { businessContext } from './businessAi';
 import { storage } from './storage';
 
 export interface AiTaskGenerationParams {
@@ -124,7 +125,7 @@ export class AiService {
     }));
 
     const prompt = `You are a Senior Technical SEO Strategist for ${website.name} (${website.domain}).
-Based on REAL verified data:
+${businessContext(website) ? businessContext(website) + '\nPlan activities that serve this business, its audience and its goals.\n' : ''}Based on REAL verified data:
 - Top Declining URLs: ${JSON.stringify(criticalPages)}
 - Tracked Keywords with SERP Drops: ${JSON.stringify(droppedKeywords)}
 - High Severity Insights: ${JSON.stringify(activeInsights)}
