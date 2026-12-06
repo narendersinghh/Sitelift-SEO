@@ -93,11 +93,11 @@ export const DesignActions: React.FC<{
           Selected: <strong className="text-slate-900">{design.name}</strong>
         </span>
         <span
-          className={`text-[9px] font-bold uppercase rounded-full px-1.5 py-0.5 whitespace-nowrap shrink-0 ${isCustom ? 'text-violet-700 bg-violet-50' : 'text-slate-600 bg-slate-100'}`}
+          className={`text-[10px] font-bold uppercase rounded-full px-1.5 py-0.5 whitespace-nowrap shrink-0 ${isCustom ? 'text-violet-700 bg-violet-50' : 'text-slate-600 bg-slate-100'}`}
         >
           {isCustom ? 'Custom' : 'Built-in'}
         </span>
-        {isCustom && !stored && <span className="text-[10px] text-amber-800 whitespace-nowrap shrink-0">Deleted; a copy is kept with this report</span>}
+        {isCustom && !stored && <span className="text-[11px] text-amber-800 whitespace-nowrap shrink-0">Deleted; a copy is kept with this report</span>}
       </div>
       {canManage ? (
         <>

@@ -77,7 +77,7 @@ export const Section: React.FC<{ icon: React.FC<{ className?: string }>; title: 
 
 export const Kpi: React.FC<{ label: string; value: React.ReactNode; source: SourceKind; sub?: React.ReactNode; pill?: React.ReactNode; title?: string }> = ({ label, value, source, sub, pill, title }) => (
   <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 min-w-0" title={title}>
-    <div className="flex items-start gap-1.5">
+    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
       <span className="text-xs uppercase font-bold text-slate-500 tracking-wider leading-tight pt-0.5 min-w-0">{label}</span>
       <SourceBadge kind={source} />
     </div>

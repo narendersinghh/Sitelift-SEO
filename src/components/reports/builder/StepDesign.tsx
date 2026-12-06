@@ -131,7 +131,7 @@ export const StepDesign: React.FC<{ draft: ReportDraft; customDesigns: ReportDes
                 <span className="min-w-0">
                   <span className={`block text-xs font-semibold ${on ? 'text-blue-700' : 'text-slate-800'}`}>
                     {t.label}
-                    {t.id === 'mix' && <span className="ml-1.5 text-[10px] font-bold uppercase text-slate-500">Default</span>}
+                    {t.id === 'mix' && <span className="ml-1.5 text-[11px] font-bold uppercase text-slate-500">Default</span>}
                   </span>
                   <span className="block text-[11px] text-slate-500">{t.description}</span>
                 </span>

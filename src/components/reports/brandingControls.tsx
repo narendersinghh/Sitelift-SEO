@@ -210,13 +210,13 @@ const LogoSwatch: React.FC<{ tone: SurfaceTone; colors: LogoSwatchColors; captio
         )}
         <span className={`absolute left-0 right-0 bottom-0 h-px ${dark ? '' : 'bg-current opacity-15'}`} aria-hidden="true" />
       </div>
-      <figcaption className="text-[10px] text-slate-500 mt-1 truncate">{caption}</figcaption>
+      <figcaption className="text-[11px] text-slate-500 mt-1 truncate">{caption}</figcaption>
     </figure>
   );
 };
 
 const pill = (tone: 'ok' | 'warn' | 'info') =>
-  `inline-flex items-center text-[10px] font-bold rounded-full px-2 py-0.5 border whitespace-nowrap shrink-0 ${
+  `inline-flex items-center text-[11px] font-bold rounded-full px-2 py-0.5 border whitespace-nowrap shrink-0 ${
     tone === 'ok' ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : tone === 'warn' ? 'text-amber-800 bg-amber-50 border-amber-200' : 'text-slate-600 bg-slate-50 border-slate-200'
   }`;
 
@@ -281,7 +281,7 @@ export const LogoField: React.FC<{
         {pickNow.src ? (
           <SwatchLogo logo={pickNow} icon={kind === 'icon' && !!safeLogoUrl(context.icon)} />
         ) : kind === 'icon' ? (
-          <span className="text-[10px] opacity-60">No logo</span>
+          <span className="text-[11px] opacity-60">No logo</span>
         ) : (
           <span className="text-xs font-extrabold truncate" style={{ fontFamily: '"Inter Tight", Inter, sans-serif' }}>
             {context.companyName?.trim() || 'Company name'}
@@ -438,7 +438,7 @@ export const ColorField: React.FC<{
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
         ) : (
-          <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400 shrink-0 w-12 text-center leading-tight">{inheritedLabel}</span>
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0 w-12 text-center leading-tight">{inheritedLabel}</span>
         )}
       </div>
     </div>
@@ -532,7 +532,7 @@ export const DesignPicker: React.FC<{
           </div>
           <div className="flex items-center gap-1 mt-1 min-w-0">
             <span className="text-[11px] font-bold text-slate-900 truncate">{d.name}</span>
-            {!d.builtIn && <span className="text-[9px] font-bold uppercase text-violet-700 bg-violet-50 rounded-full px-1.5 whitespace-nowrap shrink-0">Custom</span>}
+            {!d.builtIn && <span className="text-[10px] font-bold uppercase text-violet-700 bg-violet-50 rounded-full px-1.5 whitespace-nowrap shrink-0">Custom</span>}
           </div>
           {on && (
             <span className="absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-[#101ec5] text-white flex items-center justify-center shadow">
