@@ -16,10 +16,23 @@ foreach (array_keys(RESEARCH_MODULES) as $m) {
     }
 }
 require_once __DIR__ . '/pagespeed.php';
+require_once __DIR__ . '/targets.php';
+require_once __DIR__ . '/domaininfo.php';
 
-/** The website record for $siteId when $me may see it; stops with 404/403 otherwise. */
+/**
+ * The website record for $siteId when $me may see it; stops with 404/403 otherwise.
+ * Research websites (ids "ext-...", see targets.php) come back site-shaped with external = true.
+ */
 function module_site(array $me, string $siteId): array
 {
+    if (is_target_id($siteId)) {
+        $t = target_get($siteId);
+        if (!$t || !target_visible($me, $t)) {
+            json_error(404, 'NO_SITE', 'Website not found.');
+        }
+        target_touch($siteId);
+        return target_as_site($t);
+    }
     foreach ((array) (state_read(STATE_WEBSITES_KEY) ?? []) as $w) {
         if (is_array($w) && (string) ($w['id'] ?? '') === $siteId) {
             $scope = user_scope($me);

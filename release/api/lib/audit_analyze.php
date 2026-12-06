@@ -803,5 +803,5 @@ function audit_phase_analyze(array &$state, float $deadline): void
         'hreflangPages' => $hreflang['sets'], 'hreflangUnchecked' => $hreflang['unchecked'], 'images' => $imgStats, 'gscPages' => count($gscClicks),
         'avgTtfb' => ($tt = array_filter(array_map(fn($p) => $p['html'] && $p['st'] === 200 ? $p['ttfb'] : null, $P), fn($v) => $v !== null)) ? (int) round(array_sum($tt) / count($tt)) : null,
     ];
-    $state['phase'] = 'speed';
+    $state['phase'] = 'history';
 }

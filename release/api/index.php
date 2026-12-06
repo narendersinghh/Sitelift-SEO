@@ -677,6 +677,11 @@ switch ($r0) {
         module_route($r0, $r1, $r2, $r3, $method);
         break;
 
+    /* --------------- Research websites ("Any website" targets, see targets.php) --------------- */
+    case 'targets':
+        targets_route(require_user(), $r1, $method);
+        break;
+
     /* ------------------------- Google API key test ------------------------- */
     case 'pagespeed':
         $me = require_user();
