@@ -417,7 +417,7 @@ const totals = (clicks: number, impressions: number): ReportSearchTotals => ({
   ctr: impressions > 0 ? Number(((clicks / impressions) * 100).toFixed(2)) : null
 });
 const shortErr = (e: string) => (e.length > 160 ? e.slice(0, 157) + '...' : e);
-const AI_DIMENSION_LABELS: Record<string, string> = { page: 'by page', country: 'by country', device: 'by device', query: 'by query', other: 'totals', date: 'by date' };
+const AI_DIMENSION_LABELS: Record<string, string> = { page: 'by page', country: 'by country', device: 'by device', query: 'by query', appearance: 'by search appearance', other: 'totals', date: 'by date' };
 
 /** Snapshot of the AI & search visibility data for [from, to] vs [prevFrom, prevTo]. Never invents figures: missing data gets a note. */
 export function buildAiVisibility(siteId: string, from: string, to: string, prevFrom: string, prevTo: string): ReportAiVisibility {
@@ -427,6 +427,9 @@ export function buildAiVisibility(siteId: string, from: string, to: string, prev
 
   /* AI Overviews + AI Mode (imported from Search Console) */
   const ai = x?.aiOverview;
+  // Filters applied in Search Console before exporting (other than the date range), e.g. a country or a search appearance.
+  const aiFilters = (x?.aiOverviewFilters?.items || []).filter(f => f.name && f.value && !/date|datum|fecha|data|p[ée]riode/i.test(f.name));
+  const aiFilterNote = aiFilters.length ? ` Filtered in Search Console by ${aiFilters.map(f => `${f.name}: ${f.value}`).join('; ')}.` : '';
   let aiOverview: ReportAiVisibility['aiOverview'];
   if (!ai || !ai.rows?.length) {
     aiOverview = {
@@ -453,7 +456,7 @@ export function buildAiVisibility(siteId: string, from: string, to: string, prev
       coverTo,
       cur: c && c.rows > 0 ? totals(c.clicks, c.impressions) : null,
       prev: p && p.rows > 0 ? totals(p.clicks, p.impressions) : null,
-      note: c && c.rows > 0 ? src + partial : `The imported Generative AI report covers ${range}, which does not include this period. Import a newer export on the AI & Search Visibility page.`
+      note: c && c.rows > 0 ? src + partial + aiFilterNote : `The imported Generative AI report covers ${range}, which does not include this period. Import a newer export on the AI & Search Visibility page.`
     };
   } else {
     const c = aiOverviewTotals(ai);
@@ -464,7 +467,7 @@ export function buildAiVisibility(siteId: string, from: string, to: string, prev
       importedAt: ai.importedAt,
       cur: c ? totals(c.clicks, c.impressions) : null,
       prev: null,
-      note: `Totals of the imported Search Console export (${ai.fileName}, ${AI_DIMENSION_LABELS[ai.dimension] || ai.dimension}, ${ai.rows.length} rows, imported ${longDate(ai.importedAt)}). The file is not split by date, so it covers the date range chosen in Search Console when exporting, not necessarily this month. Import the Dates file to compare months.`
+      note: `Totals of the imported Search Console export (${ai.fileName}, ${AI_DIMENSION_LABELS[ai.dimension] || ai.dimension}, ${ai.rows.length} rows, imported ${longDate(ai.importedAt)}). The file is not split by date, so it covers the date range chosen in Search Console when exporting, not necessarily this month. Import the Dates file to compare months.${aiFilterNote}`
     };
   }
 

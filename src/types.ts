@@ -1185,6 +1185,32 @@ export interface GscAiImportRow {
   ctr: number; // percent, 0-100
 }
 
+/** Breakdowns in Search Console's Generative AI export (one CSV per dimension: Dates, Pages, Queries, Countries, Devices, Search appearance). */
+export type GscAiDimension = 'date' | 'page' | 'country' | 'device' | 'query' | 'appearance' | 'other';
+
+/** One imported dimension of the Generative AI report (one CSV file of the export). */
+export interface GscAiImport {
+  importedAt: string;
+  fileName: string;
+  dimension: GscAiDimension;
+  /** Rows, dates oldest first, other dimensions by clicks (capped at 5000). */
+  rows: GscAiImportRow[];
+  /** Data rows in the file before the cap, when more than were kept. */
+  totalRows?: number;
+}
+
+/** The Filters file of the export: the filters and date range that were applied in Search Console. */
+export interface GscAiImportFilters {
+  fileName: string;
+  /** Filter name and value as written in the file, e.g. { name: 'Date', value: 'Last 3 months' }. */
+  items: { name: string; value: string }[];
+  /** Date range when the file names exact dates (YYYY-MM-DD). */
+  from?: string;
+  to?: string;
+  /** Date filter as written (e.g. "Last 3 months"). */
+  dateLabel?: string;
+}
+
 export interface SearchExtras {
   websiteId: string;
   syncedAt?: string;
@@ -1200,12 +1226,14 @@ export interface SearchExtras {
   branded?: { eligible: boolean; branded: SearchDaily[]; nonBranded: SearchDaily[] };
   brandedError?: string;
   /** Search Console Generative AI report (AI Overviews + AI Mode), imported by the user from the Search Console UI. */
-  aiOverview?: {
-    importedAt: string;
-    fileName: string;
-    dimension: 'date' | 'page' | 'country' | 'device' | 'query' | 'other';
-    rows: GscAiImportRow[];
-  };
+  aiOverview?: GscAiImport;
+  /**
+   * The other dimensions of the same import (aiOverview holds the date series when the upload had one,
+   * otherwise the first dimension). Missing on data imported before multi-file imports existed.
+   */
+  aiOverviewDims?: Partial<Record<GscAiDimension, GscAiImport>>;
+  /** Filters file of the same import (filters and date range applied in Search Console), when it was uploaded. */
+  aiOverviewFilters?: GscAiImportFilters;
   /** Search Console rows for the tracked keywords split by country, device and page (28 days), for rank estimates. */
   rankSegments?: { startDate: string; endDate: string; fetchedAt: string; rows: RankSegmentRow[] };
   rankSegmentsError?: string;
