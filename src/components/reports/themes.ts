@@ -1,5 +1,6 @@
-import { CompanyProfile, ReportBranding, ReportDesign, ReportFont } from '../../types';
+import { CompanyProfile, ReportBranding, ReportDesign, ReportFont, ReportLogoSize, ReportLook, ReportTheme } from '../../types';
 import { safeLogoUrl } from './reportShared';
+import { normalizeReportLook } from '../../services/reportGenerator';
 
 /* ------------------------------------------------------------------ */
 /* Fonts                                                               */
@@ -61,11 +62,13 @@ export const isDarkHex = (hex: string) => contrast(hex, '#ffffff') >= contrast(h
 /** Text colour for a filled background. */
 export const readableOn = (bg: string) => (isDarkHex(bg) ? '#ffffff' : '#0b0b0f');
 /** `color` adjusted (towards white on dark backgrounds, black on light) until it reaches `min` contrast on `bg`. */
-export const inkOn = (color: string, bg: string, min = 4.5) => {
-  const target = isDarkHex(bg) ? '#ffffff' : '#000000';
-  for (let t = 0; t <= 1.0001; t += 0.05) {
-    const c = mixHex(color, target, t);
-    if (contrast(c, bg) >= min) return c;
+export const inkOn = (color: string, bg: string, min = 4.5) => inkOnAll(color, [bg], min);
+/** `color` adjusted until it reaches `min` contrast on every background in `bgs` (all on the same light / dark side). */
+export const inkOnAll = (color: string, bgs: string[], min = 4.5) => {
+  const target = isDarkHex(bgs[0]) ? '#ffffff' : '#000000';
+  for (let t = 0; t <= 1.0001; t += 0.04) {
+    const c = mixHex(color, target, Math.min(1, t));
+    if (bgs.every(b => contrast(c, b) >= min)) return c;
   }
   return target;
 };
@@ -75,50 +78,41 @@ export const inkOn = (color: string, bg: string, min = 4.5) => {
 /* ------------------------------------------------------------------ */
 const BRAND = { primary: '#101ec5', accent: '#f5d708', ink: '#0b0b0f' };
 
+/**
+ * Built-in designs. The ids are kept from earlier versions (saved reports and custom designs refer to them);
+ * 'classic' is shown as "Corporate". The theme (mix, light, dark) is chosen separately (ReportLook).
+ */
 export const BUILT_IN_DESIGNS: ReportDesign[] = [
   {
     id: 'classic',
-    name: 'Classic',
-    description: 'Clean and familiar: a colour band across the cover, outlined cards and numbered sections.',
-    defaults: { headingFont: 'inter-tight', bodyFont: 'inter', primaryColor: BRAND.primary, accentColor: BRAND.accent, backgroundColor: '#ffffff', surfaceColor: '#f5f6fa', textColor: BRAND.ink },
+    name: 'Corporate',
+    description: 'Consulting-deck style: a cover with a brand band, numbered section titles, outlined cards and hairline tables.',
+    defaults: { headingFont: 'inter-tight', bodyFont: 'inter', primaryColor: BRAND.primary, accentColor: BRAND.accent, backgroundColor: '#ffffff', surfaceColor: '#f4f6fa', textColor: '#151821' },
     coverLayout: 'band',
     cardStyle: 'outline',
     tableStyle: 'lines',
     headingStyle: 'numbered',
-    radius: 10,
+    radius: 8,
     density: 'comfortable',
     builtIn: true
   },
   {
     id: 'modern',
     name: 'Modern',
-    description: 'Big type, a split cover with a colour panel, soft shadows and zebra tables.',
-    defaults: { headingFont: 'poppins', bodyFont: 'inter', primaryColor: BRAND.primary, accentColor: BRAND.accent, backgroundColor: '#ffffff', surfaceColor: '#f2f4f9', textColor: '#101114' },
+    description: 'Dashboard style: a split cover with a brand panel, soft rounded cards, pill labels and zebra tables.',
+    defaults: { headingFont: 'poppins', bodyFont: 'inter', primaryColor: BRAND.primary, accentColor: BRAND.accent, backgroundColor: '#ffffff', surfaceColor: '#f3f5fb', textColor: '#14161f' },
     coverLayout: 'split',
     cardStyle: 'shadow',
     tableStyle: 'zebra',
     headingStyle: 'bar',
     radius: 16,
-    density: 'spacious',
-    builtIn: true
-  },
-  {
-    id: 'minimal',
-    name: 'Minimal',
-    description: 'Lots of white space, thin lines and quiet colour. Lets the numbers speak.',
-    defaults: { headingFont: 'inter-tight', bodyFont: 'inter', primaryColor: BRAND.primary, accentColor: BRAND.accent, backgroundColor: '#ffffff', surfaceColor: '#fafafa', textColor: '#16171a' },
-    coverLayout: 'minimal',
-    cardStyle: 'flat',
-    tableStyle: 'minimal',
-    headingStyle: 'caps',
-    radius: 2,
-    density: 'spacious',
+    density: 'comfortable',
     builtIn: true
   },
   {
     id: 'bold',
     name: 'Bold',
-    description: 'Strong colour blocks: a full-colour cover, filled metric cards and boxed tables.',
+    description: 'Brand colour first: a full-colour cover, filled metric cards and tables with a colour header row.',
     defaults: { headingFont: 'montserrat', bodyFont: 'inter', primaryColor: BRAND.primary, accentColor: BRAND.accent, backgroundColor: '#ffffff', surfaceColor: '#eef0fb', textColor: BRAND.ink },
     coverLayout: 'full-bleed',
     cardStyle: 'filled',
@@ -129,33 +123,47 @@ export const BUILT_IN_DESIGNS: ReportDesign[] = [
     builtIn: true
   },
   {
-    id: 'executive-dark',
-    name: 'Executive dark',
-    description: 'Dark background with light text and bright highlights, for a premium look on screen and in print.',
-    defaults: { headingFont: 'inter-tight', bodyFont: 'inter', primaryColor: '#5865ff', accentColor: BRAND.accent, backgroundColor: '#0c0e1a', surfaceColor: '#161a2e', textColor: '#e9ebf5' },
-    coverLayout: 'full-bleed',
-    cardStyle: 'outline',
-    tableStyle: 'zebra',
-    headingStyle: 'underline',
-    radius: 12,
-    density: 'comfortable',
-    dark: true,
-    builtIn: true
-  },
-  {
     id: 'editorial',
     name: 'Editorial',
-    description: 'Magazine style: a centred cover, serif headlines and elegant underlined sections.',
+    description: 'Magazine style: a centred cover, serif headlines, warm paper and fine rules.',
     defaults: { headingFont: 'playfair', bodyFont: 'lato', primaryColor: BRAND.primary, accentColor: BRAND.accent, backgroundColor: '#fffdf8', surfaceColor: '#f6f2e9', textColor: '#1b1a17' },
     coverLayout: 'centered',
     cardStyle: 'flat',
     tableStyle: 'lines',
     headingStyle: 'underline',
-    radius: 6,
+    radius: 4,
     density: 'comfortable',
+    builtIn: true
+  },
+  {
+    id: 'minimal',
+    name: 'Minimal',
+    description: 'Swiss style: generous white space, small capitals, thin lines and quiet colour. Lets the numbers speak.',
+    defaults: { headingFont: 'inter-tight', bodyFont: 'inter', primaryColor: BRAND.primary, accentColor: BRAND.accent, backgroundColor: '#ffffff', surfaceColor: '#f7f7f8', textColor: '#16171a' },
+    coverLayout: 'minimal',
+    cardStyle: 'flat',
+    tableStyle: 'minimal',
+    headingStyle: 'caps',
+    radius: 0,
+    density: 'spacious',
     builtIn: true
   }
 ];
+
+/** Built-in designs that were removed, and the design that now draws them (their old look comes back with the Dark theme). */
+export const LEGACY_DESIGN_IDS: Record<string, { id: string; theme: ReportTheme }> = {
+  'executive-dark': { id: 'classic', theme: 'dark' }
+};
+const builtInById = (id?: string) => BUILT_IN_DESIGNS.find(d => d.id === id) || (id && LEGACY_DESIGN_IDS[id] ? BUILT_IN_DESIGNS.find(d => d.id === LEGACY_DESIGN_IDS[id].id) : undefined);
+
+/** Dark page colour of each built-in design (from the brand colour), used by the Mix and Dark themes. */
+const DARK_BASE: Record<string, (primary: string) => string> = {
+  classic: p => mixHex(p, '#070b18', 0.88),
+  modern: p => mixHex(p, '#0c0e16', 0.9),
+  bold: p => (isDarkHex(p) && luminance(p) < 0.08 ? mixHex(p, '#04050b', 0.7) : mixHex(p, '#06070d', 0.86)),
+  editorial: () => '#1b1915',
+  minimal: () => '#111214'
+};
 
 const LAYOUTS: ReportDesign['coverLayout'][] = ['band', 'split', 'full-bleed', 'minimal', 'centered'];
 const CARDS: ReportDesign['cardStyle'][] = ['outline', 'shadow', 'filled', 'flat'];
@@ -165,20 +173,14 @@ const DENSITIES: ReportDesign['density'][] = ['compact', 'comfortable', 'spaciou
 const pick = <T,>(v: unknown, list: T[], fb: T): T => (list.includes(v as T) ? (v as T) : fb);
 
 /**
- * The built-in design closest to a custom one: the design it was based on, else the first built-in with the
- * same cover layout and light / dark page, else the same cover layout, else Classic.
+ * The built-in design closest to a custom one: the design it was based on (removed designs map to their
+ * replacement), else the first built-in with the same cover layout, else Corporate ('classic').
  */
 export const closestBuiltInDesign = (d?: Partial<ReportDesign> | null): ReportDesign => {
   if (!d || typeof d !== 'object') return BUILT_IN_DESIGNS[0];
-  const based = BUILT_IN_DESIGNS.find(b => b.id === d.basedOn);
+  const based = builtInById(typeof d.basedOn === 'string' ? d.basedOn : undefined) || (typeof d.id === 'string' && LEGACY_DESIGN_IDS[d.id] ? builtInById(d.id) : undefined);
   if (based) return based;
-  const dark = !!d.dark || (isHex(d.defaults?.backgroundColor) && isDarkHex(d.defaults!.backgroundColor));
-  return (
-    BUILT_IN_DESIGNS.find(b => b.coverLayout === d.coverLayout && !!b.dark === dark) ||
-    BUILT_IN_DESIGNS.find(b => b.coverLayout === d.coverLayout) ||
-    BUILT_IN_DESIGNS.find(b => !!b.dark === dark) ||
-    BUILT_IN_DESIGNS[0]
-  );
+  return BUILT_IN_DESIGNS.find(b => b.coverLayout === d.coverLayout) || BUILT_IN_DESIGNS[0];
 };
 
 /** A custom design with every field valid (missing or unknown values come from the closest built-in design). */
@@ -193,6 +195,7 @@ export const sanitizeDesign = (raw: unknown): ReportDesign | null => {
   if (isFont(def.bodyFont)) defaults.bodyFont = def.bodyFont;
   for (const k of COLOR_KEYS) if (isHex(def[k])) defaults[k] = (def[k] as string).trim();
   const radius = Number(d.radius);
+  const look = d.look && typeof d.look === 'object' ? normalizeReportLook(d.look) : null;
   return {
     id: d.id,
     name: typeof d.name === 'string' && d.name.trim() ? d.name.trim().slice(0, 60) : 'Custom design',
@@ -205,28 +208,30 @@ export const sanitizeDesign = (raw: unknown): ReportDesign | null => {
     radius: Number.isFinite(radius) ? Math.max(0, Math.min(28, Math.round(radius))) : base.radius,
     density: pick(d.density, DENSITIES, base.density),
     ...(isDarkHex(defaults.backgroundColor) ? { dark: true } : {}),
-    ...(typeof d.basedOn === 'string' && d.basedOn ? { basedOn: d.basedOn } : {}),
+    basedOn: base.id,
     ...(typeof d.createdAt === 'string' && d.createdAt ? { createdAt: d.createdAt } : {}),
+    ...(look && Object.keys(look).length ? { look } : {}),
     builtIn: false
   };
 };
 
-/** Saved custom designs, checked and completed, oldest first (built-in ids are left out). */
+/** Saved custom designs, checked and completed, oldest first (built-in and removed built-in ids are left out). */
 export const customDesignList = (list: unknown): ReportDesign[] =>
   (Array.isArray(list) ? list : [])
     .map(sanitizeDesign)
-    .filter((d): d is ReportDesign => !!d && !BUILT_IN_DESIGNS.some(b => b.id === d.id))
+    .filter((d): d is ReportDesign => !!d && !builtInById(d.id))
     .map((d, i) => ({ d, i }))
     .sort((a, b) => (a.d.createdAt || '').localeCompare(b.d.createdAt || '') || a.i - b.i)
     .map(x => x.d);
 
 /**
- * Design by id from the built-in list plus any custom designs. A custom design that was deleted is drawn
- * from `saved` (the copy kept in the report config) when its id matches, else with the closest built-in
- * design; unknown ids give 'classic'. Never throws.
+ * Design by id from the built-in list plus any custom designs. Removed built-in ids ('executive-dark') draw
+ * with their replacement; a custom design that was deleted is drawn from `saved` (the copy kept in the report
+ * config) when its id matches, else with the closest built-in design; unknown ids give Corporate ('classic').
+ * Never throws.
  */
 export const resolveDesign = (id?: string, custom?: ReportDesign[], saved?: ReportDesign | null): ReportDesign => {
-  const builtIn = BUILT_IN_DESIGNS.find(d => d.id === id);
+  const builtIn = builtInById(id);
   if (builtIn) return builtIn;
   const own = Array.isArray(custom) ? custom.find(d => d && d.id === id) : undefined;
   const clean = sanitizeDesign(own) || (saved && saved.id === id ? sanitizeDesign(saved) : null);
@@ -238,13 +243,15 @@ export const resolveDesign = (id?: string, custom?: ReportDesign[], saved?: Repo
 export const newDesignId = () => `custom-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 /**
- * A custom design from a design and the branding shown with it (fonts and colours; logos are not part of a design).
+ * A custom design from a design and the branding shown with it (fonts and colours; logos are not part of a design),
+ * plus the look (theme, header / footer, logo and text size) when given.
  * `basedOn` keeps the closest built-in design, used if the custom design is ever deleted.
  */
-export const designFrom = (design: ReportDesign, branding: ReportBranding, name: string, id = newDesignId()): ReportDesign => {
+export const designFrom = (design: ReportDesign, branding: ReportBranding, name: string, id = newDesignId(), look?: ReportLook | null): ReportDesign => {
   const base = design.builtIn ? design : closestBuiltInDesign(design);
   const defaults = { ...design.defaults, headingFont: branding.headingFont, bodyFont: branding.bodyFont };
   for (const k of COLOR_KEYS) if (isHex(branding[k])) defaults[k] = branding[k];
+  const l = look ? normalizeReportLook(look) : null;
   return {
     id,
     name: name.trim().slice(0, 60) || 'Custom design',
@@ -259,9 +266,55 @@ export const designFrom = (design: ReportDesign, branding: ReportBranding, name:
     ...(isDarkHex(defaults.backgroundColor) ? { dark: true } : {}),
     basedOn: base.id,
     createdAt: new Date().toISOString(),
+    ...(l && Object.keys(l).length ? { look: l } : {}),
     builtIn: false
   };
 };
+
+/* ------------------------------------------------------------------ */
+/* Look: theme, header / footer, logo size, text size                  */
+/* ------------------------------------------------------------------ */
+export const REPORT_THEMES: { id: ReportTheme; label: string; description: string }[] = [
+  { id: 'mix', label: 'Mix', description: 'Cover, introduction, summary and closing pages dark; content pages light.' },
+  { id: 'light', label: 'Light', description: 'Every page light. Easy on printers.' },
+  { id: 'dark', label: 'Dark', description: 'Every page dark, for screens and presentations.' }
+];
+/** Logo heights in px: cover and closing page, and the running page header. */
+export const LOGO_SIZES: Record<ReportLogoSize, { label: string; cover: number; header: number }> = {
+  s: { label: 'S', cover: 28, header: 16 },
+  m: { label: 'M', cover: 40, header: 20 },
+  l: { label: 'L', cover: 56, header: 26 },
+  xl: { label: 'XL', cover: 72, header: 32 }
+};
+export const FONT_SCALES = [90, 95, 100, 105, 110, 115, 120, 125];
+export type ResolvedLook = Required<ReportLook>;
+export const DEFAULT_LOOK: ResolvedLook = { theme: 'mix', showHeader: true, showFooter: true, logoSize: 'm', fontScale: 100 };
+
+/**
+ * Theme for a report saved before themes existed: what it looked like then. Dark when it used the removed
+ * Executive dark design or its page colour is dark, light otherwise.
+ */
+export const legacyTheme = (requestedId: string | undefined, branding: Pick<ReportBranding, 'backgroundColor'>): ReportTheme => {
+  const mapped = requestedId ? LEGACY_DESIGN_IDS[requestedId]?.theme : undefined;
+  if (mapped) return mapped;
+  return isHex(branding.backgroundColor) && isDarkHex(branding.backgroundColor) ? 'dark' : 'light';
+};
+
+/**
+ * Effective look. Precedence (later wins): defaults < the custom design's saved look < the report's own look.
+ * A report without a theme keeps its look from before themes (`legacy`).
+ */
+export const resolveLook = (reportLook: ReportLook | undefined, design: ReportDesign, legacy: ReportTheme): ResolvedLook => {
+  const d = design.look ? normalizeReportLook(design.look) : {};
+  const r = reportLook ? normalizeReportLook(reportLook) : {};
+  return { ...DEFAULT_LOOK, theme: legacy, ...d, ...r };
+};
+
+/** Tone of every page kind for a theme. Mix: cover, introduction, summary (highlight) and closing pages dark. */
+export type PageKind = 'cover' | 'overview' | 'section' | 'highlight' | 'end';
+export const pageTone = (theme: ReportTheme, kind: PageKind): SurfaceTone => (theme === 'dark' ? 'dark' : theme === 'light' ? 'light' : kind === 'section' ? 'light' : 'dark');
+/** Sections drawn as highlight pages (dark in the Mix theme). */
+export const HIGHLIGHT_SECTIONS = ['summary'];
 
 /* ------------------------------------------------------------------ */
 /* Branding                                                            */
@@ -300,12 +353,14 @@ export const resolveBranding = (design: ReportDesign, company: CompanyProfile, o
 };
 
 /* ------------------------------------------------------------------ */
-/* Palette derived from design + branding                              */
+/* Palettes (one light, one dark) derived from design + branding       */
 /* ------------------------------------------------------------------ */
 export interface ReportPalette {
   dark: boolean;
   bg: string;
   surface: string;
+  /** a second, stronger surface (table header rows, tracks) */
+  surface2: string;
   text: string;
   heading: string;
   muted: string;
@@ -315,11 +370,14 @@ export interface ReportPalette {
   primary: string;
   onPrimary: string;
   primaryDark: boolean;
-  /** primary adjusted for text / lines on the page background */
+  /** primary adjusted for text on the page and its surfaces (AA) */
   primaryInk: string;
+  /** primary adjusted for lines, bars and chart marks on the page (3:1) */
+  primaryFill: string;
   primarySoft: string;
   accent: string;
   onAccent: string;
+  /** accent adjusted for lines and large marks on the page (3:1) */
   accentInk: string;
   accentSoft: string;
   good: string;
@@ -330,50 +388,88 @@ export interface ReportPalette {
   warnBg: string;
   warnBorder: string;
   warnText: string;
-  /** screen background behind the paper cards */
+  /** previous-period line in charts */
+  chartPrev: string;
+  /** screen background behind the paper pages */
   backdrop: string;
 }
 
-export const reportPalette = (design: ReportDesign, b: ReportBranding): ReportPalette => {
-  const bg = isHex(b.backgroundColor) ? b.backgroundColor : '#ffffff';
-  const text = isHex(b.textColor) ? b.textColor : BRAND.ink;
-  const primary = isHex(b.primaryColor) ? b.primaryColor : BRAND.primary;
-  const accent = isHex(b.accentColor) ? b.accentColor : BRAND.accent;
-  const dark = isDarkHex(bg);
-  // keep surfaces visibly different from the page but on the same side of light / dark
-  const surface0 = isHex(b.surfaceColor) ? b.surfaceColor : mixHex(bg, text, 0.04);
-  const surface = isDarkHex(surface0) === dark ? surface0 : mixHex(bg, text, 0.05);
-  const good = dark ? '#34d399' : '#047857';
-  const bad = dark ? '#fb7185' : '#be123c';
+const tonePalette = (dark: boolean, bg: string, surface0: string | undefined, text0: string | undefined, primary: string, accent: string, backdropTint: string): ReportPalette => {
+  const fallbackText = dark ? '#eceef5' : '#151821';
+  const text = text0 && isHex(text0) && isDarkHex(text0) !== dark && contrast(text0, bg) >= 7 ? text0 : fallbackText;
+  const surface = surface0 && isHex(surface0) && isDarkHex(surface0) === dark && surface0.toLowerCase() !== bg.toLowerCase() && contrast(surface0, bg) < 1.35 ? surface0 : mixHex(bg, text, dark ? 0.065 : 0.035);
+  const surface2 = mixHex(bg, text, dark ? 0.12 : 0.07);
+  const heading = dark ? mixHex(text, '#ffffff', 0.55) : mixHex(text, '#000000', 0.25);
+  const primarySoft = mixHex(primary, bg, dark ? 0.78 : 0.9);
+  const accentSoft = mixHex(accent, bg, dark ? 0.9 : 0.82);
+  const goodBase = dark ? '#4ade80' : '#047857';
+  const badBase = dark ? '#fb7185' : '#be123c';
+  const goodSoft = mixHex(goodBase, bg, dark ? 0.84 : 0.9);
+  const badSoft = mixHex(badBase, bg, dark ? 0.84 : 0.9);
+  const warnBg = dark ? mixHex('#f59e0b', bg, 0.84) : '#fff8e6';
   return {
     dark,
     bg,
     surface,
-    text: contrast(text, bg) >= 4.5 ? text : readableOn(bg),
-    heading: contrast(text, bg) >= 4.5 ? (dark ? mixHex(text, '#ffffff', 0.5) : mixHex(text, '#000000', 0.3)) : readableOn(bg),
-    muted: inkOn(mixHex(text, bg, 0.4), bg, 4.6),
+    surface2,
+    text: inkOnAll(text, [bg, surface, surface2], 7),
+    heading: inkOnAll(heading, [bg, surface, surface2], 7),
+    muted: inkOnAll(mixHex(text, bg, 0.36), [bg, surface, surface2, primarySoft], 4.6),
     faint: mixHex(text, bg, 0.62),
-    border: mixHex(text, bg, dark ? 0.8 : 0.86),
-    hair: mixHex(text, bg, dark ? 0.88 : 0.93),
+    border: mixHex(text, bg, dark ? 0.78 : 0.84),
+    hair: mixHex(text, bg, dark ? 0.87 : 0.92),
     primary,
     onPrimary: readableOn(primary),
     primaryDark: isDarkHex(primary),
-    primaryInk: inkOn(primary, bg, 4.5),
-    primarySoft: mixHex(primary, bg, dark ? 0.8 : 0.91),
+    primaryInk: inkOnAll(primary, [bg, surface, surface2, primarySoft], 4.6),
+    primaryFill: inkOnAll(primary, [bg, surface], 3),
+    primarySoft,
     accent,
     onAccent: readableOn(accent),
-    accentInk: inkOn(accent, bg, 3),
-    accentSoft: mixHex(accent, bg, dark ? 0.8 : 0.8),
-    good,
-    bad,
-    flat: mixHex(text, bg, 0.45),
-    goodSoft: mixHex(good, bg, dark ? 0.82 : 0.9),
-    badSoft: mixHex(bad, bg, dark ? 0.82 : 0.9),
-    warnBg: dark ? mixHex('#f59e0b', bg, 0.85) : '#fffbeb',
-    warnBorder: dark ? mixHex('#f59e0b', bg, 0.6) : '#fde68a',
-    warnText: dark ? '#fcd34d' : '#92400e',
-    backdrop: dark ? mixHex(bg, '#000000', 0.35) : mixHex(bg, design.id === 'editorial' ? '#8a7a5a' : '#5a6a8a', 0.1)
+    accentInk: inkOnAll(accent, [bg], 3),
+    accentSoft,
+    good: inkOnAll(goodBase, [bg, surface, goodSoft], 4.6),
+    bad: inkOnAll(badBase, [bg, surface, badSoft], 4.6),
+    flat: inkOnAll(mixHex(text, bg, 0.4), [bg, surface], 4.6),
+    goodSoft,
+    badSoft,
+    warnBg,
+    warnBorder: dark ? mixHex('#f59e0b', bg, 0.55) : '#f6d78b',
+    warnText: inkOnAll(dark ? '#fcd34d' : '#8a3c04', [warnBg, bg], 4.6),
+    chartPrev: mixHex(text, bg, dark ? 0.5 : 0.55),
+    backdrop: dark ? mixHex(bg, '#000000', 0.4) : mixHex(bg, backdropTint, 0.1)
   };
+};
+
+export interface ReportPalettes {
+  light: ReportPalette;
+  dark: ReportPalette;
+}
+
+/**
+ * The light and the dark palette of a design with its branding. Light pages use the branding's page, card and
+ * text colours when they are light (else white with near-black text); dark pages use them when they are dark
+ * (else the design's dark colour, made from the brand colour). Text colours always reach WCAG AA on their pages.
+ */
+export const reportPalettes = (design: ReportDesign, b: ReportBranding): ReportPalettes => {
+  const primary = isHex(b.primaryColor) ? b.primaryColor : BRAND.primary;
+  const accent = isHex(b.accentColor) ? b.accentColor : BRAND.accent;
+  const bg = isHex(b.backgroundColor) ? b.backgroundColor : '#ffffff';
+  const bgDark = isDarkHex(bg);
+  const base = design.builtIn ? design : closestBuiltInDesign(design);
+  const darkBg = bgDark ? bg : (DARK_BASE[base.id] || DARK_BASE.classic)(primary);
+  const lightBg = bgDark ? '#ffffff' : bg;
+  const tint = base.id === 'editorial' ? '#8a7a5a' : '#5a6a8a';
+  return {
+    light: tonePalette(false, lightBg, bgDark ? undefined : b.surfaceColor, bgDark ? undefined : b.textColor, primary, accent, tint),
+    dark: tonePalette(true, darkBg, bgDark ? b.surfaceColor : undefined, bgDark ? b.textColor : undefined, primary, accent, tint)
+  };
+};
+
+/** The palette of the design's own page colour (light, or dark for a dark page colour). */
+export const reportPalette = (design: ReportDesign, b: ReportBranding): ReportPalette => {
+  const p = reportPalettes(design, b);
+  return isHex(b.backgroundColor) && isDarkHex(b.backgroundColor) ? p.dark : p.light;
 };
 
 /* ------------------------------------------------------------------ */
@@ -410,80 +506,75 @@ export const logoOnSurface = (b: Partial<Pick<ReportBranding, 'logoUrl' | 'logoD
 export const logoForBackground = (b: Partial<Pick<ReportBranding, 'logoUrl' | 'logoDarkUrl' | 'logoIconUrl'>>, bg: SurfaceTone, size: 'full' | 'icon' = 'full'): string =>
   logoOnSurface(b, bg, size).src;
 
-/** Colour behind the cover logo for a cover layout (kept in step with the cover CSS in reportHtml). */
-export const coverLogoSurface = (layout: ReportDesign['coverLayout'], p: ReportPalette): string => {
-  switch (layout) {
-    case 'band':
-    case 'split':
-      return p.primary;
-    case 'full-bleed':
-      return p.dark ? coverDarkStart(p) : p.primary;
-    case 'centered':
-      return mixHex(p.primarySoft, p.bg, 0.5);
-    default:
-      return p.bg;
-  }
-};
-/** Top-left colour of the full-bleed cover gradient on dark designs. */
-export const coverDarkStart = (p: ReportPalette) => mixHex(p.primary, p.bg, 0.45);
+/**
+ * Colour behind the cover logo. The logo always sits on the cover's page colour: the dark palette's for the Mix
+ * and Dark themes, the light one's for Light. (`layout` is kept for callers of the earlier API.)
+ */
+export const coverLogoSurface = (_layout: ReportDesign['coverLayout'], p: ReportPalette): string => p.bg;
 
 /* ------------------------------------------------------------------ */
 /* Picker thumbnail                                                    */
 /* ------------------------------------------------------------------ */
-/** A small (160 x 110) SVG suggesting the cover and the cards of a design, for design pickers. */
-export const designPreviewSvg = (design: ReportDesign, branding: ReportBranding): string => {
-  const p = reportPalette(design, branding);
+/** A small (160 x 110) SVG suggesting the cover and a content page of a design in a theme, for design pickers. */
+export const designPreviewSvg = (design: ReportDesign, branding: ReportBranding, theme: ReportTheme = 'mix'): string => {
+  const pals = reportPalettes(design, branding);
+  const cv = pageTone(theme, 'cover') === 'dark' ? pals.dark : pals.light;
+  const pg = pageTone(theme, 'section') === 'dark' ? pals.dark : pals.light;
   const r = Math.min(design.radius, 8) / 2;
   const fontH = (isFont(branding.headingFont) ? REPORT_FONTS[branding.headingFont] : REPORT_FONTS.inter).css.replace(/"/g, "'");
   const line = (x: number, y: number, w: number, c: string, h = 3) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="${c}"/>`;
   const title = (x: number, y: number, c: string, anchor = 'start', size = 11) =>
     `<text x="${x}" y="${y}" font-family="${fontH}" font-size="${size}" font-weight="700" fill="${c}" text-anchor="${anchor}">Aa</text>`;
-  let cover = '';
+  const H = 62;
+  let cover = `<rect x="0" y="0" width="160" height="${H}" fill="${cv.bg}"/>`;
   switch (design.coverLayout) {
     case 'band':
-      cover = `<rect x="0" y="0" width="160" height="40" fill="${p.primary}"/><rect x="0" y="40" width="160" height="3" fill="${p.accent}"/>${title(10, 30, p.onPrimary)}${line(10, 10, 22, p.onPrimary)}${line(118, 9, 32, p.onPrimary, 5)}${line(10, 50, 60, p.heading)}${line(10, 57, 38, p.muted)}`;
+      cover += `${line(10, 9, 20, cv.heading)}<rect x="122" y="7" width="28" height="7" rx="3.5" fill="${cv.accent}"/>${title(10, 36, cv.heading, 'start', 14)}${line(10, 41, 44, cv.muted, 2)}<rect x="0" y="${H - 12}" width="160" height="12" fill="${cv.primary}"/>${line(10, H - 7.5, 26, cv.onPrimary, 2)}${line(44, H - 7.5, 26, cv.onPrimary, 2)}`;
       break;
     case 'split':
-      cover = `<rect x="0" y="0" width="58" height="64" fill="${p.primary}"/><rect x="10" y="44" width="16" height="4" fill="${p.accent}"/>${line(10, 10, 20, p.onPrimary)}${title(68, 30, p.heading, 'start', 13)}${line(68, 38, 70, p.muted)}${line(68, 45, 48, p.muted)}`;
+      cover += `<rect x="0" y="0" width="54" height="${H}" fill="${cv.primary}"/><rect x="9" y="${H - 14}" width="16" height="4" rx="2" fill="${cv.accent}"/>${line(9, 10, 26, cv.onPrimary, 5)}${line(64, 10, 20, cv.heading)}${title(64, 34, cv.heading, 'start', 13)}${line(64, 42, 70, cv.muted, 2)}${line(64, 48, 48, cv.muted, 2)}`;
       break;
-    case 'full-bleed':
-      cover = `<rect x="0" y="0" width="160" height="64" fill="${p.primary}"/><circle cx="148" cy="58" r="26" fill="${p.accent}"/><circle cx="148" cy="58" r="38" fill="none" stroke="${p.onPrimary}" stroke-opacity=".25"/>${line(10, 10, 22, p.onPrimary)}${title(10, 40, p.onPrimary, 'start', 15)}${line(10, 48, 54, p.onPrimary)}`;
+    case 'full-bleed': {
+      const bg = pageTone(theme, 'cover') === 'dark' && cv.primaryDark ? cv.primary : cv.bg;
+      const ink = bg === cv.bg ? cv.heading : cv.onPrimary;
+      cover += `<rect x="0" y="0" width="160" height="${H}" fill="${bg}"/><circle cx="146" cy="56" r="30" fill="${cv.accent}"/><circle cx="146" cy="56" r="42" fill="none" stroke="${ink}" stroke-opacity=".25"/>${line(10, 9, 22, ink)}${title(10, 38, ink, 'start', 16)}${line(10, 46, 54, ink, 2)}`;
       break;
+    }
     case 'minimal':
-      cover = `<rect x="10" y="10" width="140" height="0.8" fill="${p.border}"/><rect x="10" y="16" width="6" height="6" fill="${p.accent}"/>${title(10, 42, p.heading, 'start', 15)}${line(10, 49, 50, p.muted, 2)}<rect x="10" y="58" width="140" height="0.8" fill="${p.border}"/>`;
+      cover += `<rect x="10" y="12" width="140" height="0.8" fill="${cv.border}"/>${line(10, 6, 18, cv.heading, 2)}<rect x="10" y="20" width="6" height="6" fill="${cv.accent}"/>${title(10, 42, cv.heading, 'start', 16)}${line(10, 48, 50, cv.muted, 2)}<rect x="10" y="${H - 6}" width="140" height="0.8" fill="${cv.border}"/>`;
       break;
     case 'centered':
     default:
-      cover = `${line(68, 9, 24, p.primaryInk)}${title(80, 36, p.heading, 'middle', 15)}<rect x="62" y="42" width="36" height="1" fill="${p.primaryInk}"/><rect x="78" y="40" width="4" height="4" transform="rotate(45 80 42)" fill="${p.accent}"/>${line(52, 50, 56, p.muted, 2)}`;
+      cover += `${line(68, 9, 24, cv.primaryInk)}${title(80, 36, cv.heading, 'middle', 15)}<rect x="62" y="42" width="36" height="1" fill="${cv.primaryInk}"/><rect x="78" y="40" width="4" height="4" transform="rotate(45 80 42)" fill="${cv.accent}"/>${line(52, 50, 56, cv.muted, 2)}`;
   }
+  const y = H + 7;
   const head = (() => {
-    const y = 72;
     switch (design.headingStyle) {
       case 'bar':
-        return `<rect x="10" y="${y}" width="3" height="8" fill="${p.primary}"/>${line(17, y + 2.5, 44, p.heading)}`;
+        return `<rect x="10" y="${y}" width="3" height="9" fill="${pg.primaryFill}"/>${line(17, y + 3, 44, pg.heading)}`;
       case 'numbered':
-        return `<rect x="10" y="${y}" width="9" height="9" rx="2" fill="${p.primary}"/>${line(23, y + 3, 44, p.heading)}`;
+        return `<rect x="10" y="${y}" width="10" height="10" rx="2" fill="${pg.primary}"/>${line(24, y + 3.5, 44, pg.heading)}`;
       case 'underline':
-        return `${line(10, y + 1, 48, p.heading)}<rect x="10" y="${y + 7}" width="140" height="1" fill="${p.primaryInk}"/>`;
+        return `${line(10, y + 2, 48, pg.heading)}<rect x="10" y="${y + 8}" width="140" height="0.8" fill="${pg.primaryInk}"/>`;
       case 'caps':
-        return `${line(10, y + 2, 36, p.muted, 2)}<rect x="10" y="${y + 7}" width="140" height="0.6" fill="${p.border}"/>`;
+        return `${line(10, y + 2, 36, pg.muted, 2)}<rect x="10" y="${y + 8}" width="140" height="0.6" fill="${pg.border}"/>`;
       default:
-        return line(10, y + 2, 50, p.heading);
+        return line(10, y + 3, 50, pg.heading);
     }
   })();
   const cards = [0, 1, 2]
     .map(i => {
       const x = 10 + i * 48;
-      const y = 86;
+      const cy = y + 15;
       const w = 44;
       const h = 17;
       const filled = design.cardStyle === 'filled';
-      const fill = filled ? (i === 0 ? p.accent : p.primary) : design.cardStyle === 'flat' ? p.surface : p.bg;
-      const stroke = design.cardStyle === 'outline' ? `stroke="${p.border}" stroke-width="0.8"` : '';
-      const shadow = design.cardStyle === 'shadow' ? `<rect x="${x + 0.5}" y="${y + 1.5}" width="${w}" height="${h}" rx="${r}" fill="${p.text}" fill-opacity=".08"/>` : '';
-      const ink = filled ? (i === 0 ? p.onAccent : p.onPrimary) : p.heading;
-      return `${shadow}<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" ${stroke}/>${line(x + 5, y + 4, 16, filled ? ink : p.muted, 2)}${line(x + 5, y + 10, 24, ink, 3.5)}`;
+      const fill = filled ? (i === 0 ? pg.accent : pg.primary) : design.cardStyle === 'flat' ? pg.surface : pg.bg;
+      const stroke = design.cardStyle === 'outline' ? `stroke="${pg.border}" stroke-width="0.8"` : '';
+      const shadow = design.cardStyle === 'shadow' ? `<rect x="${x + 0.5}" y="${cy + 1.5}" width="${w}" height="${h}" rx="${r}" fill="#000" fill-opacity="${pg.dark ? '.35' : '.08'}"/>` : '';
+      const ink = filled ? (i === 0 ? pg.onAccent : pg.onPrimary) : pg.heading;
+      return `${shadow}<rect x="${x}" y="${cy}" width="${w}" height="${h}" rx="${r}" fill="${fill}" ${stroke}/>${line(x + 5, cy + 4, 16, filled ? ink : pg.muted, 2)}${line(x + 5, cy + 10, 24, ink, 3.5)}`;
     })
     .join('');
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 110" width="160" height="110" role="img" aria-label="${design.name.replace(/[<>&"']/g, '')} design preview"><rect width="160" height="110" fill="${p.bg}"/>${cover}${head}${cards}<rect x="0.5" y="0.5" width="159" height="109" fill="none" stroke="${p.border}"/></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 110" width="160" height="110" role="img" aria-label="${design.name.replace(/[<>&"']/g, '')} design preview"><rect width="160" height="110" fill="${pg.bg}"/>${cover}${head}${cards}<rect x="0.5" y="0.5" width="159" height="109" fill="none" stroke="${pg.border}"/></svg>`;
 };

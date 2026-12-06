@@ -272,7 +272,7 @@ export const ReportViewer: React.FC<{
       {parts.sections.map(sec => {
         const text = report.config.notes[sec.id] || '';
         return (
-          <section key={sec.id} className={`sec${editable && selectedSection === sec.id ? ' is-selected' : ''}`} data-sec={sec.id}>
+          <section key={sec.id} className={`sec ${sec.cls}${editable && selectedSection === sec.id ? ' is-selected' : ''}`} data-sec={sec.id}>
             <Html html={sec.head} />
             {onNoteChange ? (
               <label className="rpt-note">
@@ -291,6 +291,7 @@ export const ReportViewer: React.FC<{
               sec.comment && <Html html={sec.comment} />
             )}
             <Html html={sec.body} />
+            {sec.foot && <Html html={sec.foot} />}
           </section>
         );
       })}
