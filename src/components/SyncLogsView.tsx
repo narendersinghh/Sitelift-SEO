@@ -1,9 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Clock, CheckCircle2, AlertCircle, RefreshCw, Zap, ShieldCheck, X, Info, Server, Copy, Check, KeyRound, Terminal, Link2 } from 'lucide-react';
+import { Clock, CheckCircle2, AlertCircle, RefreshCw, Zap, ShieldCheck, X, Info, Server, Copy, Check, KeyRound, Terminal, Link2, Github, MousePointerClick, Wand2, ChevronRight } from 'lucide-react';
 import { SyncJob, Website } from '../types';
 import { storage } from '../services/storage';
 import { fmt, StackCell, th, td } from './ui/metrics';
-import { triggerAutomatedRun, fetchServerCronStatus, serverCron, ServerCronStatus, ServerCronRun, ServerCronTrigger } from '../services/automationRunner';
+import { triggerAutomatedRun, fetchServerCronStatus, serverCron, ServerCronStatus as BaseCronStatus, ServerCronRun, ServerCronTrigger } from '../services/automationRunner';
+import { api } from '../services/api';
+
+/** Scheduling layers reported by the server (GET /api/cron/status → scheduling). */
+interface SchedulingLayer { active: boolean; state: string; method?: string; message: string }
+interface Scheduling {
+  systemCron: SchedulingLayer & { lastRunAt?: string | null; checkedAt?: string | null };
+  github: SchedulingLayer & { repo: string; lastSetAt: string | null; lastPingAt?: string | null; note?: string };
+  visitFallback: { available: boolean; method: 'php-fpm' | 'litespeed' | 'loopback' | 'none' | string };
+  recommended: string;
+  checkedAt?: string | null;
+}
+type ServerCronStatus = BaseCronStatus & { scheduling?: Scheduling; crontabLine?: string };
 
 interface SyncLogsViewProps {
   website: Website;
@@ -61,6 +73,56 @@ function schedulerPill(s: ServerCronStatus): Pill {
   if (s.lastScheduledAt) return { label: 'Cron overdue', className: 'bg-amber-50 text-amber-800 border-amber-200', dot: 'bg-amber-500' };
   return { label: 'Waiting for first run', className: 'bg-amber-50 text-amber-800 border-amber-200', dot: 'bg-amber-500' };
 }
+
+const PILL_OK = 'bg-emerald-50 text-emerald-800 border-emerald-200';
+const PILL_WARN = 'bg-amber-50 text-amber-800 border-amber-200';
+const PILL_OFF = 'bg-slate-100 text-slate-700 border-slate-200';
+const PILL_BAD = 'bg-rose-50 text-rose-800 border-rose-200';
+
+function systemCronPill(l: Scheduling['systemCron']): [string, string] {
+  switch (l.state) {
+    case 'active': return ['Active', PILL_OK];
+    case 'installed': return ['Added, waiting for first run', PILL_OK];
+    case 'not_running': return ['Not running', PILL_WARN];
+    case 'skipped': return ['Skipped (local install)', PILL_OFF];
+    case 'off': return ['Turned off', PILL_OFF];
+    case 'unknown': return ['Not checked yet', PILL_OFF];
+    default: return ['Not available on this host', PILL_OFF];
+  }
+}
+
+function githubPill(l: Scheduling['github']): [string, string] {
+  switch (l.state) {
+    case 'active': return ['Active', PILL_OK];
+    case 'needs_permission': return ['Needs Secrets permission', PILL_WARN];
+    case 'no_workflow': return ['Workflow missing', PILL_WARN];
+    case 'disabled': return ['Workflow turned off', PILL_WARN];
+    case 'no_public_url': return ['Waiting for site address', PILL_WARN];
+    case 'error': return ['Error', PILL_BAD];
+    default: return ['Not connected', PILL_OFF];
+  }
+}
+
+const visitMethodLabels: Record<string, string> = {
+  'php-fpm': 'runs after the page has loaded (PHP-FPM)',
+  litespeed: 'runs after the page has loaded (LiteSpeed)',
+  loopback: 'starts a background request to the cron URL'
+};
+
+const LayerRow: React.FC<{ icon: React.ElementType; title: string; pill: [string, string]; children: React.ReactNode }> = ({ icon: Icon, title, pill, children }) => (
+  <li className="p-3 flex items-start gap-3 bg-white min-w-0">
+    <span className="w-8 h-8 rounded-lg bg-[#101ec5]/10 flex items-center justify-center shrink-0">
+      <Icon className="w-4 h-4 text-[#101ec5]" />
+    </span>
+    <div className="flex-1 min-w-0">
+      <div className="flex items-center gap-2 flex-wrap">
+        <span className="text-xs font-bold text-slate-900">{title}</span>
+        <span className={`inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full border text-[11px] font-bold ${pill[1]}`}>{pill[0]}</span>
+      </div>
+      <div className="text-[11px] text-slate-600 mt-0.5 break-words space-y-0.5">{children}</div>
+    </div>
+  </li>
+);
 
 const runTone = (r: ServerCronRun) =>
   r.status === 'failed' ? 'text-rose-700' : r.status === 'partial' ? 'text-amber-700' : r.tasks > 0 ? 'text-emerald-700' : 'text-slate-500';
@@ -194,6 +256,9 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
     }
   };
 
+  const autoSetup = () =>
+    updateCron(async () => (await api<{ status: ServerCronStatus }>('cron/auto-setup', { body: {} })).status);
+
   const rotateToken = () => {
     if (!window.confirm('Create a new cron URL? The current URL stops working, so update any cron service that uses it.')) return;
     updateCron(serverCron.rotateToken);
@@ -289,7 +354,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
                     ? 'The hourly cron job is working. Google data is synced every day after the sync hour, and keyword ranks are checked on each website\'s cadence, even when no one is signed in.'
                     : cron.lastScheduledAt
                       ? `The cron job last ran ${fmtAgo(cron.lastScheduledAt)}. Check the cron job on your hosting. Until it runs again, Sitelift syncs in the browser while it is open.`
-                      : 'Set up an hourly cron job (see below) so syncs run even when no one is signed in. Until then, Sitelift syncs in the browser while it is open.'}
+                      : 'Sitelift sets up its hourly schedule by itself (see Scheduling below). Until a scheduled run arrives, it syncs after app visits and in the browser while it is open.'}
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -312,10 +377,10 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
                   <div className="text-[11px] text-slate-500 mt-0.5">Every day after {hourLabel(cron.syncHour)} ({cron.timezone}), on the next hourly run.</div>
                 </div>
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl min-w-0">
-                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Cron job</div>
+                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Scheduled call</div>
                   <div className="text-xs font-bold text-slate-900 mt-1">{cron.lastScheduledAt ? `Last call ${fmtAgo(cron.lastScheduledAt)}` : 'Not called yet'}</div>
                   <div className="text-[11px] text-slate-500 mt-0.5">
-                    {cron.lastScheduledAt ? `${triggerLabels[cron.lastScheduledTrigger || 'cli']}, ${fmtWhen(cron.lastScheduledAt)}` : 'Runs every hour once it is set up.'}
+                    {cron.lastScheduledAt ? `${triggerLabels[cron.lastScheduledTrigger || 'cli']}, ${fmtWhen(cron.lastScheduledAt)}` : 'Every hour once scheduling is active.'}
                   </div>
                 </div>
               </div>
@@ -324,6 +389,64 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
                 <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
                   This server version cannot sync Google data on its own yet, so the daily Google sync is skipped on the server.
                 </p>
+              )}
+
+              {/* Scheduling layers */}
+              {cron.scheduling && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h3 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Scheduling</h3>
+                    {cron.canManage && (
+                      <button
+                        type="button"
+                        onClick={autoSetup}
+                        disabled={cronBusy}
+                        className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-bold text-slate-800 disabled:opacity-50"
+                      >
+                        <Wand2 className={`w-3.5 h-3.5 text-[#101ec5] ${cronBusy ? 'animate-pulse' : ''}`} />
+                        {cronBusy ? 'Setting up...' : 'Set up automatically'}
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-600 max-w-3xl">{cron.scheduling.recommended}</p>
+                  <ul className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                    <LayerRow icon={Terminal} title="System cron" pill={systemCronPill(cron.scheduling.systemCron)}>
+                      <p>{cron.scheduling.systemCron.message || 'Sitelift adds an hourly job to this account\'s crontab when the host allows it.'}</p>
+                      {cron.scheduling.systemCron.lastRunAt && <p className="text-slate-500">Last run {fmtAgo(cron.scheduling.systemCron.lastRunAt)}.</p>}
+                    </LayerRow>
+                    <LayerRow icon={Github} title="GitHub Actions" pill={githubPill(cron.scheduling.github)}>
+                      <p>
+                        {cron.scheduling.github.message}
+                        {cron.canManage && cron.scheduling.github.state !== 'active' && (
+                          <>
+                            {' '}
+                            <a href="#/updates" className="inline-flex items-center font-bold text-[#101ec5] hover:underline whitespace-nowrap">
+                              Open App Updates
+                              <ChevronRight className="w-3 h-3" />
+                            </a>
+                          </>
+                        )}
+                      </p>
+                      {cron.scheduling.github.active && (
+                        <p className="text-slate-500">
+                          {cron.scheduling.github.lastPingAt ? `Last call ${fmtAgo(cron.scheduling.github.lastPingAt)}. ` : 'No call from GitHub yet. '}
+                          {cron.scheduling.github.note}
+                        </p>
+                      )}
+                    </LayerRow>
+                    <LayerRow
+                      icon={MousePointerClick}
+                      title="Visit fallback"
+                      pill={cron.scheduling.visitFallback.available ? ['Available', PILL_OK] : ['Not available', PILL_OFF]}
+                    >
+                      <p>
+                        {cron.scheduling.visitFallback.available
+                          ? `When nothing has run for 2 hours, opening Sitelift ${visitMethodLabels[cron.scheduling.visitFallback.method] || 'starts a run'}.`
+                          : 'This server cannot start background runs after a visit.'}
+                      </p>
+                    </LayerRow>
+                  </ul>
+                </div>
               )}
 
               {/* Recent runs */}
@@ -391,27 +514,37 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
                   </div>
                   {cronError && <p role="alert" className="text-xs text-rose-700">{cronError}</p>}
 
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    {cron.cliCommand && <CopyField label="Cron job command (recommended)" value={cron.cliCommand} icon={Terminal} />}
-                    {cron.cronUrl && (
-                      <div className="space-y-1.5 min-w-0">
-                        <CopyField label="Cron URL (alternative)" value={cron.cronUrl} icon={Link2} secret />
-                        <button
-                          type="button"
-                          onClick={rotateToken}
-                          disabled={cronBusy}
-                          className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-rose-700 disabled:opacity-50"
-                        >
-                          <KeyRound className="w-3.5 h-3.5" />
-                          Create a new URL
-                        </button>
+                  <details className="group border border-slate-200 rounded-xl">
+                    <summary className="cursor-pointer select-none px-3 py-2 text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                      <ChevronRight className="w-3.5 h-3.5 text-slate-400 transition-transform group-open:rotate-90" />
+                      Manual setup
+                      <span className="font-medium text-slate-500 hidden sm:inline">(only needed when automatic scheduling is not active)</span>
+                    </summary>
+                    <div className="px-3 pb-3 pt-1 space-y-3">
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        {cron.cliCommand && <CopyField label="Cron job command" value={cron.cliCommand} icon={Terminal} />}
+                        {cron.cronUrl && (
+                          <div className="space-y-1.5 min-w-0">
+                            <CopyField label="Cron URL" value={cron.cronUrl} icon={Link2} secret />
+                            <button
+                              type="button"
+                              onClick={rotateToken}
+                              disabled={cronBusy}
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 hover:text-rose-700 disabled:opacity-50"
+                            >
+                              <KeyRound className="w-3.5 h-3.5" />
+                              Create a new URL
+                            </button>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                  <p className="text-[11px] text-slate-500 leading-relaxed max-w-3xl">
-                    On Hostinger, open hPanel, then Advanced, then Cron Jobs, and add a job that runs <strong>every hour</strong> with the command above.
-                    If your host has no cron jobs, ask any cron service to open the cron URL every hour. Keep the URL private: anyone with it can start a run.
-                  </p>
+                      <p className="text-[11px] text-slate-500 leading-relaxed max-w-3xl">
+                        On Hostinger, open hPanel, then Advanced, then Cron Jobs, and add a job that runs <strong>every hour</strong> with the command above.
+                        If your host has no cron jobs, ask any cron service to open the cron URL every hour. Keep the URL private: anyone with it can start a run.
+                        A new URL is sent to GitHub Actions automatically when it is connected.
+                      </p>
+                    </div>
+                  </details>
                 </div>
               )}
             </>

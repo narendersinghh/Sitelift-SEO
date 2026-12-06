@@ -2,6 +2,8 @@
 /**
  * Self-update from GitHub: latest release (asset zip or source zip) or latest commit on a branch.
  * Public and private repositories (fine-grained token with Contents: read). The token never leaves the server.
+ * With "Secrets: Read and write" and "Actions: Read and write" as well, the scheduler (cron.php) uses the same
+ * token to store its cron URL as the repository secret SITELIFT_CRON_URL (hourly GitHub Actions trigger).
  * Every install backs up the current app first; any backup can be restored.
  */
 
@@ -56,6 +58,72 @@ function upd_headers(array $c, string $accept = 'application/vnd.github+json'): 
         $h['Authorization'] = 'Bearer ' . $c['token'];
     }
     return $h;
+}
+
+/** scheme://host:port of a URL, to tell whether a redirect leaves the origin. */
+function upd_origin(string $u): string
+{
+    return strtolower((string) parse_url($u, PHP_URL_SCHEME)) . '://' . strtolower((string) parse_url($u, PHP_URL_HOST)) . ':' . (parse_url($u, PHP_URL_PORT) ?: '');
+}
+
+/**
+ * GitHub API request with the configured token. Redirects (renamed repositories) are followed by hand;
+ * the token is dropped as soon as a redirect leaves the API origin. Returns [status, json|null, raw].
+ * Never stops the request (no json_error), so other features (the scheduler) can use it.
+ */
+function upd_http(array $c, string $method, string $url, $body = null, int $timeout = 30): array
+{
+    $headers = upd_headers($c);
+    $origin = upd_origin($url);
+    for ($hop = 0; $hop < 4; $hop++) {
+        $h = [];
+        foreach ($headers as $k => $v) {
+            $h[] = $k . ': ' . $v;
+        }
+        if ($body !== null) {
+            $h[] = 'Content-Type: application/json';
+        }
+        $location = '';
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $timeout, CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_HTTPHEADER => $h, CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_HEADERFUNCTION => function ($r, $line) use (&$location) {
+                if (stripos($line, 'Location:') === 0) {
+                    $location = trim(substr($line, 9));
+                }
+                return strlen($line);
+            },
+        ]);
+        if ($body !== null) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, is_string($body) ? $body : json_encode($body));
+        } elseif ($method === 'PUT' || $method === 'POST') {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, '');
+        }
+        $raw = curl_exec($ch);
+        $st = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $err = curl_error($ch);
+        curl_close($ch);
+        if ($raw === false) {
+            return [0, null, $err ?: 'Network error'];
+        }
+        if (in_array($st, [301, 302, 303, 307, 308], true) && $location !== '') {
+            if (!preg_match('#^https?://#i', $location)) {
+                $location = preg_replace('#^(https?://[^/]+).*$#i', '$1', $url) . '/' . ltrim($location, '/');
+            }
+            $url = $location;
+            if (upd_origin($url) !== $origin) {
+                unset($headers['Authorization']);
+            }
+            if ($st === 303) {
+                $method = 'GET';
+                $body = null;
+            }
+            continue;
+        }
+        return [$st, json_decode((string) $raw, true), (string) $raw];
+    }
+    return [0, null, 'Too many redirects.'];
 }
 
 function upd_gh(array $c, string $path): array
@@ -196,10 +264,9 @@ function upd_download(array $c, string $url, string $dest, string $accept): void
             json_error(502, 'DOWNLOAD_FAILED', 'Download failed: ' . ($err ?: 'network error'));
         }
         if ($st >= 300 && $st < 400 && $location !== '') {
-            $origin = fn($u) => strtolower((string) parse_url($u, PHP_URL_SCHEME)) . '://' . strtolower((string) parse_url($u, PHP_URL_HOST)) . ':' . (parse_url($u, PHP_URL_PORT) ?: '');
-            $from = $origin($url);
+            $from = upd_origin($url);
             $url = $location;
-            if ($origin($location) !== $from) {
+            if (upd_origin($location) !== $from) {
                 $headers = ['User-Agent' => 'Sitelift-Updater', 'Accept' => '*/*'];
             }
             continue;
@@ -421,7 +488,9 @@ function updates_route(string $r1, string $r2, string $method): void
             $c['token'] = trim((string) $b['token']);
         }
         write_json(UPD_FILE, $c);
-        json_out(['config' => upd_public_cfg()]);
+        // With a repository and a token, the scheduler stores its cron URL as a GitHub Actions secret.
+        $sched = function_exists('cron_github_sync') ? cron_github_sync(['force' => true]) : null;
+        json_out(['config' => upd_public_cfg(), 'scheduling' => $sched ? ['active' => $sched['active'], 'state' => $sched['state'], 'message' => $sched['message']] : null]);
     }
     if ($r1 === 'check' && $method === 'POST') {
         throttle('upd-check', 30, 600);
