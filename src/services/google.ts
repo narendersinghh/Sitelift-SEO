@@ -6,11 +6,21 @@ import { Website, GaConnection, GscConnection, PageMetricDaily, GscQueryMetricDa
 export interface GoogleStatus {
   mode: 'service_account' | 'oauth';
   serviceAccount: { email: string; projectId: string; savedAt: string | null } | null;
-  oauth: { clientId: string; hasClientSecret: boolean; connected: boolean; email: string; connectedAt: string | null; redirectUri: string };
+  oauth: { clientId: string; hasClientSecret: boolean; connected: boolean; email: string; connectedAt: string | null; redirectUri: string } & OAuthHealth;
   connected: boolean;
   identity: string;
   /** Projects that use their own Google account instead of the workspace connection. */
   projects?: Record<string, ProjectGoogleStatus>;
+}
+
+/** How long a Google sign-in lasts: Google reports an expiry only for limited sign-ins (apps in "Testing"). */
+export interface OAuthHealth {
+  /** When Google will end this sign-in, or null when it does not expire on a timer. */
+  expiresAt?: string | null;
+  /** False for sign-ins made before Sitelift recorded expiry (sign in again once to find out). */
+  expiryChecked?: boolean;
+  /** Set when Google refused the sign-in (expired or revoked). */
+  needsReauth?: string | null;
 }
 
 export interface ProjectGoogleStatus {
@@ -19,6 +29,7 @@ export interface ProjectGoogleStatus {
   identity: string;
   projectId?: string;
   connectedAt: string | null;
+  oauthHealth?: OAuthHealth;
 }
 
 export interface GoogleApiError {
@@ -55,8 +66,8 @@ export const googleApi = {
   /** Effective connection for one project: its own account if it has one, otherwise the workspace's. */
   forProject: (s: GoogleStatus | null, websiteId: string) => {
     const p = s?.projects?.[websiteId];
-    if (p?.override) return { connected: true, own: true, mode: p.mode as GoogleStatus['mode'], identity: p.identity };
-    return { connected: !!s?.connected, own: false, mode: s?.mode || 'service_account', identity: s?.identity || '' };
+    if (p?.override) return { connected: true, own: true, mode: p.mode as GoogleStatus['mode'], identity: p.identity, health: p.oauthHealth };
+    return { connected: !!s?.connected, own: false, mode: s?.mode || 'service_account', identity: s?.identity || '', health: s?.mode === 'oauth' ? (s.oauth as OAuthHealth) : undefined };
   },
   saveProjectKey: async (websiteId: string, json: string) => {
     await api<ProjectGoogleStatus>(`google/site/${encodeURIComponent(websiteId)}/service-account`, { body: { json } });

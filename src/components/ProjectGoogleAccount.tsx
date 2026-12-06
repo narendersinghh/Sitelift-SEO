@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { OAuthHealthNote } from './ui/OAuthHealthNote';
 import { CheckCircle2, Loader2, KeyRound, LogIn, Settings as SettingsIcon, Upload, Undo2, Users } from 'lucide-react';
 import { Website } from '../types';
 import { googleApi, GoogleStatus, startGoogleOAuthPopup } from '../services/google';
@@ -93,6 +94,7 @@ export const ProjectGoogleAccount: React.FC<Props> = ({ website, status, statusE
                 <span>{conn.mode === 'service_account' ? 'Service account' : 'Google sign-in'}:</span>
                 <code className="font-semibold text-slate-900 break-all">{conn.identity}</code>
                 {conn.mode === 'service_account' && <CopyButton value={conn.identity} label="Copy" />}
+                {conn.mode === 'oauth' && <OAuthHealthNote health={conn.health} className="basis-full" />}
               </div>
             )}
             {status && !conn.connected && (

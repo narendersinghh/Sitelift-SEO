@@ -144,9 +144,27 @@ export function normalizeReportConfig(c?: Partial<ReportConfig> | null): ReportC
     ...(typeof src.designId === 'string' && src.designId ? { designId: src.designId } : {}),
     branding: cleanBranding(src.branding),
     exclusions: normalizeExclusions(src.exclusions),
-    pdf: normalizePdfOptions(src.pdf)
+    pdf: normalizePdfOptions(src.pdf),
+    tone: src.tone === 'positive' ? 'positive' : 'standard',
+    ...(src.positive && typeof src.positive === 'object'
+      ? { positive: { hideDeclines: src.positive.hideDeclines !== false, hideNegativeChanges: src.positive.hideNegativeChanges !== false, hideNegativeHighlights: src.positive.hideNegativeHighlights !== false } }
+      : {}),
+    edits: normalizeEdits(src.edits),
+    aiPrompts: textMap(src.aiPrompts, k => valid.has(k), 1000) as Partial<Record<ReportSectionId, string>>
   };
 }
+
+/** String map with non-empty values only (keys accepted by `ok`, values capped at `max` characters). */
+const textMap = (v: unknown, ok: (k: string) => boolean, max: number): Record<string, string> => {
+  const out: Record<string, string> = {};
+  if (v && typeof v === 'object')
+    Object.entries(v as Record<string, unknown>).forEach(([k, x]) => {
+      if (ok(k) && typeof x === 'string' && x.trim()) out[k] = x.slice(0, max);
+    });
+  return out;
+};
+/** Manual text / number edits keyed by the renderer's edit keys (empty values dropped). */
+export const normalizeEdits = (v: unknown): Record<string, string> => textMap(v, k => k.length > 0 && k.length <= 300, 4000);
 
 /** A stored report with its config completed (older reports have no design, branding, exclusions or PDF settings). */
 export const withReportDefaults = (r: MonthlyReport): MonthlyReport => (isCurrentReport(r) ? { ...r, config: normalizeReportConfig(r.config) } : r);
@@ -197,6 +215,7 @@ const pathOf = (u?: string) => {
   const p = u.replace(/^https?:\/\/[^/]+/i, '').split('#')[0] || '/';
   return p.startsWith('/') ? p : '/' + p;
 };
+type NarrativeTone = NonNullable<ReportSnapshotData['narrativeTone']>[number];
 const PRIORITY_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
 
 const activityRow = (a: Activity, date?: string, carryOver = false): ReportActivityRow => ({
@@ -768,30 +787,39 @@ export async function generateReportSnapshot(
 
   /* ---------- Narrative (3–6 bullets, all from the numbers above) ---------- */
   const narrative: string[] = [];
+  const narrativeTone: NarrativeTone[] = [];
+  const say = (text: string, tone: NarrativeTone) => {
+    narrative.push(text);
+    narrativeTone.push(tone);
+  };
+  const dir = (c: number, p: number): NarrativeTone => (c > p ? 'up' : c < p ? 'down' : 'neutral');
   const pctOf = (c: number, p: number) => (p > 0 ? ((c - p) / p) * 100 : null);
   const moveWord = (c: number, p: number, up = 'rose', down = 'fell') => (c > p ? up : c < p ? down : 'held steady');
   if (!hasGa && !hasGsc) {
-    narrative.push(
-      `No Google Analytics or Search Console data is stored for ${label}. ${!ga4Connected && !gscConnected ? 'Connect Google for this website and sync' : 'Run a Google sync'}, then regenerate this report.`
+    say(
+      `No Google Analytics or Search Console data is stored for ${label}. ${!ga4Connected && !gscConnected ? 'Connect Google for this website and sync' : 'Run a Google sync'}, then regenerate this report.`,
+      'neutral'
     );
   }
   if (hasGsc) {
     const p = hasPrevGsc ? pctOf(clicks, prevClicks) : null;
-    narrative.push(
+    say(
       p !== null
         ? `Organic search clicks ${moveWord(clicks, prevClicks)}${clicks !== prevClicks ? ` ${fmt(Math.abs(p), 1)}%` : ''} to ${fmt(clicks)} (from ${fmt(prevClicks)}), from ${fmt(impressions)} impressions at an average position of ${fmt(kpis.position.cur, 1)}.`
-        : `Google Search sent ${fmt(clicks)} clicks from ${fmt(impressions)} impressions; there is no Search Console data for the previous month to compare against.`
+        : `Google Search sent ${fmt(clicks)} clicks from ${fmt(impressions)} impressions; there is no Search Console data for the previous month to compare against.`,
+      p !== null ? dir(clicks, prevClicks) : 'neutral'
     );
   }
   if (hasGa) {
     const prevS = kpis.sessions.prev;
     const p = prevS !== null ? pctOf(totalSessions, prevS) : null;
     const org = kpis.organicSessions.cur || 0;
-    narrative.push(
+    say(
       (p !== null && prevS !== null
         ? `Website sessions ${moveWord(totalSessions, prevS)}${totalSessions !== prevS ? ` ${fmt(Math.abs(p), 1)}%` : ''} to ${fmt(totalSessions)}`
         : `The website recorded ${fmt(totalSessions)} sessions`) +
-        (totalSessions > 0 ? `, with organic search bringing ${fmt(org)} (${fmt((org / totalSessions) * 100, 0)}% of all visits).` : '.')
+        (totalSessions > 0 ? `, with organic search bringing ${fmt(org)} (${fmt((org / totalSessions) * 100, 0)}% of all visits).` : '.'),
+      p !== null && prevS !== null ? dir(totalSessions, prevS) : 'neutral'
     );
   }
   /* ---------- AI & search visibility ---------- */
@@ -801,9 +829,11 @@ export async function generateReportSnapshot(
     const r = aiVisibility.referrals;
     const o = aiVisibility.aiOverview;
     const parts: string[] = [];
+    const moves: NarrativeTone[] = [];
     if (r.sessions.cur) {
       const p = r.sessions.prev ? pctOf(r.sessions.cur, r.sessions.prev) : null;
       const top = r.sources[0];
+      if (p !== null) moves.push(p > 0 ? 'up' : p < 0 ? 'down' : 'neutral');
       parts.push(
         `AI assistants sent ${fmt(r.sessions.cur)} session${r.sessions.cur === 1 ? '' : 's'}${p !== null ? ` (${signed(p, 1, '%')} vs last month)` : ''}` +
           (top && r.sources.length > 1 ? `, mostly from ${top.label} (${fmt(top.sessions)})` : top ? `, all from ${top.label}` : '') +
@@ -813,31 +843,34 @@ export async function generateReportSnapshot(
     }
     if (o.status === 'date' && o.cur && o.cur.clicks > 0) {
       const p = o.prev && o.prev.clicks > 0 ? pctOf(o.cur.clicks, o.prev.clicks) : null;
+      if (p !== null) moves.push(p > 0 ? 'up' : p < 0 ? 'down' : 'neutral');
       parts.push(`Google's AI Overviews and AI Mode brought ${fmt(o.cur.clicks)} click${o.cur.clicks === 1 ? '' : 's'} from ${fmt(o.cur.impressions)} impressions${p !== null ? ` (${signed(p, 1, '%')})` : ''}.`);
     }
-    if (aiOn && parts.length) narrative.push(parts.join(' '));
+    if (aiOn && parts.length) say(parts.join(' '), moves.includes('down') ? 'down' : moves.includes('up') ? 'up' : 'neutral');
   }
   if (checkedRows.length) {
     const best = gainers[0];
-    narrative.push(
+    say(
       `${top10} of the ${checkedRows.length} keyword${checkedRows.length === 1 ? '' : 's'} checked this month rank${top10 === 1 ? 's' : ''} in the top 10${hasPrevRanks ? ` (${signed(top10 - prevTop10)} vs last month)` : ''}` +
-        (best ? `; the biggest gain was “${best.keyword}”, now #${best.rank ?? 'n/a'}${best.prevRank ? ` (was #${best.prevRank})` : ' (newly ranking)'}.` : '.')
+        (best ? `; the biggest gain was “${best.keyword}”, now #${best.rank ?? 'n/a'}${best.prevRank ? ` (was #${best.prevRank})` : ' (newly ranking)'}.` : '.'),
+      hasPrevRanks && top10 < prevTop10 ? 'down' : (hasPrevRanks && top10 > prevTop10) || best ? 'up' : 'neutral'
     );
   }
   const worstPage = declining[0];
   const worstKw = losers[0];
   if (worstPage) {
-    narrative.push(
-      `Main loss: ${worstPage.path} dropped ${fmt(worstPage.loss)} sessions (${signed(-Math.abs(worstPage.dropPct), 1, '%')}); ${worstPage.actions.length ? `${worstPage.actions.length} recovery task${worstPage.actions.length === 1 ? ' is' : 's are'} in the plan.` : 'a recovery plan is recommended below.'}`
+    say(
+      `Main loss: ${worstPage.path} dropped ${fmt(worstPage.loss)} sessions (${signed(-Math.abs(worstPage.dropPct), 1, '%')}); ${worstPage.actions.length ? `${worstPage.actions.length} recovery task${worstPage.actions.length === 1 ? ' is' : 's are'} in the plan.` : 'a recovery plan is recommended below.'}`,
+      'down'
     );
   } else if (worstKw) {
-    narrative.push(`Biggest ranking drop: “${worstKw.keyword}” moved from ${worstKw.prevRank ? '#' + worstKw.prevRank : 'not ranking'} to ${worstKw.rank ? '#' + worstKw.rank : 'outside the top 100'}.`);
+    say(`Biggest ranking drop: “${worstKw.keyword}” moved from ${worstKw.prevRank ? '#' + worstKw.prevRank : 'not ranking'} to ${worstKw.rank ? '#' + worstKw.rank : 'outside the top 100'}.`, 'down');
   }
   if (completed.length) {
     const names = completed.slice(0, 2).map(a => `“${a.title}”`).join(' and ');
-    narrative.push(`The team completed ${completed.length} SEO task${completed.length === 1 ? '' : 's'} this month, including ${names}${inProgress.length ? `; ${inProgress.length} more ${inProgress.length === 1 ? 'is' : 'are'} in progress` : ''}.`);
+    say(`The team completed ${completed.length} SEO task${completed.length === 1 ? '' : 's'} this month, including ${names}${inProgress.length ? `; ${inProgress.length} more ${inProgress.length === 1 ? 'is' : 'are'} in progress` : ''}.`, 'up');
   } else if (inProgress.length) {
-    narrative.push(`${inProgress.length} SEO task${inProgress.length === 1 ? ' is' : 's are'} in progress; no tasks were marked completed in this month.`);
+    say(`${inProgress.length} SEO task${inProgress.length === 1 ? ' is' : 's are'} in progress; no tasks were marked completed in this month.`, 'neutral');
   }
 
   /* ---------- Recommendations ---------- */
@@ -913,6 +946,7 @@ export async function generateReportSnapshot(
       },
       kpis,
       narrative: narrative.slice(0, 6),
+      narrativeTone: narrativeTone.slice(0, 6),
       aiSummary,
       trend,
       channels,

@@ -1,4 +1,9 @@
-import { MonthlyReport, ReportSectionId, Website } from '../types';
+import { CompanyProfile, MonthlyReport, ReportEditable, ReportSectionId, Website } from '../types';
+import { aiService } from './aiService';
+import { storage } from './storage';
+import { sectionLabel } from './reportGenerator';
+import { listEditables } from '../components/reports/reportHtml';
+import { prepareReport, soundsNegative } from '../components/reports/reportShared';
 
 /** Result of asking the built-in AI to rewrite one report section. Applied by the builder into config.notes / config.edits. */
 export interface SectionAiResult {
@@ -6,17 +11,188 @@ export interface SectionAiResult {
   notes?: string;
   /** New text for editable items of the section, keyed by edit key (config.edits). */
   edits: Record<string, string>;
+  /** Suggestions that were left out, with the reason (keys of another section, changed numbers, negative wording in positive tone). */
+  skipped?: string[];
 }
 
-/** True when the built-in AI is configured (Settings, AI). */
+/** Ready-made instructions for the section AI popover. */
+export const SECTION_AI_PRESETS: { label: string; prompt: string }[] = [
+  { label: 'Make it positive', prompt: 'Make this section upbeat and positive. Focus on wins and progress, and leave out wording about drops.' },
+  { label: 'Shorter', prompt: 'Make the texts in this section shorter and easier to scan.' },
+  { label: 'Explain in plain words', prompt: 'Explain this section in plain words for a client who is not an SEO expert.' },
+  { label: 'More detail', prompt: 'Add a little more detail and context to this section, using only the data given.' },
+  { label: 'Write commentary', prompt: 'Write a short commentary (2 to 3 sentences) for this section that explains what the numbers mean for the client.' }
+];
+
+const NOT_CONFIGURED = 'The built-in AI is not set up. Turn it on and add an API key in Settings, AI.';
+const NOTES_MAX = 1500;
+/** Section editables only need the report data; the company profile does not change them. */
+const NO_COMPANY: CompanyProfile = { name: '', logoUrl: '', website: '', email: '', phone: '', address: '', brandColor: '', footerText: '', preparedBy: '' };
+
+const aiConfig = () => storage.getGlobalSettings().aiSettings;
+
+/** True when the built-in AI is configured (Settings, AI): switched on with an API key or a custom endpoint. */
 export function reportAiAvailable(): boolean {
-  throw new Error('reportAiAvailable: not implemented yet');
+  const ai = aiConfig();
+  return !!ai && !!ai.enabled && !!((ai.apiKey || '').trim() || (ai.customEndpoint || '').trim());
 }
+
+/** Reports never show em dashes: a colon in short labels, a comma elsewhere. Spaced en dashes too. */
+const noDashes = (t: string, label: boolean) => t.replace(/\s*\u2014\s*/g, label ? ': ' : ', ').replace(/\s+\u2013\s+/g, ', ');
+/** Numbers in a text ("1,234", "12.5", "#3"), normalised for comparison. */
+const numbersIn = (t: string) => new Set((t.match(/\d[\d,]*(?:\.\d+)?/g) || []).map(n => n.replace(/,/g, '').replace(/\.0+$/, '')));
+/** The instruction explicitly asks to change figures. */
+const asksForNumbers = (prompt: string) =>
+  /\b(numbers?|figures?|values?|metrics?|stats?|statistics|kpis?|totals?|counts?|digits?)\b/i.test(prompt) || /\b(set|change|update|correct|fix|replace|make)\b[^.]*?\bto\s+[#+-]?\d/i.test(prompt);
+
+/** A compact summary of the data behind one section (after exclusions and tone), for the prompt. */
+const sectionData = (report: MonthlyReport, section: ReportSectionId): unknown => {
+  const s = prepareReport(report).report.snapshotData;
+  const top = <T,>(rows: T[] | undefined, n = 10) => (rows || []).slice(0, n);
+  switch (section) {
+    case 'summary':
+      return { kpis: s.kpis, highlights: s.narrative, analystSummary: s.aiSummary };
+    case 'traffic':
+      return { sessions: s.kpis.sessions, organicSessions: s.kpis.organicSessions, clicks: s.kpis.clicks, channels: s.channels };
+    case 'topPages':
+      return { pages: top(s.topPages) };
+    case 'topQueries':
+      return { brandSplit: s.brandSplit, nonBranded: top(s.topNonBrandedQueries), branded: top(s.topBrandedQueries) };
+    case 'aiVisibility':
+      return s.aiVisibility ? { ...s.aiVisibility, referrals: { ...s.aiVisibility.referrals, pages: top(s.aiVisibility.referrals.pages) } } : null;
+    case 'keywords': {
+      const { all: _all, ...rest } = s.keywords;
+      return { ...rest, gainers: top(rest.gainers), losers: top(rest.losers) };
+    }
+    case 'declining':
+      return { pages: top(s.declining) };
+    case 'work':
+      return { completed: top(s.work.completed, 15), inProgress: top(s.work.inProgress, 15), nextMonth: top(s.work.nextMonth, 15) };
+    case 'pipeline':
+      return { pages: top(s.pipelineWins) };
+    case 'recommendations':
+      return { recommendations: s.recommendations, kpis: s.kpis };
+    case 'appendix':
+      return { keywords: top(s.keywords.all, 30) };
+  }
+};
+
+/** Parse the model's reply: the first JSON object in it (code fences and chatter around it are ignored). */
+const parseReply = (text: string): { notes?: unknown; edits?: unknown } => {
+  const body = text.replace(/```(?:json)?/gi, '');
+  const a = body.indexOf('{');
+  const b = body.lastIndexOf('}');
+  let parsed: unknown = null;
+  try {
+    parsed = a >= 0 && b > a ? JSON.parse(body.slice(a, b + 1)) : null;
+  } catch {
+    parsed = null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('The AI reply was not valid JSON. Try again, or rephrase the instruction.');
+  return parsed as { notes?: unknown; edits?: unknown };
+};
 
 /**
  * Ask the built-in AI to rewrite one section following the user's instruction (e.g. "make it upbeat",
  * "shorter", "explain the drop in plain words"). Uses the section's data and its editable texts.
+ * Only keys of that section are accepted; numbers stay as they are unless the instruction asks to change
+ * them (and then only items of kind 'number' change). Throws with a readable message on failure.
  */
-export async function rewriteSectionWithAi(_report: MonthlyReport, _website: Website, _section: ReportSectionId, _prompt: string): Promise<SectionAiResult> {
-  throw new Error('rewriteSectionWithAi: not implemented yet');
+export async function rewriteSectionWithAi(report: MonthlyReport, website: Website, section: ReportSectionId, prompt: string): Promise<SectionAiResult> {
+  const instruction = (prompt || '').trim();
+  if (!instruction) throw new Error('Type an instruction for the AI first.');
+  const ai = aiConfig();
+  if (!reportAiAvailable()) throw new Error(NOT_CONFIGURED);
+
+  const items = listEditables(report, website, NO_COMPANY, { section });
+  const byKey = new Map<string, ReportEditable>(items.map(e => [e.key, e]));
+  const positive = report.config.tone === 'positive';
+  const numbersOk = asksForNumbers(instruction);
+  const notes = (report.config.notes[section] || '').trim();
+  const period = report.snapshotData.period;
+
+  const system = [
+    'You edit one section of a monthly SEO report that an agency sends to its client.',
+    'Reply with JSON only, no other text: {"notes": "optional new commentary for the section", "edits": {"<key>": "<new text>"}}.',
+    'Rules:',
+    '- Use only keys from the editable items list. Leave out items you do not change.',
+    '- Keep every fact true to the data. Never invent numbers, pages, keywords or results.',
+    numbersOk
+      ? '- The user asked to change figures: change items of kind "number" only as the instruction says; keep numbers inside text items as they are.'
+      : '- Do not change any number. Items of kind "number" must not be edited, and numbers inside texts must stay exactly the same.',
+    '- Keep each text about as long as the original unless the instruction asks otherwise. Labels and titles stay short.',
+    '- Plain text only: no markdown, no HTML, no em dashes (use commas or colons).',
+    positive ? '- The report uses a positive tone: focus on wins and progress, and do not mention drops, losses or declines.' : '',
+    '- "notes" is optional: include it only when the instruction asks for commentary or explanation, at most 3 short sentences.'
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const userPrompt = `Website: ${website.name} (${website.domain})
+Report period: ${period.label}, compared with ${period.prevLabel}
+Section: ${sectionLabel(section)}
+Current commentary: ${notes || '(none)'}
+
+Section data (JSON):
+${JSON.stringify(sectionData(report, section)).slice(0, 6000)}
+
+Editable items (JSON list of key, label, kind, text):
+${JSON.stringify(items.map(e => ({ key: e.key, label: e.label, kind: e.kind, text: e.text })).slice(0, 120))}
+
+Instruction: ${instruction}`;
+
+  let reply: string;
+  try {
+    reply = await aiService.callModel(ai, system, userPrompt);
+  } catch (err) {
+    throw new Error(`The AI request failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const parsed = parseReply(reply || '');
+
+  // Numbers the AI may use in free text: those already in the section.
+  const known = numbersIn(JSON.stringify(sectionData(report, section)) + ' ' + items.map(e => e.text).join(' ') + ' ' + notes);
+  const skipped: string[] = [];
+  const edits: Record<string, string> = {};
+  const rawEdits = parsed.edits && typeof parsed.edits === 'object' && !Array.isArray(parsed.edits) ? (parsed.edits as Record<string, unknown>) : {};
+  for (const [key, value] of Object.entries(rawEdits)) {
+    const item = byKey.get(key);
+    if (!item) {
+      skipped.push(`${key}: not part of ${sectionLabel(section)}`);
+      continue;
+    }
+    if (typeof value !== 'string' || !value.trim()) continue;
+    const isLabel = /\.(title|label|eyebrow)$/.test(key);
+    const max = item.kind === 'number' ? 40 : isLabel ? 120 : Math.min(1200, Math.max(160, item.text.length * 2));
+    // line breaks survive only in items that already have them (introduction, analyst summary, closing note)
+    const text = noDashes(value, isLabel).replace(item.text.includes('\n') ? /[ \t]+/g : /\s+/g, ' ').trim().slice(0, max).trim();
+    if (text === item.text) continue;
+    if (item.kind === 'number' && !numbersOk) {
+      skipped.push(`${item.label}: numbers are kept unless you ask to change them`);
+      continue;
+    }
+    if (item.kind === 'text') {
+      const before = numbersIn(item.text);
+      if ([...numbersIn(text)].some(n => !before.has(n))) {
+        skipped.push(`${item.label}: the rewrite changed a number`);
+        continue;
+      }
+    }
+    if (positive && soundsNegative(text) && !soundsNegative(item.text)) {
+      skipped.push(`${item.label}: negative wording in a positive report`);
+      continue;
+    }
+    edits[key] = text;
+  }
+
+  let newNotes: string | undefined;
+  if (typeof parsed.notes === 'string' && parsed.notes.trim()) {
+    const n = noDashes(parsed.notes, false).replace(/[ \t]+/g, ' ').trim().slice(0, NOTES_MAX).trim();
+    if ([...numbersIn(n)].some(x => !known.has(x))) skipped.push('Commentary: it used numbers that are not in the report');
+    else if (positive && soundsNegative(n)) skipped.push('Commentary: negative wording in a positive report');
+    else if (n !== notes) newNotes = n;
+  }
+
+  if (!Object.keys(edits).length && newNotes === undefined)
+    throw new Error(skipped.length ? `The AI suggestions could not be used: ${skipped.slice(0, 3).join('; ')}.` : 'The AI did not suggest any changes. Try a different instruction.');
+  return { ...(newNotes !== undefined ? { notes: newNotes } : {}), edits, ...(skipped.length ? { skipped } : {}) };
 }

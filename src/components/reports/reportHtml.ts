@@ -1,10 +1,9 @@
-import { CompanyProfile, MonthlyReport, ReportBranding, ReportDesign, ReportPdfOptions, ReportQueryRow, ReportSectionId, Website } from '../../types';
+import { CompanyProfile, MonthlyReport, ReportBranding, ReportDesign, ReportEditable, ReportPdfOptions, ReportQueryRow, ReportSectionId, Website } from '../../types';
 import { fmt, signed } from '../ui/metrics';
 import { sectionLabel } from '../../services/reportGenerator';
 import {
   esc,
   noDash,
-  cleanReport,
   resolveMeta,
   reportKpiCards,
   dataNotes,
@@ -18,16 +17,20 @@ import {
   aiVisibilityCards,
   brandedShare,
   countChange,
-  applyExclusions,
   exclusionSets,
+  exclusionPath,
+  exclusionText,
+  prepareReport,
+  toneCard,
   HiddenCounts,
   AI_SECTION_MISSING,
   KpiCard,
   Tone,
+  ToneFlags,
   rankSourceTag
 } from './reportShared';
 import { reportPdfFileName } from './pdf';
-import { resolveDesign, resolveBranding, reportPalette, fontLinkHref, REPORT_FONTS, ReportPalette, isDarkHex, mixHex } from './themes';
+import { resolveDesign, resolveBranding, reportPalette, fontLinkHref, REPORT_FONTS, ReportPalette, mixHex, coverDarkStart, coverLogoSurface, logoForBackground, surfaceTone } from './themes';
 
 /* ------------------------------------------------------------------ */
 /* Options                                                             */
@@ -37,6 +40,8 @@ export interface ReportRenderOptions {
   designs?: ReportDesign[];
   /** PDF layout; defaults to report.config.pdf, then A4 portrait with page breaks. */
   pdf?: ReportPdfOptions;
+  /** In-app edit mode: editable texts and numbers get a data-edit="<key>" attribute. Never set for exports. */
+  editable?: boolean;
 }
 export const DEFAULT_PDF_OPTIONS: ReportPdfOptions = { orientation: 'portrait', pageBreaks: true };
 export const resolvePdfOptions = (report: MonthlyReport, pdf?: ReportPdfOptions): ReportPdfOptions => {
@@ -47,23 +52,81 @@ export const resolvePdfOptions = (report: MonthlyReport, pdf?: ReportPdfOptions)
 export const pageSizeMm = (o: ReportPdfOptions['orientation']) => (o === 'landscape' ? { w: 297, h: 210 } : { w: 210, h: 297 });
 
 /* ------------------------------------------------------------------ */
+/* Edit keys                                                           */
+/* ------------------------------------------------------------------ */
+/*
+ * Every editable text or number has a stable key "<namespace>.<item>[.<field>]":
+ * - namespace: the section id, or "cover" / "intro" / "end" for the cover, the introduction and the closing block;
+ * - table rows are identified by what they show, never by position: page[<path>], query[<text>], kw[<keyword>],
+ *   channel[<name>], source[<name>], surface[<type>], bucket[<key>], task lists done/doing/next[<title>];
+ * - list items without an identity (highlights, recommendations) use a short hash of their generated text: hl.<hash>, rec.<hash>.
+ * Ids are the normalised texts used by exclusions (lower case, single spaces; paths without origin or trailing slash).
+ */
+const idPart = (s: string) => s.replace(/[%[\]]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
+const rowKey = (kind: string, id: string) => `${kind}[${idPart(id)}]`;
+const pageKey = (path: string) => rowKey('page', exclusionPath(path));
+const textKey = (kind: string, t: string) => rowKey(kind, exclusionText(t));
+/** Short stable hash of a text (FNV-1a, base 36), for list items that have no other identity. */
+export const textHash = (t: string) => {
+  let h = 0x811c9dc5;
+  for (const ch of exclusionText(t)) {
+    h ^= ch.codePointAt(0) as number;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
+};
+/** Makes repeated ids unique within one list ("x", "x~2", ...). */
+const uniqueIds = () => {
+  const seen = new Map<string, number>();
+  return (id: string) => {
+    const n = (seen.get(id) || 0) + 1;
+    seen.set(id, n);
+    return n === 1 ? id : `${id}~${n}`;
+  };
+};
+
+type EditSection = ReportEditable['section'];
+type EditOpts = { num?: boolean; multi?: boolean };
+/** Edited (or computed) text for `key` within a namespace, escaped; in edit mode wrapped in a data-edit span. */
+type Ed = (key: string, label: string, text: string, o?: EditOpts) => string;
+
+const createEditor = (edits: Record<string, string> | undefined, editable: boolean) => {
+  const list: ReportEditable[] = [];
+  const seen = new Set<string>();
+  /** The edit for a full key, or null. */
+  const edited = (key: string, multi = false): string | null => {
+    const v = edits?.[key];
+    if (typeof v !== 'string' || !v.trim()) return null;
+    return multi ? v.trim() : v.replace(/\s+/g, ' ').trim();
+  };
+  const at =
+    (section: EditSection, ns: string): Ed =>
+    (key, label, text, o = {}) => {
+      const full = `${ns}.${key}`;
+      const ed = edited(full, o.multi);
+      const shown = ed ?? text;
+      if (!seen.has(full)) {
+        seen.add(full);
+        list.push({ key: full, section, label, kind: o.num ? 'number' : 'text', text: noDash(shown) });
+      }
+      const body = o.multi ? multiline(shown) : esc(shown);
+      if (!editable) return body;
+      const flags = `${o.num ? ' data-num' : ''}${o.multi ? ' data-multi' : ''}${ed !== null ? ` data-edited title="${esc(`Edited. Original: ${text}`)}"` : ''}`;
+      return `<span data-edit="${esc(full)}"${flags}>${body}</span>`;
+    };
+  /** Plain (unescaped) edited text for a full key, for places that show it without an editor (contents, document title). */
+  const value = (key: string, text: string) => edited(key) ?? text;
+  return { list, at, value };
+};
+type Editor = ReturnType<typeof createEditor>;
+
+/* ------------------------------------------------------------------ */
 /* Small HTML helpers                                                  */
 /* ------------------------------------------------------------------ */
 const toneCls = (t: Tone) => (t === 'good' ? 'good' : t === 'bad' ? 'bad' : 'flat');
 const toneOf = (diff: number, higherIsBetter = true): Tone => (Math.abs(diff) < 1e-9 ? 'flat' : diff > 0 === higherIsBetter ? 'good' : 'bad');
-const change = (cur: number, prev: number, d = 0, opts: { pct?: boolean; suffix?: string } = {}) => {
-  const diff = cur - prev;
-  const delta = opts.pct && prev ? signed((diff / prev) * 100, 1, '%') : signed(diff, d, opts.suffix || '');
-  return `<div class="num">${fmt(cur, d)}${opts.suffix || ''}</div><div class="sub">${fmt(prev, d)}${opts.suffix || ''} → <b class="${toneCls(toneOf(diff))}">${delta}</b></div>`;
-};
-const position = (cur: number, prev: number) => {
-  if (!cur) return '<div class="num muted">n/a</div>';
-  const t = positionChangeText(cur, prev);
-  const g = prev ? prev - cur : 0;
-  return `<div class="num">${fmt(cur, 1)}</div>${prev ? `<div class="sub">was ${fmt(prev, 1)} <b class="${toneCls(toneOf(g))}">${t}</b></div>` : '<div class="sub">new</div>'}`;
-};
 const note = (text: string, kind: 'info' | 'warn' = 'warn') => (text ? `<div class="note ${kind}">${esc(text)}</div>` : '');
-/** Table; columns from `numericFrom` are right aligned, columns in `opt` are hidden on narrow screens. */
+/** Table; columns from `numericFrom` are right aligned, columns in `opt` are hidden on narrow screens. Cells are HTML. */
 const table = (head: string[], rows: string[][], o: { numericFrom?: number; opt?: number[]; cls?: string } = {}) => {
   const nf = o.numericFrom ?? 1;
   const cls = (i: number) => [i >= nf ? 'r' : '', o.opt?.includes(i) ? 'opt' : ''].filter(Boolean).join(' ');
@@ -72,22 +135,9 @@ const table = (head: string[], rows: string[][], o: { numericFrom?: number; opt?
     .map(r => `<tr>${r.map((c, i) => `<td${attr(i)}>${c}</td>`).join('')}</tr>`)
     .join('')}</tbody></table></div>`;
 };
-const cell = (main: string, sub?: string) => `<div class="main">${esc(main)}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}`;
+/** Row label cell: `main` is HTML (usually from the editor), `sub` plain text. */
+const cell = (main: string, sub?: string) => `<div class="main">${main}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}`;
 const multiline = (t: string) => esc(t).replace(/\r?\n/g, '<br>');
-const kpiGrid = (cards: KpiCard[], cls = 'kpis') =>
-  cards.length
-    ? `<div class="${cls}">${cards
-        .map(
-          k => `<div class="card kpi"><div class="kpi-l">${esc(k.label)}</div><div class="kpi-v">${esc(k.value)}</div><div class="kpi-f">${
-            k.delta ? `<span class="kpi-d ${toneCls(k.tone)}">${esc(k.delta)}</span>` : ''
-          }<span class="kpi-s">${esc(k.sub)}</span></div></div>`
-        )
-        .join('')}</div>`
-    : '';
-const countCell = (cur: number, prev: number | null) => {
-  const c = countChange(cur, prev);
-  return `<div class="num">${fmt(cur)}</div><div class="sub">${prev === null ? 'prev n/a' : `${fmt(prev)} → <b class="${toneCls(c.tone)}">${esc(c.text)}</b>`}</div>`;
-};
 const ALL_EXCLUDED = 'Every row of this table is excluded from this report.';
 /** Note shown instead of a table whose rows were all excluded. */
 const excludedAll = (before: number, after: number) => (before > 0 && after === 0 ? note(ALL_EXCLUDED, 'info') : '');
@@ -98,32 +148,66 @@ const cssStr = (s: string) => `"${noDash(s).replace(/\\/g, '\\\\').replace(/"/g,
 /* Render context                                                      */
 /* ------------------------------------------------------------------ */
 interface Ctx {
-  /** report with exclusions applied */
+  /** report with tone and exclusions applied */
   r: MonthlyReport;
-  /** report before exclusions (still cleaned) */
+  /** report with the tone applied, before exclusions (still cleaned) */
   orig: MonthlyReport;
+  /** cleaned report before tone and exclusions */
+  pre: MonthlyReport;
+  flags: ToneFlags;
+  ed: Editor;
   p: ReportPalette;
   design: ReportDesign;
   branding: ReportBranding;
   fontB: string;
 }
 
+/** Cell helpers bound to a section's editor and the tone (negative changes hidden in positive tone). */
+const cellKit = (E: Ed, flags: ToneFlags) => {
+  const hideBad = (t: Tone) => t === 'bad' && flags.hideNegativeChanges;
+  const num = (key: string, label: string, text: string) => `<div class="num">${E(key, label, text, { num: true })}</div>`;
+  /** Value, then "previous → change" (left out when the change is negative in positive tone). */
+  const change = (key: string, label: string, cur: number, prev: number, d = 0, o: { pct?: boolean; suffix?: string } = {}) => {
+    const diff = cur - prev;
+    const t = toneOf(diff);
+    const sfx = o.suffix || '';
+    const main = num(key, label, fmt(cur, d) + sfx);
+    if (hideBad(t)) return main;
+    const delta = o.pct && prev ? signed((diff / prev) * 100, 1, '%') : signed(diff, d, sfx);
+    return `${main}<div class="sub">${fmt(prev, d)}${sfx} → <b class="${toneCls(t)}">${delta}</b></div>`;
+  };
+  const position = (key: string, label: string, cur: number, prev: number) => {
+    if (!cur) return '<div class="num muted">n/a</div>';
+    const main = num(key, label, fmt(cur, 1));
+    if (!prev) return `${main}<div class="sub">new</div>`;
+    const t = toneOf(prev - cur);
+    return hideBad(t) ? main : `${main}<div class="sub">was ${fmt(prev, 1)} <b class="${toneCls(t)}">${positionChangeText(cur, prev)}</b></div>`;
+  };
+  const count = (key: string, label: string, cur: number, prev: number | null) => {
+    const c = countChange(cur, prev);
+    const main = num(key, label, fmt(cur));
+    if (hideBad(c.tone)) return main;
+    return `${main}<div class="sub">${prev === null ? 'prev n/a' : `${fmt(prev)} → <b class="${toneCls(c.tone)}">${esc(c.text)}</b>`}</div>`;
+  };
+  /** Rank change ("+3", "new", "lost"); empty when negative in positive tone. */
+  const rankChange = (key: string, label: string, m: { text: string; tone: Tone }) => (hideBad(m.tone) ? '' : `<b class="${toneCls(m.tone)}">${E(key, label, m.text, { num: true })}</b>`);
+  const kpiGrid = (cards: KpiCard[], cls = 'kpis') =>
+    cards.length
+      ? `<div class="${cls}">${cards
+          .map(k => {
+            const at = (f: string) => `kpi.${k.key}.${f}`;
+            return `<div class="card kpi"><div class="kpi-l">${E(at('label'), `${k.label} label`, k.label)}</div><div class="kpi-v">${E(at('value'), `${k.label} value`, k.value, { num: true })}</div><div class="kpi-f">${
+              k.delta ? `<span class="kpi-d ${toneCls(k.tone)}">${E(at('delta'), `${k.label} change`, k.delta, { num: true })}</span>` : ''
+            }<span class="kpi-s">${E(at('sub'), `${k.label} note`, k.sub)}</span></div></div>`;
+          })
+          .join('')}</div>`
+      : '';
+  return { hideBad, num, change, position, count, rankChange, kpiGrid };
+};
+
 /* ------------------------------------------------------------------ */
 /* Section bodies                                                      */
 /* ------------------------------------------------------------------ */
-const queryTable = (rows: ReportQueryRow[]) =>
-  table(
-    ['Query', 'Clicks', 'Impressions', 'CTR', 'Position'],
-    rows.map(q => [
-      `<div class="main">${esc(q.query)}${q.isBranded ? ' <span class="pill">brand</span>' : ''}</div>`,
-      change(q.clicks, q.prevClicks),
-      `<div class="num">${fmt(q.impressions)}</div>`,
-      `<div class="num">${fmt(q.ctr, 1)}%</div>`,
-      position(q.position, q.prevPosition)
-    ]),
-    { opt: [2, 3] }
-  );
-
 const sectionBody = (id: ReportSectionId, c: Ctx): string => {
   const r = c.r;
   const s = r.snapshotData;
@@ -131,12 +215,31 @@ const sectionBody = (id: ReportSectionId, c: Ctx): string => {
   const n = dataNotes(c.orig);
   const empty = sectionEmptyNote(id, c.orig);
   const p = c.p;
+  const E = c.ed.at(id, id);
+  const k = cellKit(E, c.flags);
+  const label = (key: string, text: string, what: string) => E(`${key}.label`, `${what}: ${text}`, text);
+  const queryTable = (rows: ReportQueryRow[]) =>
+    table(
+      ['Query', 'Clicks', 'Impressions', 'CTR', 'Position'],
+      rows.map(q => {
+        const key = textKey('query', q.query);
+        return [
+          `<div class="main">${label(key, q.query, 'Query')}${q.isBranded ? ' <span class="pill">brand</span>' : ''}</div>`,
+          k.change(`${key}.clicks`, `Clicks for ${q.query}`, q.clicks, q.prevClicks),
+          k.num(`${key}.impressions`, `Impressions for ${q.query}`, fmt(q.impressions)),
+          k.num(`${key}.ctr`, `CTR for ${q.query}`, `${fmt(q.ctr, 1)}%`),
+          k.position(`${key}.position`, `Position for ${q.query}`, q.position, q.prevPosition)
+        ];
+      }),
+      { opt: [2, 3] }
+    );
   switch (id) {
     case 'summary': {
-      return `${kpiGrid(reportKpiCards(r))}
+      const hl = uniqueIds();
+      return `${k.kpiGrid(reportKpiCards(r))}
         <p class="caption">${esc(s.period.label)} compared with ${esc(s.period.prevLabel)}. Clicks, impressions, CTR and position from Google Search Console; sessions from Google Analytics 4; positions of tracked keywords from rank checks. Avg position: ▲ = moved up.</p>
-        ${s.narrative.length ? `<h3>Highlights</h3><ul class="bullets">${s.narrative.map(b => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
-        ${s.aiSummary ? `<h3>Analyst summary</h3><p class="prose">${multiline(s.aiSummary)}</p>` : ''}`;
+        ${s.narrative.length ? `<h3>Highlights</h3><ul class="bullets">${s.narrative.map((b, i) => `<li>${E(`hl.${hl(textHash(b))}`, `Highlight ${i + 1}`, b)}</li>`).join('')}</ul>` : ''}
+        ${s.aiSummary ? `<h3>Analyst summary</h3><p class="prose">${E('analyst', 'Analyst summary', s.aiSummary, { multi: true })}</p>` : ''}`;
     }
     case 'traffic': {
       if (empty) return note(empty);
@@ -155,7 +258,9 @@ const sectionBody = (id: ReportSectionId, c: Ctx): string => {
           fontFamily: c.fontB,
           ariaLabel: `${title} by day`
         })}
-          <div class="legend"><span><i style="background:${p.primaryInk}"></i>${esc(s.period.label)}: <b>${fmt(cur)}</b></span><span><i class="dash"></i>${esc(s.period.prevLabel)}: <b>${prev === null ? 'no data' : fmt(prev)}</b></span></div></div>`;
+          <div class="legend"><span><i style="background:${p.primaryInk}"></i>${esc(s.period.label)}: <b>${E(`total.${pick}`, `${title}: total`, fmt(cur), { num: true })}</b></span><span><i class="dash"></i>${esc(
+            s.period.prevLabel
+          )}: <b>${prev === null ? 'no data' : fmt(prev)}</b></span></div></div>`;
       };
       return `<div class="charts">${chart('sessions', 'Sessions per day', n.ga)}${chart('clicks', 'Organic clicks per day', n.gsc)}</div>
         <p class="caption">Day of month on the horizontal axis. Solid line: this month; dashed: previous month.</p>
@@ -163,7 +268,10 @@ const sectionBody = (id: ReportSectionId, c: Ctx): string => {
           s.channels.length
             ? `<h3>Sessions by channel</h3>${table(
                 ['Channel', 'Sessions', 'Share'],
-                s.channels.map(ch => [cell(ch.channel), change(ch.sessions, ch.prevSessions, 0, { pct: true }), `<div class="num">${fmt(ch.sharePct, 1)}%</div>`])
+                s.channels.map(ch => {
+                  const key = textKey('channel', ch.channel);
+                  return [cell(label(key, ch.channel, 'Channel')), k.change(`${key}.sessions`, `Sessions from ${ch.channel}`, ch.sessions, ch.prevSessions, 0, { pct: true }), k.num(`${key}.share`, `Share of ${ch.channel}`, `${fmt(ch.sharePct, 1)}%`)];
+                })
               )}`
             : ''
         }`;
@@ -174,7 +282,15 @@ const sectionBody = (id: ReportSectionId, c: Ctx): string => {
         excludedAll(o.topPages.length, s.topPages.length) ||
         table(
           ['Page', 'Clicks', 'Sessions', 'Position'],
-          s.topPages.map(pg => [cell(pg.path, pg.category), change(pg.clicks, pg.prevClicks), change(pg.sessions, pg.prevSessions), position(pg.position, pg.prevPosition)]),
+          s.topPages.map(pg => {
+            const key = pageKey(pg.path);
+            return [
+              cell(label(key, pg.path, 'Page'), pg.category),
+              k.change(`${key}.clicks`, `Clicks for ${pg.path}`, pg.clicks, pg.prevClicks),
+              k.change(`${key}.sessions`, `Sessions for ${pg.path}`, pg.sessions, pg.prevSessions),
+              k.position(`${key}.position`, `Position for ${pg.path}`, pg.position, pg.prevPosition)
+            ];
+          }),
           { opt: [3] }
         )
       }`;
@@ -182,9 +298,15 @@ const sectionBody = (id: ReportSectionId, c: Ctx): string => {
       if (empty) return note(empty);
       const b = s.brandSplit;
       const total = b ? b.branded.clicks + b.nonBranded.clicks : 0;
+      const splitCard = (key: 'nonBranded' | 'branded', title: string) => {
+        const v = b ? b[key] : null;
+        if (!v) return '';
+        const was = k.hideBad(toneOf(v.clicks - v.prevClicks)) ? '' : ` · was ${fmt(v.prevClicks)}`;
+        return `<div class="card"><div class="kpi-l">${esc(title)}</div><div class="kpi-v">${E(`split.${key}`, title, fmt(v.clicks), { num: true })}</div><div class="kpi-s">${fmt((v.clicks / total) * 100, 0)}% of clicks${was}</div></div>`;
+      };
       const split =
         b && total > 0
-          ? `<div class="split"><div class="card"><div class="kpi-l">Non-branded clicks</div><div class="kpi-v">${fmt(b.nonBranded.clicks)}</div><div class="kpi-s">${fmt((b.nonBranded.clicks / total) * 100, 0)}% of clicks · was ${fmt(b.nonBranded.prevClicks)}</div></div><div class="card"><div class="kpi-l">Branded clicks</div><div class="kpi-v">${fmt(b.branded.clicks)}</div><div class="kpi-s">${fmt((b.branded.clicks / total) * 100, 0)}% of clicks · was ${fmt(b.branded.prevClicks)}</div></div></div>
+          ? `<div class="split">${splitCard('nonBranded', 'Non-branded clicks')}${splitCard('branded', 'Branded clicks')}</div>
              <p class="caption">Branded = the query contains ${(s.dataStatus.brandTerms || []).map(t => `“${esc(t)}”`).join(', ') || 'a brand term'}.</p>`
           : '';
       const hasBrand = o.topBrandedQueries.length > 0;
@@ -196,30 +318,48 @@ const sectionBody = (id: ReportSectionId, c: Ctx): string => {
     }
     case 'keywords': {
       if (empty) return note(empty);
-      const k = s.keywords;
-      const maxB = Math.max(1, ...k.buckets.map(bk => bk.count));
-      const bars = k.buckets
-        .map(
-          bk => `<div class="bar"><span class="bl">${esc(bk.label)}</span><span class="bt"><span style="width:${((bk.count / maxB) * 100).toFixed(1)}%;background:${bk.key === 'none' ? p.faint : p.primaryInk}"></span></span><span class="bv">${fmt(bk.count)}${
-            bk.prevCount !== null ? ` <small class="${toneCls(bk.key === 'none' ? toneOf(bk.count - bk.prevCount, false) : toneOf(bk.count - bk.prevCount))}">${signed(bk.count - bk.prevCount)}</small>` : ''
-          }</span></div>`
-        )
+      const kw = s.keywords;
+      const maxB = Math.max(1, ...kw.buckets.map(bk => bk.count));
+      const bars = kw.buckets
+        .map(bk => {
+          const t = bk.prevCount === null ? 'none' : toneOf(bk.count - bk.prevCount, bk.key !== 'none');
+          const delta = bk.prevCount !== null && !k.hideBad(t) ? ` <small class="${toneCls(t)}">${signed(bk.count - bk.prevCount)}</small>` : '';
+          return `<div class="bar"><span class="bl">${esc(bk.label)}</span><span class="bt"><span style="width:${((bk.count / maxB) * 100).toFixed(1)}%;background:${bk.key === 'none' ? p.faint : p.primaryInk}"></span></span><span class="bv">${E(
+            `${rowKey('bucket', bk.key)}.count`,
+            `Keywords ${bk.label}`,
+            fmt(bk.count),
+            { num: true }
+          )}${delta}</span></div>`;
+        })
         .join('');
-      const kwTable = (rows: typeof k.gainers) =>
+      const kwTable = (rows: typeof kw.gainers) =>
         table(
           ['Keyword', 'Now', 'Before', 'Change'],
           rows.map(w => {
-            const m = rankMove(w.rank, w.prevRank, w.checked, w.prevChecked);
-            return [cell(w.keyword, w.url ? w.url.replace(/^https?:\/\/[^/]+/, '') : ''), esc(rankText(w.rank, w.checked)) + rankSourceTag(w), esc(rankText(w.prevRank, w.prevChecked)), `<b class="${toneCls(m.tone)}">${esc(m.text)}</b>`];
+            const key = textKey('kw', w.keyword);
+            return [
+              cell(label(key, w.keyword, 'Keyword'), w.url ? w.url.replace(/^https?:\/\/[^/]+/, '') : ''),
+              E(`${key}.now`, `Rank now for ${w.keyword}`, rankText(w.rank, w.checked), { num: true }) + rankSourceTag(w),
+              E(`${key}.before`, `Rank before for ${w.keyword}`, rankText(w.prevRank, w.prevChecked), { num: true }),
+              k.rankChange(`${key}.change`, `Rank change for ${w.keyword}`, rankMove(w.rank, w.prevRank, w.checked, w.prevChecked))
+            ];
           }),
           { opt: [2] }
         );
-      const list = (rows: typeof k.gainers, before: number, none: string) => (rows.length ? kwTable(rows) : excludedAll(before, 0) || note(none, 'info'));
+      const list = (rows: typeof kw.gainers, before: number, none: string) => (rows.length ? kwTable(rows) : excludedAll(before, 0) || note(none, 'info'));
+      const mini = (key: string, value: number, tone: 'good' | 'bad', text: string) =>
+        `<div class="card"><b class="${k.hideBad(tone) ? 'flat' : tone}">${E(`move.${key}`, `Keywords ${text}`, fmt(value), { num: true })}</b> ${esc(text)}</div>`;
+      const moves = [
+        mini('improved', kw.improved, 'good', 'improved'),
+        c.flags.hideDeclines ? '' : mini('declined', kw.declined, 'bad', 'declined'),
+        mini('new', kw.newlyRanking, 'good', 'newly ranking'),
+        c.flags.hideDeclines ? '' : mini('lost', kw.lost, 'bad', 'dropped out')
+      ].join('');
       return `${note(n.rankInfo, 'info')}${note(n.prevRanks, 'info')}${n.rankLegend ? `<p class="caption">${esc(n.rankLegend)}</p>` : ''}
-        <div class="two"><div><h3>Ranking distribution (${fmt(k.checked)} of ${fmt(k.tracked)} checked)</h3><div class="bars">${bars}</div></div>
-        <div><h3>Movement</h3><div class="mini"><div class="card"><b class="good">${fmt(k.improved)}</b> improved</div><div class="card"><b class="bad">${fmt(k.declined)}</b> declined</div><div class="card"><b class="good">${fmt(k.newlyRanking)}</b> newly ranking</div><div class="card"><b class="bad">${fmt(k.lost)}</b> dropped out</div></div></div></div>
-        <h3>Biggest gainers</h3>${list(k.gainers, o.keywords.gainers.length, 'No keyword moved up compared with the previous rank check.')}
-        <h3>Biggest losers</h3>${list(k.losers, o.keywords.losers.length, 'No keyword moved down compared with the previous rank check.')}`;
+        <div class="two"><div><h3>Ranking distribution (${fmt(kw.checked)} of ${fmt(kw.tracked)} checked)</h3><div class="bars">${bars}</div></div>
+        <div><h3>Movement</h3><div class="mini">${moves}</div></div></div>
+        <h3>Biggest gainers</h3>${list(kw.gainers, o.keywords.gainers.length, 'No keyword moved up compared with the previous rank check.')}
+        ${c.flags.hideDeclines ? '' : `<h3>Biggest losers</h3>${list(kw.losers, o.keywords.losers.length, 'No keyword moved down compared with the previous rank check.')}`}`;
     }
     case 'declining':
       if (empty) return note(empty, s.dataStatus.ga4Rows ? 'info' : 'warn');
@@ -227,46 +367,58 @@ const sectionBody = (id: ReportSectionId, c: Ctx): string => {
         excludedAll(o.declining.length, s.declining.length) ||
         table(
           ['Page', 'Sessions', 'Clicks', 'Recovery plan'],
-          s.declining.map(d => [
-            cell(d.path, `${d.category} · ${d.priority} priority`),
-            `<div class="num">${fmt(d.sessions)}</div><div class="sub">${fmt(d.prevSessions)} → <b class="bad">${signed(-Math.abs(d.loss))} (${signed(-Math.abs(d.dropPct), 1, '%')})</b></div>`,
-            change(d.clicks, d.prevClicks),
-            `<div class="plan">${
-              d.actions.length ? `<ul>${d.actions.map(a => `<li>${esc(a.title)} <span class="pill">${esc(a.status)}</span></li>`).join('')}</ul>` : `<div class="sub">Suggested: ${esc(d.suggestedAction)}</div>`
-            }</div>`
-          ]),
+          s.declining.map(d => {
+            const key = pageKey(d.path);
+            return [
+              cell(label(key, d.path, 'Page'), `${d.category} · ${d.priority} priority`),
+              k.num(`${key}.sessions`, `Sessions for ${d.path}`, fmt(d.sessions)) +
+                (k.hideBad('bad') ? '' : `<div class="sub">${fmt(d.prevSessions)} → <b class="bad">${signed(-Math.abs(d.loss))} (${signed(-Math.abs(d.dropPct), 1, '%')})</b></div>`),
+              k.change(`${key}.clicks`, `Clicks for ${d.path}`, d.clicks, d.prevClicks),
+              `<div class="plan">${
+                d.actions.length ? `<ul>${d.actions.map(a => `<li>${esc(a.title)} <span class="pill">${esc(a.status)}</span></li>`).join('')}</ul>` : `<div class="sub">Suggested: ${esc(d.suggestedAction)}</div>`
+              }</div>`
+            ];
+          }),
           { numericFrom: 1, opt: [2] }
         )
       );
     case 'work': {
       const w = s.work;
-      const list = (rows: typeof w.completed, none: string, dateLabel: string) =>
-        rows.length
+      const list = (rows: typeof w.completed, kind: string, none: string, dateLabel: string) => {
+        const uid = uniqueIds();
+        return rows.length
           ? `<ul class="tasks">${rows
               .map(
-                a => `<li><div class="main">${esc(a.title)}${a.carryOver ? ' <span class="pill">carried over</span>' : ''}</div><div class="sub">${esc(
+                a => `<li><div class="main">${E(`${uid(textKey(kind, a.title))}.title`, `Task: ${a.title}`, a.title)}${a.carryOver ? ' <span class="pill">carried over</span>' : ''}</div><div class="sub">${esc(
                   [a.typeLabel, a.page || a.keyword, a.date ? `${dateLabel} ${a.date}` : '', a.assignee].filter(Boolean).join(' · ')
                 )}</div></li>`
               )
               .join('')}</ul>`
           : note(none, 'info');
-      return `<h3>Completed this month (${w.completed.length})</h3>${list(w.completed, 'No activities were marked completed in this month.', 'done')}
-        <h3>In progress (${w.inProgress.length})</h3>${list(w.inProgress, 'Nothing is in progress right now.', 'started')}
-        <h3>Next month plan (${w.nextMonth.length})</h3>${list(w.nextMonth, 'No activities are planned for next month yet. Plan them in the Activity Planner.', 'planned')}`;
+      };
+      return `<h3>Completed this month (${w.completed.length})</h3>${list(w.completed, 'done', 'No activities were marked completed in this month.', 'done')}
+        <h3>In progress (${w.inProgress.length})</h3>${list(w.inProgress, 'doing', 'Nothing is in progress right now.', 'started')}
+        <h3>Next month plan (${w.nextMonth.length})</h3>${list(w.nextMonth, 'next', 'No activities are planned for next month yet. Plan them in the Activity Planner.', 'planned')}`;
     }
     case 'pipeline':
+      // positive tone left out every row (all were regressions): say so neutrally instead of "no optimized pages"
+      if (!o.pipelineWins.length && c.pre.snapshotData.pipelineWins.length) return note('No optimization wins to show for this period.', 'info');
       if (empty) return note(empty, 'info');
       return `<p class="caption">Before = the 28 days before the work was completed; after = the latest 28 days of data.</p>${
         excludedAll(o.pipelineWins.length, s.pipelineWins.length) ||
         table(
           ['Page', 'Result', 'Sessions', 'Clicks', 'Position'],
-          s.pipelineWins.map(pw => [
-            cell(pw.path, pw.workDone.join(' · ') || pw.category),
-            `<span class="pill ${pw.outcome === 'positive_win' ? 'win' : pw.outcome === 'negative_regression' ? 'loss' : ''}">${esc(pw.outcomeLabel)}</span>`,
-            change(pw.after.sessions, pw.before.sessions, 0, { pct: true }),
-            change(pw.after.clicks, pw.before.clicks, 0, { pct: true }),
-            position(pw.after.position, pw.before.position)
-          ]),
+          s.pipelineWins.map(pw => {
+            const key = pageKey(pw.path);
+            const pill = pw.outcome === 'positive_win' ? 'win' : pw.outcome === 'negative_regression' && !c.flags.hideNegativeChanges ? 'loss' : '';
+            return [
+              cell(label(key, pw.path, 'Page'), pw.workDone.join(' · ') || pw.category),
+              `<span class="pill ${pill}">${E(`${key}.result`, `Result for ${pw.path}`, pw.outcomeLabel)}</span>`,
+              k.change(`${key}.sessions`, `Sessions after for ${pw.path}`, pw.after.sessions, pw.before.sessions, 0, { pct: true }),
+              k.change(`${key}.clicks`, `Clicks after for ${pw.path}`, pw.after.clicks, pw.before.clicks, 0, { pct: true }),
+              k.position(`${key}.position`, `Position after for ${pw.path}`, pw.after.position, pw.before.position)
+            ];
+          }),
           { numericFrom: 2, opt: [3, 4] }
         )
       }`;
@@ -275,11 +427,12 @@ const sectionBody = (id: ReportSectionId, c: Ctx): string => {
       if (!a) return note(AI_SECTION_MISSING, 'info');
       const ex = exclusionSets(r.config.exclusions);
       const cardsAll = aiVisibilityCards(r);
-      const cards = { overview: cardsAll.overview.filter(k => !ex.metrics.has(k.key)), referrals: cardsAll.referrals.filter(k => !ex.metrics.has(k.key)) };
+      const shown = (cards: KpiCard[]) => cards.filter(x => !ex.metrics.has(x.key)).map(x => toneCard(x, c.flags, s.period.label));
+      const cards = { overview: shown(cardsAll.overview), referrals: shown(cardsAll.referrals) };
       const share = brandedShare(r);
       const b = a.branded;
       const ref = a.referrals;
-      const overview = `<h3>AI Overviews and AI Mode (Google Search)</h3>${kpiGrid(cards.overview, 'kpis k3')}${note(a.aiOverview.note, 'info')}`;
+      const overview = `<h3>AI Overviews and AI Mode (Google Search)</h3>${k.kpiGrid(cards.overview, 'kpis k3')}${note(a.aiOverview.note, 'info')}`;
       const origPages = o.aiVisibility?.referrals.pages.length || 0;
       const refTables =
         ref.sources.length || origPages
@@ -287,7 +440,14 @@ const sectionBody = (id: ReportSectionId, c: Ctx): string => {
               ref.sources.length
                 ? table(
                     ['Assistant', 'Sessions', 'Key events'],
-                    ref.sources.map(x => [cell(x.label, `${fmt(x.engagedSessions)} engaged`), change(x.sessions, x.prevSessions, 0, { pct: true }), `<div class="num">${fmt(x.keyEvents)}</div>`]),
+                    ref.sources.map(x => {
+                      const key = textKey('source', x.label);
+                      return [
+                        cell(label(key, x.label, 'Assistant'), `${fmt(x.engagedSessions)} engaged`),
+                        k.change(`${key}.sessions`, `Sessions from ${x.label}`, x.sessions, x.prevSessions, 0, { pct: true }),
+                        k.num(`${key}.keyEvents`, `Key events from ${x.label}`, fmt(x.keyEvents))
+                      ];
+                    }),
                     { opt: [2] }
                   )
                 : note('No assistant sessions in this period.', 'info')
@@ -296,47 +456,70 @@ const sectionBody = (id: ReportSectionId, c: Ctx): string => {
               (ref.pages.length
                 ? table(
                     ['Page', 'Sessions', 'Key events'],
-                    ref.pages.map(x => [cell(x.path, x.topSource ? `mostly ${x.topSource}` : ''), change(x.sessions, x.prevSessions, 0, { pct: true }), `<div class="num">${fmt(x.keyEvents)}</div>`]),
+                    ref.pages.map(x => {
+                      const key = pageKey(x.path);
+                      return [
+                        cell(label(key, x.path, 'Page'), x.topSource ? `mostly ${x.topSource}` : ''),
+                        k.change(`${key}.sessions`, `AI sessions for ${x.path}`, x.sessions, x.prevSessions, 0, { pct: true }),
+                        k.num(`${key}.keyEvents`, `Key events for ${x.path}`, fmt(x.keyEvents))
+                      ];
+                    }),
                     { opt: [2] }
                   )
                 : note('No landing pages from AI assistants in this period.', 'info'))
             }</div></div>`
           : '';
-      const referrals = `<h3>Visits from AI assistants (Google Analytics)</h3>${kpiGrid(cards.referrals, 'kpis k3')}${
+      const referrals = `<h3>Visits from AI assistants (Google Analytics)</h3>${k.kpiGrid(cards.referrals, 'kpis k3')}${
         ref.status === 'ok' && ref.sessions.cur ? `<p class="caption">${esc(ref.note)}</p>` : note(ref.note, 'info')
       }${refTables}`;
-      const brandBox = (label: string, v: typeof b.branded, sh: number | null, psh: number | null) =>
-        `<div class="card"><div class="kpi-l">${esc(label)}</div><div class="kpi-v">${fmt(v.clicks)}</div><div class="kpi-s">${sh === null ? 'n/a' : `${fmt(sh, 0)}% of clicks`}${
-          sh !== null && psh !== null ? ` (${esc(signed(sh - psh, 1, ' pp'))})` : ''
-        }${v.prevClicks !== null ? `, <b class="${toneCls(toneOf(v.clicks - v.prevClicks))}">${signed(v.clicks - v.prevClicks)}</b> clicks` : ''}</div></div>`;
+      const brandBox = (key: 'nonBranded' | 'branded', title: string, sh: number | null, psh: number | null) => {
+        const v = b[key];
+        const pp = sh !== null && psh !== null && !k.hideBad(toneOf(sh - psh)) ? ` (${esc(signed(sh - psh, 1, ' pp'))})` : '';
+        const t = v.prevClicks !== null ? toneOf(v.clicks - v.prevClicks) : 'none';
+        const clicks = v.prevClicks !== null && !k.hideBad(t) ? `, <b class="${toneCls(t)}">${signed(v.clicks - v.prevClicks)}</b> clicks` : '';
+        return `<div class="card"><div class="kpi-l">${esc(title)}</div><div class="kpi-v">${E(`brand.${key}`, title, fmt(v.clicks), { num: true })}</div><div class="kpi-s">${
+          sh === null ? 'n/a' : `${fmt(sh, 0)}% of clicks`
+        }${pp}${clicks}</div></div>`;
+      };
       const brand = `<h3>Branded vs non-branded (Google classification)</h3>${
         b.status === 'ok' && share
-          ? `<div class="split">${brandBox('Non-branded clicks', b.nonBranded, share.nonShare, share.prevNonShare)}${brandBox('Branded clicks', b.branded, share.share, share.prevShare)}</div><p class="caption">${esc(b.note)}</p>`
+          ? `<div class="split">${brandBox('nonBranded', 'Non-branded clicks', share.nonShare, share.prevNonShare)}${brandBox('branded', 'Branded clicks', share.share, share.prevShare)}</div><p class="caption">${esc(b.note)}</p>`
           : note(b.note, 'info')
       }`;
       const surfaces = `<h3>Other Google surfaces</h3>${
         a.searchTypes.length
           ? `${note(a.searchTypesNote, 'info')}${table(
               ['Surface', 'Clicks', 'Impressions'],
-              a.searchTypes.map(t => [cell(t.label), countCell(t.clicks, t.prevClicks), countCell(t.impressions, t.prevImpressions)])
+              a.searchTypes.map(t => {
+                const key = textKey('surface', t.type);
+                return [cell(label(key, t.label, 'Surface')), k.count(`${key}.clicks`, `${t.label} clicks`, t.clicks, t.prevClicks), k.count(`${key}.impressions`, `${t.label} impressions`, t.impressions, t.prevImpressions)];
+              })
             )}`
           : note(a.searchTypesNote, 'info')
       }`;
       return overview + referrals + brand + surfaces;
     }
-    case 'recommendations':
+    case 'recommendations': {
+      const rec = uniqueIds();
       return s.recommendations.length
-        ? `<ol class="recs">${s.recommendations.map((t, i) => `<li class="card"><span class="rec-n">${i + 1}</span><span>${esc(t)}</span></li>`).join('')}</ol>`
+        ? `<ol class="recs">${s.recommendations.map((t, i) => `<li class="card"><span class="rec-n">${i + 1}</span><span>${E(`rec.${rec(textHash(t))}`, `Recommendation ${i + 1}`, t)}</span></li>`).join('')}</ol>`
         : note('No recommendations for this period.', 'info');
+    }
     case 'appendix': {
       if (empty) return note(empty);
+      if (!o.keywords.all.length) return note('No keyword rankings to show for this period.', 'info');
       return `${note(n.rankInfo, 'info')}${n.rankLegend ? `<p class="caption">${esc(n.rankLegend)}</p>` : ''}${
         excludedAll(o.keywords.all.length, s.keywords.all.length) ||
         table(
           ['Keyword', 'Rank', 'Previous', 'Change'],
-          s.keywords.all.map(k => {
-            const m = rankMove(k.rank, k.prevRank, k.checked, k.prevChecked);
-            return [cell(k.keyword, [k.category, k.isBranded ? 'brand' : ''].filter(Boolean).join(' · ')), esc(rankText(k.rank, k.checked)) + rankSourceTag(k), esc(rankText(k.prevRank, k.prevChecked)), `<b class="${toneCls(m.tone)}">${esc(m.text)}</b>`];
+          s.keywords.all.map(kw => {
+            const key = textKey('kw', kw.keyword);
+            return [
+              cell(label(key, kw.keyword, 'Keyword'), [kw.category, kw.isBranded ? 'brand' : ''].filter(Boolean).join(' · ')),
+              E(`${key}.rank`, `Rank for ${kw.keyword}`, rankText(kw.rank, kw.checked), { num: true }) + rankSourceTag(kw),
+              E(`${key}.prev`, `Previous rank for ${kw.keyword}`, rankText(kw.prevRank, kw.prevChecked), { num: true }),
+              k.rankChange(`${key}.change`, `Rank change for ${kw.keyword}`, rankMove(kw.rank, kw.prevRank, kw.checked, kw.prevChecked))
+            ];
           }),
           { opt: [2] }
         )
@@ -375,26 +558,28 @@ export interface ReportParts {
   clientName: string;
   periodLabel: string;
   docTitle: string;
+  /** Every editable text and number in this rendering, in document order of first appearance (sections first, then cover, intro, end). */
+  editables: ReportEditable[];
 }
 
 const coverHtml = (c: Ctx, meta: ReturnType<typeof resolveMeta>, company: CompanyProfile) => {
   const { design, branding: b, p } = c;
   const s = c.r.snapshotData;
   const layout = design.coverLayout;
-  // background behind the logo decides the logo variant
-  const coverFill = layout === 'band' || layout === 'split' || layout === 'full-bleed' ? (p.dark && layout === 'full-bleed' ? p.bg : p.primary) : p.bg;
-  const logoOn = (bgc: string) => (isDarkHex(bgc) ? b.logoDarkUrl || b.logoUrl : b.logoUrl);
-  const brand = (bgc: string) => {
-    const logo = logoOn(bgc);
-    return `<div class="cv-brand">${logo ? `<img class="cv-logo" src="${esc(logo)}" alt="${esc(company.name || 'Logo')}">` : company.name ? `<span class="cv-coname">${esc(company.name)}</span>` : ''}</div>`;
-  };
+  const E = c.ed.at('cover', 'cover');
+  // The logo variant follows the colour of the surface it sits on (themes.coverLogoSurface mirrors the cover CSS).
+  const logo = logoForBackground(b, surfaceTone(coverLogoSurface(layout, p)));
+  const brand = `<div class="cv-brand">${
+    logo ? `<img class="cv-logo" src="${esc(logo)}" alt="${esc(company.name || 'Logo')}">` : company.name ? `<span class="cv-coname">${esc(company.name)}</span>` : ''
+  }</div>`;
   const chip = `<div class="cv-chip">${esc(s.period.label)}</div>`;
-  const eyebrow = `<div class="cv-eyebrow">Monthly SEO report</div>`;
-  const title = `<h1 class="cv-title">${esc(c.r.title)}</h1>`;
-  const client = `<div class="cv-client">${esc(meta.clientName)}</div>${meta.domain ? `<div class="cv-domain">${esc(meta.domain)}</div>` : ''}`;
+  const eyebrow = `<div class="cv-eyebrow">${E('eyebrow', 'Cover label', 'Monthly SEO report')}</div>`;
+  const title = `<h1 class="cv-title">${E('title', 'Report title', c.r.title)}</h1>`;
+  const client = `<div class="cv-client">${E('client', 'Client name', meta.clientName)}</div>${meta.domain ? `<div class="cv-domain">${esc(meta.domain)}</div>` : ''}`;
+  const clientName = c.ed.value('cover.client', meta.clientName);
   const by = [meta.preparedBy, company.name].filter(Boolean).join(', ') || 'Not set';
   const metaGrid = `<div class="cv-meta">
-    <div><span class="k">Prepared for</span><span class="v">${esc(meta.clientName)}</span></div>
+    <div><span class="k">Prepared for</span><span class="v">${esc(clientName)}</span></div>
     <div><span class="k">Prepared by</span><span class="v">${esc(by)}</span></div>
     <div><span class="k">Reporting period</span><span class="v">${esc(s.period.label)}${s.period.isPartial ? ' (partial)' : ''}</span></div>
     <div><span class="k">Generated</span><span class="v">${esc(meta.generated)}</span></div>
@@ -405,39 +590,46 @@ const coverHtml = (c: Ctx, meta: ReturnType<typeof resolveMeta>, company: Compan
     return m ? [m[1], m[2]] : [s.period.label, ''];
   })();
   const on = p.onPrimary;
+  // At-a-glance values share the summary KPI keys, so an edited KPI shows the same on the cover.
+  const G = c.ed.at('cover', 'summary');
   const glanceCards = reportKpiCards(c.r)
     .filter(k => k.value !== 'n/a' && k.key !== 'tasks')
     .slice(0, 3);
   const glance = glanceCards.length
     ? `<div class="cv-glance">${glanceCards
-        .map(k => `<div><span class="g-l">${esc(k.label)}</span><span class="g-v">${esc(k.value)}</span>${k.delta ? `<span class="g-d ${toneCls(k.tone)}">${esc(k.delta)}</span>` : ''}</div>`)
+        .map(
+          k =>
+            `<div><span class="g-l">${G(`kpi.${k.key}.label`, `${k.label} label`, k.label)}</span><span class="g-v">${G(`kpi.${k.key}.value`, `${k.label} value`, k.value, { num: true })}</span>${
+              k.delta ? `<span class="g-d ${toneCls(k.tone)}">${G(`kpi.${k.key}.delta`, `${k.label} change`, k.delta, { num: true })}</span>` : ''
+            }</div>`
+        )
         .join('')}</div>`
     : '';
   switch (layout) {
     case 'band':
       return `<section class="cover cv-band-l"><div class="cv-band">
         <svg class="cv-deco" viewBox="0 0 400 400" aria-hidden="true"><circle cx="300" cy="120" r="190" fill="none" stroke="${on}" stroke-opacity=".10" stroke-width="2"/><circle cx="300" cy="120" r="130" fill="none" stroke="${on}" stroke-opacity=".10" stroke-width="2"/><circle cx="300" cy="120" r="70" fill="${p.accent}" fill-opacity=".9"/></svg>
-        <div class="cv-row">${brand(p.primary)}${chip}</div><div class="cv-head">${eyebrow}${title}</div></div>
+        <div class="cv-row">${brand}${chip}</div><div class="cv-head">${eyebrow}${title}</div></div>
         <div class="cv-rule"></div>
         <div class="cv-body">${client}${glance}</div>
         <div class="cv-foot">${metaGrid}${contact}</div></section>`;
     case 'split':
-      return `<section class="cover cv-split-l"><div class="cv-side">${brand(p.primary)}
+      return `<section class="cover cv-split-l"><div class="cv-side">${brand}
         <div class="cv-big"><span>${esc(periodA)}</span>${periodB ? `<span class="y">${esc(periodB)}</span>` : ''}</div><div class="cv-accent"></div></div>
         <div class="cv-main">${eyebrow}${title}${client}${glance}<div class="cv-spacer"></div>${metaGrid}${contact}</div></section>`;
     case 'full-bleed':
       return `<section class="cover cv-full-l">
         <svg class="cv-deco" viewBox="0 0 600 600" aria-hidden="true"><circle cx="470" cy="470" r="210" fill="${p.accent}"/><circle cx="470" cy="470" r="290" fill="none" stroke="${p.dark ? p.text : on}" stroke-opacity=".18" stroke-width="2"/><circle cx="470" cy="470" r="370" fill="none" stroke="${p.dark ? p.text : on}" stroke-opacity=".10" stroke-width="2"/></svg>
-        <div class="cv-row">${brand(coverFill)}${chip}</div>
+        <div class="cv-row">${brand}${chip}</div>
         <div class="cv-head">${eyebrow}${title}${client}</div>
         <div class="cv-foot">${metaGrid}${contact}</div></section>`;
     case 'minimal':
-      return `<section class="cover cv-min-l"><div class="cv-row">${brand(p.bg)}<div class="cv-period">${esc(s.period.label)}</div></div>
+      return `<section class="cover cv-min-l"><div class="cv-row">${brand}<div class="cv-period">${esc(s.period.label)}</div></div>
         <div class="cv-head"><span class="cv-mark"></span>${eyebrow}${title}${client}</div>
         <div class="cv-foot">${metaGrid}${contact}</div></section>`;
     case 'centered':
     default:
-      return `<section class="cover cv-center-l"><div class="cv-center">${brand(p.bg)}<div class="cv-orn"><span></span><i></i><span></span></div>${eyebrow}${title}${client}<div class="cv-period">${esc(
+      return `<section class="cover cv-center-l"><div class="cv-center">${brand}<div class="cv-orn"><span></span><i></i><span></span></div>${eyebrow}${title}${client}<div class="cv-period">${esc(
         s.period.label
       )}</div></div><div class="cv-foot">${metaGrid}${contact}</div></section>`;
   }
@@ -445,8 +637,7 @@ const coverHtml = (c: Ctx, meta: ReturnType<typeof resolveMeta>, company: Compan
 
 /** Build every piece of a report (cover, contents, sections, end matter, CSS) from its design and branding. */
 export const buildReportParts = (raw: MonthlyReport, website: Website, company: CompanyProfile, opts: ReportRenderOptions = {}): ReportParts => {
-  const orig = cleanReport(raw);
-  const { report, hidden } = applyExclusions(orig);
+  const { orig, report, hidden, flags, cleaned } = prepareReport(raw);
   const meta = resolveMeta(report, website, company);
   const design = resolveDesign(report.config.designId || company.defaultDesignId, opts.designs);
   const branding = resolveBranding(design, company, report.config.branding);
@@ -454,17 +645,19 @@ export const buildReportParts = (raw: MonthlyReport, website: Website, company: 
   const pdf = resolvePdfOptions(report, opts.pdf);
   const fontH = REPORT_FONTS[branding.headingFont]?.css || REPORT_FONTS.inter.css;
   const fontB = REPORT_FONTS[branding.bodyFont]?.css || REPORT_FONTS.inter.css;
-  const c: Ctx = { r: report, orig, p, design, branding, fontB };
+  const ed = createEditor(report.config.edits, !!opts.editable);
+  const c: Ctx = { r: report, orig, pre: cleaned, flags, ed, p, design, branding, fontB };
   const s = report.snapshotData;
   const order = visibleSections(report);
+  const title = (id: ReportSectionId) => ed.value(`${id}.title`, sectionLabel(id));
 
-  const iconLogo = p.dark ? (branding.logoIconUrl !== branding.logoUrl ? branding.logoIconUrl : branding.logoDarkUrl) : branding.logoIconUrl;
+  const iconLogo = logoForBackground(branding, surfaceTone(p.bg), 'icon');
   const sections: ReportSectionPart[] = order.map((id, i) => {
     const num = String(i + 1).padStart(2, '0');
     const comment = report.config.notes[id]?.trim();
     return {
       id,
-      head: `<header class="sec-h"><span class="sec-n"><span class="sec-k">Section </span>${num}</span><h2>${esc(sectionLabel(id))}</h2>${
+      head: `<header class="sec-h"><span class="sec-n"><span class="sec-k">Section </span>${num}</span><h2>${ed.at(id, id)('title', 'Section title', sectionLabel(id))}</h2>${
         iconLogo ? `<img class="sec-logo" src="${esc(iconLogo)}" alt="">` : ''
       }</header>`,
       comment: comment ? `<div class="comment"><div class="comment-h">Commentary</div><p>${multiline(comment)}</p></div>` : '',
@@ -472,22 +665,27 @@ export const buildReportParts = (raw: MonthlyReport, website: Website, company: 
     };
   });
 
-  const toc = order
-    .map((id, i) => `<li><a href="#sec-${id}"><span class="toc-n">${String(i + 1).padStart(2, '0')}</span><span class="toc-t">${esc(sectionLabel(id))}</span></a></li>`)
-    .join('');
-  const overview = `<section class="overview"><div class="ov-grid"><div class="ov-intro"><div class="eyebrow">About this report</div><h2 class="ov-h">${esc(meta.clientName)}<span>${esc(
-    s.period.label
-  )} compared with ${esc(s.period.prevLabel)}</span></h2><p class="prose">${multiline(meta.intro)}</p></div>${
+  const toc = order.map((id, i) => `<li><a href="#sec-${id}"><span class="toc-n">${String(i + 1).padStart(2, '0')}</span><span class="toc-t">${esc(title(id))}</span></a></li>`).join('');
+  const intro = ed.at('cover', 'intro');
+  const overview = `<section class="overview"><div class="ov-grid"><div class="ov-intro"><div class="eyebrow">About this report</div><h2 class="ov-h">${ed.at('cover', 'cover')(
+    'client',
+    'Client name',
+    meta.clientName
+  )}<span>${esc(s.period.label)} compared with ${esc(s.period.prevLabel)}</span></h2><p class="prose">${intro('text', 'Introduction', meta.intro, { multi: true })}</p></div>${
     order.length ? `<nav class="toc"><div class="eyebrow">Contents</div><ol>${toc}</ol></nav>` : ''
   }</div></section>`;
 
+  const cover = coverHtml(c, meta, company);
+  const clientName = ed.value('cover.client', meta.clientName);
   const footer = company.footerText.trim();
-  const endLogo = p.dark ? branding.logoDarkUrl || branding.logoUrl : branding.logoUrl;
+  const endLogo = logoForBackground(branding, surfaceTone(p.bg));
+  const E = ed.at('cover', 'end');
+  const endMeta = `Prepared ${meta.preparedBy ? `by ${meta.preparedBy} ` : ''}for ${clientName}\n${s.period.label} · generated ${meta.generated}`;
   const end = `<footer class="doc-end"><div class="end-row"><div class="end-brand">${endLogo ? `<img class="end-logo" src="${esc(endLogo)}" alt="${esc(company.name || 'Logo')}">` : ''}${
     company.name ? `<div class="end-name">${esc(company.name)}</div>` : ''
-  }${meta.contactLines.length ? `<div class="end-contact">${meta.contactLines.map(esc).join('<br>')}</div>` : ''}</div><div class="end-meta">Prepared ${
-    meta.preparedBy ? `by ${esc(meta.preparedBy)} ` : ''
-  }for ${esc(meta.clientName)}<br>${esc(s.period.label)} · generated ${esc(meta.generated)}</div></div>${footer ? `<div class="end-note">${multiline(footer)}</div>` : ''}</footer>`;
+  }${meta.contactLines.length ? `<div class="end-contact">${meta.contactLines.map(esc).join('<br>')}</div>` : ''}</div><div class="end-meta">${E('meta', 'Closing line', endMeta, { multi: true })}</div></div>${
+    footer ? `<div class="end-note">${E('note', 'Closing note', footer, { multi: true })}</div>` : ''
+  }</footer>`;
 
   const rootClass = ['rpt', `d-${design.id.replace(/[^a-z0-9-]/gi, '')}`, `cv-${design.coverLayout}`, `card-${design.cardStyle}`, `tbl-${design.tableStyle}`, `h-${design.headingStyle}`, `dens-${design.density}`, p.dark ? 'is-dark' : '']
     .filter(Boolean)
@@ -501,15 +699,32 @@ export const buildReportParts = (raw: MonthlyReport, website: Website, company: 
     rootClass,
     fontHref: fontLinkHref(branding),
     css: (scope: string) => componentCss(scope, c, fontH, fontB),
-    cover: coverHtml(c, meta, company),
+    cover,
     overview,
     sections,
     end,
     hidden,
-    clientName: meta.clientName,
+    clientName,
     periodLabel: s.period.label,
-    docTitle: `${meta.clientName}: ${report.title}`
+    docTitle: `${clientName}: ${ed.value('cover.title', report.title)}`,
+    editables: ed.list
   };
+};
+
+/**
+ * The editable texts and numbers of a report (keys as used in config.edits and data-edit attributes), with
+ * their current text after edits. Only items that are rendered are listed (switched-off sections, excluded
+ * rows and items left out by positive tone are not). `section` filters to one section; 'cover' covers the
+ * cover, the introduction and the closing block.
+ */
+export const listEditables = (
+  report: MonthlyReport,
+  website: Website,
+  company: CompanyProfile,
+  opts: { section?: ReportEditable['section']; designs?: ReportDesign[] } = {}
+): ReportEditable[] => {
+  const all = buildReportParts(report, website, company, { designs: opts.designs }).editables;
+  return opts.section ? all.filter(e => e.section === opts.section) : all;
 };
 
 /* ------------------------------------------------------------------ */
@@ -521,7 +736,7 @@ const componentCss = (S: string, c: Ctx, fontH: string, fontB: string): string =
   const sp = design.density === 'compact' ? 0.8 : design.density === 'spacious' ? 1.22 : 1;
   const fs = design.density === 'compact' ? 12.5 : 13;
   const shadow = p.dark ? '0 1px 2px rgba(0,0,0,.4), 0 10px 24px -12px rgba(0,0,0,.6)' : '0 1px 2px rgba(16,24,40,.05), 0 10px 26px -12px rgba(16,24,40,.16)';
-  const coverDarkGrad = `linear-gradient(155deg, ${mixHex(p.primary, p.bg, 0.45)} 0%, ${mixHex(p.primary, p.bg, 0.82)} 45%, ${p.bg} 100%)`;
+  const coverDarkGrad = `linear-gradient(155deg, ${coverDarkStart(p)} 0%, ${mixHex(p.primary, p.bg, 0.82)} 45%, ${p.bg} 100%)`;
   const primaryGrad = `linear-gradient(140deg, ${p.primary} 0%, ${mixHex(p.primary, '#000000', 0.38)} 100%)`;
   const v = (n: number) => `${Math.round(n * sp)}px`;
   return `
@@ -904,8 +1119,12 @@ const csvCell = (v: unknown) => {
   if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // neutralise spreadsheet formulas
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
+/**
+ * CSV of the key tables. Exclusions and the positive tone's row-level hiding apply (left-out rows and the
+ * Declining pages block are not exported); manual text edits do not: the CSV keeps the measured data.
+ */
 export const buildReportCsv = (raw: MonthlyReport, website: Website): string => {
-  const { report, sets } = applyExclusions(cleanReport(raw));
+  const { report, sets, flags } = prepareReport(raw);
   const s = report.snapshotData;
   const out: unknown[][] = [];
   const block = (title: string, head: string[], rows: unknown[][]) => {
@@ -932,8 +1151,9 @@ export const buildReportCsv = (raw: MonthlyReport, website: Website): string => 
     [...s.topNonBrandedQueries, ...s.topBrandedQueries].map(q => [q.query, q.isBranded ? 'yes' : 'no', q.clicks, q.prevClicks, q.impressions, q.prevImpressions, q.ctr, q.position || null, q.prevPosition || null]));
   block('Keyword rankings', ['Keyword', 'Rank', 'Previous rank', 'Checked this month', 'Rank source', 'Market', 'Category', 'URL'],
     s.keywords.all.map(r => [r.keyword, r.rank, r.prevRank, r.checked ? 'yes' : 'no', r.checked && r.source ? (r.source === 'live' ? 'Live' : 'Estimate') : '', r.checked ? r.scope || '' : '', r.category, r.url]));
-  block('Declining pages', ['Page', 'Category', 'Sessions', 'Prev sessions', 'Loss', 'Drop %', 'Clicks', 'Prev clicks', 'Priority', 'Planned actions'],
-    s.declining.map(d => [d.path, d.category, d.sessions, d.prevSessions, d.loss, d.dropPct, d.clicks, d.prevClicks, d.priority, d.actions.map(a => `${a.title} (${a.status})`).join('; ')]));
+  if (!flags.hideDeclines)
+    block('Declining pages', ['Page', 'Category', 'Sessions', 'Prev sessions', 'Loss', 'Drop %', 'Clicks', 'Prev clicks', 'Priority', 'Planned actions'],
+      s.declining.map(d => [d.path, d.category, d.sessions, d.prevSessions, d.loss, d.dropPct, d.clicks, d.prevClicks, d.priority, d.actions.map(a => `${a.title} (${a.status})`).join('; ')]));
   block('Work', ['Status', 'Task', 'Type', 'Date', 'Page / keyword', 'Priority'], [
     ...s.work.completed.map(a => ['Completed', a.title, a.typeLabel, a.date, a.page || a.keyword, a.priority]),
     ...s.work.inProgress.map(a => ['In progress', a.title, a.typeLabel, a.date, a.page || a.keyword, a.priority]),

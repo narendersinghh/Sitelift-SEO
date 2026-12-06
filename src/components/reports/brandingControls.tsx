@@ -64,9 +64,29 @@ export const logoFileToDataUrl = async (file: File, square = false): Promise<str
   return url;
 };
 
+/** Background of the "on dark" logo preview: the brand colour when it is dark, else near-black. */
+export const darkSwatch = (primary?: string) => (primary && HEX.test(primary) && isDarkHex(primary) ? primary : '#0b0b0f');
+
+const Swatch: React.FC<{ bg: string; caption: string; src: string; faded: boolean; square?: boolean }> = ({ bg, caption, src, faded, square }) => (
+  <figure className="min-w-0 m-0">
+    <div
+      className="h-14 rounded-lg border border-slate-200 flex items-center justify-center overflow-hidden px-2"
+      style={{ background: bg }}
+      data-swatch={caption.toLowerCase()}
+    >
+      {src ? (
+        <img src={src} alt="" className={`${square ? 'h-8 w-8' : 'max-h-9 max-w-full'} object-contain ${faded ? 'opacity-40' : ''}`} />
+      ) : (
+        <ImageIcon className={`w-4 h-4 ${readableOn(bg) === '#ffffff' ? 'text-white/50' : 'text-slate-400'}`} aria-hidden="true" />
+      )}
+    </div>
+    <figcaption className="text-[10px] text-slate-500 mt-1">{caption}</figcaption>
+  </figure>
+);
+
 /**
- * One logo slot: URL text field or upload, with a preview on the background it is meant for.
- * `value` empty = not set; `fallback` is what is used instead (shown faded).
+ * One logo slot: preview on a light and a dark swatch, then a URL field with Upload and Remove.
+ * `value` empty = not set; `fallback` is what is used instead (shown faded, with `fallbackLabel`).
  */
 export const LogoField: React.FC<{
   id: string;
@@ -76,16 +96,19 @@ export const LogoField: React.FC<{
   onChange: (url: string) => void;
   fallback?: string;
   fallbackLabel?: string;
-  previewBg?: string;
+  /** Background of the dark preview swatch. */
+  darkBg?: string;
   square?: boolean;
-}> = ({ id, label, hint, value, onChange, fallback, fallbackLabel, previewBg = '#ffffff', square }) => {
+}> = ({ id, label, hint, value, onChange, fallback, fallbackLabel, darkBg = '#0b0b0f', square }) => {
   const fileRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const isData = value.startsWith('data:');
   const logo = safeLogoUrl(value);
-  const shown = logo || safeLogoUrl(fallback);
+  const fb = safeLogoUrl(fallback);
+  const shown = logo || fb;
   const invalid = !!value.trim() && !logo;
+  const hintId = `${id}-hint`;
 
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -95,61 +118,95 @@ export const LogoField: React.FC<{
     setBusy(true);
     try {
       onChange(await logoFileToDataUrl(file, square));
-    } catch (err: any) {
-      setError(err?.message || 'Could not use that image.');
+    } catch (err: unknown) {
+      setError((err as Error)?.message || 'Could not use that image.');
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="min-w-0">
-      <label htmlFor={id} className={labelCls}>
-        {label}
-      </label>
-      <div className="flex gap-2 items-stretch min-w-0">
-        <div
-          className={`shrink-0 ${square ? 'w-10' : 'w-20'} h-10 rounded-lg border border-slate-200 flex items-center justify-center overflow-hidden`}
-          style={{ background: previewBg }}
-          title={logo ? 'Preview' : shown ? fallbackLabel || 'Using the fallback logo' : 'No logo'}
-        >
-          {shown ? (
-            <img src={shown} alt="" className={`max-h-8 max-w-full object-contain ${logo ? '' : 'opacity-40'}`} />
-          ) : (
-            <ImageIcon className="w-4 h-4 text-slate-400" />
-          )}
-        </div>
-        <input
-          id={id}
-          className={`${inputCls} flex-1`}
-          value={isData ? '' : value}
-          onChange={e => onChange(e.target.value)}
-          placeholder={isData ? 'Uploaded image in use' : 'https://… or upload'}
-        />
+    <div className="min-w-0 rounded-xl border border-slate-200 bg-white p-3 space-y-2" data-logo-field={id}>
+      <div className="min-w-0">
+        <label htmlFor={id} className="text-xs font-bold text-slate-800">
+          {label}
+        </label>
+        <p id={hintId} className="text-[11px] text-slate-500">
+          {hint}
+          {!logo && fb ? <span className="text-slate-600"> {fallbackLabel || 'Using the fallback logo'}.</span> : null}
+        </p>
       </div>
-      <div className="flex flex-wrap items-center gap-2 mt-1.5">
+      <div className="grid grid-cols-2 gap-2">
+        <Swatch bg="#ffffff" caption="On light" src={shown || ''} faded={!logo} square={square} />
+        <Swatch bg={darkBg} caption="On dark" src={shown || ''} faded={!logo} square={square} />
+      </div>
+      <input
+        id={id}
+        className={inputCls}
+        value={isData ? '' : value}
+        onChange={e => onChange(e.target.value)}
+        placeholder={isData ? 'Uploaded image in use' : 'https://... or upload'}
+        aria-describedby={hintId}
+      />
+      <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={() => fileRef.current?.click()} disabled={busy} className={smallBtn}>
-          <Upload className="w-3.5 h-3.5 text-blue-600" />
-          {busy ? 'Reading…' : 'Upload'}
+          <Upload className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+          {busy ? 'Reading...' : 'Upload'}
         </button>
         {value && (
-          <button type="button" onClick={() => onChange('')} className={smallBtn} title="Remove this logo">
-            <X className="w-3.5 h-3.5" />
+          <button type="button" onClick={() => onChange('')} className={smallBtn} aria-label={`Remove ${label.toLowerCase()}`}>
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
             Remove
           </button>
         )}
-        {hint && <span className="text-[10px] text-slate-500 min-w-0">{hint}</span>}
-        <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" className="hidden" onChange={onFile} aria-label={`Upload ${label}`} />
+        <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" className="hidden" onChange={onFile} aria-label={`Upload ${label.toLowerCase()}`} />
       </div>
       {(error || invalid) && (
-        <p className="text-[11px] text-rose-700 mt-1 flex items-center gap-1">
-          <AlertCircle className="w-3 h-3 shrink-0" />
+        <p className="text-[11px] text-rose-700 flex items-center gap-1" role="alert">
+          <AlertCircle className="w-3 h-3 shrink-0" aria-hidden="true" />
           {error || 'The logo URL must start with https:// or http://.'}
         </p>
       )}
     </div>
   );
 };
+
+export type LogoKind = 'light' | 'dark' | 'icon';
+export const LOGO_LABELS: Record<LogoKind, { label: string; hint: string }> = {
+  light: { label: 'Logo for light backgrounds', hint: 'Used on white and light pages and covers.' },
+  dark: { label: 'Logo for dark backgrounds', hint: 'Used on dark cover bands and dark designs.' },
+  icon: { label: 'Icon (small spaces)', hint: 'A square mark for page headers and small spaces.' }
+};
+
+/**
+ * The three logo slots, clearly labelled, each with a light and a dark preview.
+ * `fallbacks` are what each slot uses when it is empty (for example the company profile's logos).
+ */
+export const LogoSet: React.FC<{
+  idBase: string;
+  values: Record<LogoKind, string>;
+  fallbacks?: Partial<Record<LogoKind, { url?: string; label: string }>>;
+  onChange: (kind: LogoKind, url: string) => void;
+  darkBg?: string;
+  className?: string;
+}> = ({ idBase, values, fallbacks = {}, onChange, darkBg, className = 'grid grid-cols-1 gap-3' }) => (
+  <div className={className}>
+    {(['light', 'dark', 'icon'] as LogoKind[]).map(k => (
+      <LogoField
+        key={k}
+        id={`${idBase}-${k}`}
+        label={LOGO_LABELS[k].label}
+        hint={LOGO_LABELS[k].hint}
+        value={values[k]}
+        onChange={v => onChange(k, v)}
+        fallback={fallbacks[k]?.url}
+        fallbackLabel={fallbacks[k]?.label}
+        darkBg={darkBg}
+        square={k === 'icon'}
+      />
+    ))}
+  </div>
+);
 
 /* ------------------------------------------------------------------ */
 /* Colour and font fields                                              */

@@ -1,4 +1,4 @@
-import { CompanyProfile, MonthlyReport, ReportExclusions, ReportMetricPair, ReportSectionId, ReportTrendPoint, Website } from '../../types';
+import { CompanyProfile, MonthlyReport, ReportConfig, ReportExclusions, ReportKeywordRow, ReportMetricPair, ReportSectionId, ReportTrendPoint, Website } from '../../types';
 import { fmt, signed, compact } from '../ui/metrics';
 import { defaultIntro } from '../../services/reportGenerator';
 
@@ -128,9 +128,13 @@ export const kpiCards = (report: MonthlyReport): KpiCard[] => {
 /* Visible sections                                                    */
 /* ------------------------------------------------------------------ */
 export const AI_SECTION_MISSING = 'AI & search visibility is not available for this report: it was generated before this section existed. Regenerate the report to include it.';
-/** Sections that are switched on and have data in this report (older reports have no AI snapshot, so that section is left out). */
-export const visibleSections = (report: MonthlyReport): ReportSectionId[] =>
-  report.config.sectionOrder.filter(id => report.config.sections[id] && (id !== 'aiVisibility' || !!report.snapshotData.aiVisibility));
+/** Sections that are switched on and have data in this report (older reports have no AI snapshot, so that section is left out; positive tone leaves out Declining pages). */
+export const visibleSections = (report: MonthlyReport): ReportSectionId[] => {
+  const hideDeclining = toneFlags(report.config).hideDeclines;
+  return report.config.sectionOrder.filter(
+    id => report.config.sections[id] && (id !== 'aiVisibility' || !!report.snapshotData.aiVisibility) && (id !== 'declining' || !hideDeclining)
+  );
+};
 
 /* ------------------------------------------------------------------ */
 /* AI & search visibility cards                                        */
@@ -428,10 +432,13 @@ export const applyExclusions = (report: MonthlyReport): { report: MonthlyReport;
   return { report: { ...report, snapshotData }, hidden, sets: ex };
 };
 
-/** KPI cards without the metrics excluded in the report config. */
+/** KPI cards as shown in the report: without the excluded metrics, and without negative changes in positive tone. */
 export const reportKpiCards = (report: MonthlyReport): KpiCard[] => {
   const ex = exclusionSets(report.config.exclusions);
-  return kpiCards(report).filter(k => !ex.metrics.has(k.key));
+  const flags = toneFlags(report.config);
+  return kpiCards(report)
+    .filter(k => !ex.metrics.has(k.key))
+    .map(k => toneCard(k, flags, report.snapshotData.period.label));
 };
 
 /** "2 pages, 1 keyword" summary of what an exclusion list hides ('' when nothing). */
@@ -447,3 +454,94 @@ export const hiddenSummary = (h: HiddenCounts) =>
     .filter(([n]) => n > 0)
     .map(([n, one, many]) => `${n} ${n === 1 ? one : many}`)
     .join(', ');
+
+
+/* ------------------------------------------------------------------ */
+/* Positive tone (applied at render time; never changes a number)      */
+/* ------------------------------------------------------------------ */
+export interface ToneFlags {
+  positive: boolean;
+  hideDeclines: boolean;
+  hideNegativeChanges: boolean;
+  hideNegativeHighlights: boolean;
+}
+/** What the report's tone leaves out. Standard tone: nothing. Positive tone: each option, missing = true. */
+export const toneFlags = (config: Pick<ReportConfig, 'tone' | 'positive'>): ToneFlags => {
+  const on = config.tone === 'positive';
+  const o = config.positive;
+  return {
+    positive: on,
+    hideDeclines: on && o?.hideDeclines !== false,
+    hideNegativeChanges: on && o?.hideNegativeChanges !== false,
+    hideNegativeHighlights: on && o?.hideNegativeHighlights !== false
+  };
+};
+
+/** A KPI card without a negative change: the value stays, the red delta and the "vs previous" line go. */
+export const toneCard = (k: KpiCard, flags: ToneFlags, periodLabel: string): KpiCard =>
+  flags.hideNegativeChanges && k.tone === 'bad' ? { ...k, delta: null, tone: 'none', sub: periodLabel } : k;
+
+/** Wording that reports a drop (fallback for narrative items without a tone tag, and for free text). */
+const NEGATIVE_TEXT =
+  /\b(fell|falls?|falling|drops?|dropped|dropping|declin(?:e|es|ed|ing)|decreas(?:e|es|ed|ing)|down|lost|loss|losses|los(?:e|es|ing)|lower|worse|worst|fewer|slipp(?:ed|ing)|slips?|dip(?:s|ped)?|shrank|shrunk|weaker|regressions?|negative)\b|(?:^|[\s(])[-\u2212]\d/i;
+export const soundsNegative = (t: string) => NEGATIVE_TEXT.test(t || '');
+
+/** Prose without the sentences that report a drop (paragraphs kept). */
+const positiveProse = (t?: string) => {
+  if (!t) return t;
+  const out = t
+    .split(/\n{2,}/)
+    .map(par => (par.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g) || [par]).filter(x => x.trim() && !soundsNegative(x)).join('').trim())
+    .filter(Boolean)
+    .join('\n\n');
+  return out || undefined;
+};
+
+/** A keyword that ranked last month and dropped out of the top 100 this month. */
+export const isLostKeyword = (k: ReportKeywordRow) => k.checked && k.prevChecked && k.rank === null && k.prevRank !== null;
+
+/**
+ * A copy of the report with negative points left out when its tone is 'positive' (see ReportPositiveOptions):
+ * - hideDeclines: keyword losers, lost keywords, declining pages and optimization regressions;
+ * - hideNegativeHighlights: highlights tagged (or worded) as drops, drop sentences of the analyst summary,
+ *   and recommendations that describe a drop.
+ * Negative changes in cards and tables (hideNegativeChanges) are hidden by the renderer. No number is changed.
+ */
+export const applyTone = (report: MonthlyReport): { report: MonthlyReport; flags: ToneFlags } => {
+  const flags = toneFlags(report.config);
+  if (!flags.positive) return { report, flags };
+  const s = report.snapshotData;
+  let snapshotData = s;
+  if (flags.hideDeclines) {
+    const k = s.keywords;
+    snapshotData = {
+      ...snapshotData,
+      keywords: k ? { ...k, losers: [], gainers: k.gainers.filter(r => rankMove(r.rank, r.prevRank, r.checked, r.prevChecked).tone !== 'bad'), all: k.all.filter(r => !isLostKeyword(r)) } : k,
+      declining: [],
+      pipelineWins: (s.pipelineWins || []).filter(p => p.outcome !== 'negative_regression')
+    };
+  }
+  if (flags.hideNegativeHighlights) {
+    const tags = s.narrativeTone && s.narrativeTone.length === s.narrative.length ? s.narrativeTone : null;
+    const keep = s.narrative.map((t, i) => (tags ? tags[i] !== 'down' : !soundsNegative(t)));
+    snapshotData = {
+      ...snapshotData,
+      narrative: s.narrative.filter((_, i) => keep[i]),
+      narrativeTone: tags ? tags.filter((_, i) => keep[i]) : undefined,
+      aiSummary: positiveProse(s.aiSummary),
+      recommendations: s.recommendations.filter(t => !soundsNegative(t))
+    };
+  }
+  return { report: { ...report, snapshotData }, flags };
+};
+
+/**
+ * Everything the renderers start from: the cleaned report (`cleaned`), with the tone applied (`orig`), then with the
+ * exclusions applied (`report`). Tables compare the two to tell "all rows excluded" apart from "no rows".
+ */
+export const prepareReport = (raw: MonthlyReport) => {
+  const cleaned = cleanReport(raw);
+  const toned = applyTone(cleaned);
+  const ex = applyExclusions(toned.report);
+  return { cleaned, orig: toned.report, report: ex.report, hidden: ex.hidden, sets: ex.sets, flags: toned.flags };
+};

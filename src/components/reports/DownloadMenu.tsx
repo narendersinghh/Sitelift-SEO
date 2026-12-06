@@ -9,7 +9,12 @@ export const DownloadMenu: React.FC<{
   /** The report's default PDF layout (marked "Default"). */
   pdf: ReportPdfOptions;
   onDownload: (d: ReportDownload) => void;
-}> = ({ pdf, onDownload }) => {
+  /** primary / secondary button with text, or an icon-only button (list rows). */
+  variant?: 'primary' | 'secondary' | 'icon';
+  /** Accessible name, e.g. "Download the December 2026 report". */
+  label?: string;
+  disabled?: boolean;
+}> = ({ pdf, onDownload, variant = 'primary', label = 'Download', disabled }) => {
   const entries: MenuEntry[] = [
     { key: 'h-pdf', heading: 'PDF' },
     ...PDF_LAYOUTS.map(l => ({
@@ -18,26 +23,34 @@ export const DownloadMenu: React.FC<{
       hint: l.hint,
       icon: FileDown,
       badge: pdfLayoutKey(pdf) === l.key ? 'Default' : undefined,
+      disabled,
       onSelect: () => onDownload({ kind: 'pdf', pdf: l.options(pdf) })
     })),
     { key: 'h-files', heading: 'Files' },
-    { key: 'html', label: 'HTML file', hint: 'Self-contained page to email or host', icon: FileCode2, onSelect: () => onDownload({ kind: 'html' }) },
-    { key: 'csv', label: 'CSV data', hint: 'Key tables for spreadsheets', icon: FileSpreadsheet, onSelect: () => onDownload({ kind: 'csv' }) }
+    { key: 'html', label: 'HTML file', hint: 'Self-contained page to email or host', icon: FileCode2, disabled, onSelect: () => onDownload({ kind: 'html' }) },
+    { key: 'csv', label: 'CSV data', hint: 'Key tables for spreadsheets', icon: FileSpreadsheet, disabled, onSelect: () => onDownload({ kind: 'csv' }) }
   ];
+  const icon = variant === 'icon';
   return (
     <DropdownMenu
-      label="Download"
-      triggerClassName={btn('primary')}
+      label={label}
+      iconOnly={icon}
+      triggerTitle={icon ? label : undefined}
+      triggerClassName={icon ? `${btn('ghost', 'iconSm')} text-slate-600` : btn(variant === 'secondary' ? 'secondary' : 'primary')}
       trigger={
-        <>
+        icon ? (
           <Download className="w-4 h-4" aria-hidden="true" />
-          Download
-          <ChevronDown className="w-3.5 h-3.5 opacity-80" aria-hidden="true" />
-        </>
+        ) : (
+          <>
+            <Download className="w-4 h-4" aria-hidden="true" />
+            Download
+            <ChevronDown className="w-3.5 h-3.5 opacity-80" aria-hidden="true" />
+          </>
+        )
       }
       entries={entries}
       menuClassName="w-72"
-      footer={`${PDF_HELP} Set the default layout in Customize, PDF.`}
+      footer={PDF_HELP}
     />
   );
 };

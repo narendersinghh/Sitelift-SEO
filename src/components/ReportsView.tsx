@@ -1,215 +1,153 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Building2, Plus, SlidersHorizontal } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { MonthlyReport, Website } from '../types';
-import { prevMonth } from '../utils/dates';
+import { isCurrentReport } from '../services/reportGenerator';
+import { monthLabel } from '../utils/dates';
 import { useMonthlyReports } from './reports/useMonthlyReports';
-import { ReportList } from './reports/ReportList';
-import { ReportToolbar } from './reports/ReportToolbar';
-import { ReportViewer } from './reports/ReportViewer';
-import { CustomizePanel } from './reports/CustomizePanel';
-import { CustomizeTab } from './reports/customizeTypes';
-import { GenerateReportDialog } from './reports/GenerateReportDialog';
-import { DeleteReportDialog } from './reports/DeleteReportDialog';
-import { DataGapCallout, OldFormatState, ReportEmptyState } from './reports/ReportStates';
-import { resolveDesign } from './reports/themes';
-import { Callout, btn } from './reports/reportUi';
+import { ReportsRoute, useReportsRoute } from './reports/useReportsRoute';
+import { ReportListPage } from './reports/ReportListPage';
+import { ReportViewPage } from './reports/ReportViewPage';
+import { ReportBuilder } from './reports/builder/ReportBuilder';
+import { DraftInit, clearStashedDraft, stashedDraft } from './reports/builder/useReportDraft';
+import { ConfirmDialog } from './reports/reportUi';
+import { can } from '../services/permissions';
 
 interface ReportsViewProps {
   website: Website;
 }
 
-/** Monthly reports screen: report list, the selected report with its action bar, and the customize panel. */
+const inBuilder = (r: ReportsRoute) => r.view === 'new' || r.view === 'edit';
+const siteInHash = () => new URLSearchParams(window.location.hash.split('?')[1] || '').get('site');
+
+/**
+ * Monthly reports: the list (`#/reports`), a read-only viewer (`#/reports/view/<id>`) and the report builder
+ * (`#/reports/new`, `#/reports/edit/<id>`). Leaving the builder with unsaved changes asks first.
+ */
 export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
-  const r = useMonthlyReports(website);
-  const [customizing, setCustomizing] = useState(false);
-  const [customTab, setCustomTab] = useState<CustomizeTab>('content');
-  /** Month preselected in the generate dialog; null while the dialog is closed. */
-  const [generateMonth, setGenerateMonth] = useState<string | null>(null);
-  const [toDelete, setToDelete] = useState<MonthlyReport | null>(null);
-  const customizeRef = useRef<HTMLButtonElement>(null);
+  const api = useMonthlyReports(website);
+  // Viewers see the list, open reports and download them; creating and changing reports needs 'reports'.
+  const canEdit = can('reports');
+  const canSettings = can('settings');
+  const dirtyRef = useRef(false);
+  const discardRef = useRef(false);
+  const [pending, setPending] = useState<ReportsRoute | null>(null);
+  /** Draft to resume in the builder (from the "unsaved report" notice). */
+  const [resume, setResume] = useState<DraftInit | null>(null);
+  const [nonce, setNonce] = useState(0);
 
+  const guard = useCallback(
+    (next: ReportsRoute) => {
+      if (!dirtyRef.current || inBuilder(next) || (siteInHash() && siteInHash() !== website.id)) return true;
+      setPending(next);
+      return false;
+    },
+    [website.id]
+  );
+  const { route, go } = useReportsRoute(guard);
+
+  // A draft discarded on purpose is not kept (the builder keeps unsaved drafts when it closes).
   useEffect(() => {
-    setCustomizing(false);
-    setGenerateMonth(null);
-    setToDelete(null);
-  }, [website.id]);
+    if (!inBuilder(route)) {
+      dirtyRef.current = false;
+      if (discardRef.current) clearStashedDraft();
+      discardRef.current = false;
+    }
+  }, [route]);
 
-  // Old-format reports cannot be customized.
-  const canCustomize = !!r.report;
+  // Another website: back to its list.
+  const siteRef = useRef(website.id);
   useEffect(() => {
-    if (!canCustomize) setCustomizing(false);
-  }, [canCustomize]);
+    if (siteRef.current === website.id) return;
+    siteRef.current = website.id;
+    setResume(null);
+    go({ view: 'list' }, true);
+  }, [website.id, go]);
 
-  const lastMonth = prevMonth();
-  const missingMonth = r.reports.some(x => x.month === lastMonth) ? null : lastMonth;
-  const isBusy = !!r.busy;
-  const generating = r.busy?.action === 'generate';
-  const regeneratingActive = r.busy?.action === 'regenerate' && r.busy.id === r.active?.id;
-  const defaultProfile = r.profiles.find(p => p.isDefault) || r.profiles[0];
-  const companyEmpty = r.profiles.length <= 1 && !defaultProfile.name.trim() && !defaultProfile.logoUrl.trim();
-  const designName = r.report ? resolveDesign(r.report.config.designId || r.company.defaultDesignId, r.customDesigns).name : undefined;
+  const toList = () => go({ view: 'list' });
+  const view = (rep: MonthlyReport) => go({ view: 'view', id: rep.id });
+  const edit = (rep: MonthlyReport) => {
+    setResume(null);
+    setNonce(n => n + 1);
+    go({ view: 'edit', id: rep.id });
+  };
+  const create = () => {
+    setResume(null);
+    setNonce(n => n + 1);
+    clearStashedDraft();
+    go({ view: 'new' });
+  };
 
-  const openGenerate = (month = lastMonth) => {
-    r.refreshProfiles();
-    setGenerateMonth(month);
-  };
-  const openCustomize = () => {
-    r.refreshProfiles();
-    setCustomizing(true);
-  };
-  const closeCustomize = () => {
-    setCustomizing(false);
-    requestAnimationFrame(() => customizeRef.current?.focus());
-  };
+  const stashed = route.view === 'list' ? stashedDraft(website.id) : null;
+  const unsavedDraft = stashed
+    ? {
+        label: stashed.mode === 'new' ? `A new ${monthLabel(stashed.month)} report` : `Your changes to the ${monthLabel(stashed.month)} report`,
+        onResume: () => {
+          setResume({ mode: 'restore', state: stashed });
+          setNonce(n => n + 1);
+          clearStashedDraft();
+          go(stashed.mode === 'new' || !stashed.sourceId ? { view: 'new' } : { view: 'edit', id: stashed.sourceId });
+        },
+        onDiscard: () => {
+          clearStashedDraft();
+          setNonce(n => n + 1);
+        }
+      }
+    : null;
+
+  let body: React.ReactNode;
+  if (route.view === 'view') {
+    body = <ReportViewPage website={website} api={api} report={api.find(route.id)} onBack={toList} onEdit={edit} canEdit={canEdit} />;
+  } else if (inBuilder(route) && canEdit) {
+    const rep = route.view === 'edit' ? api.find(route.id) : null;
+    const init: DraftInit | null = resume ?? (route.view === 'new' ? { mode: 'new' } : rep && isCurrentReport(rep) ? { mode: 'edit', report: rep } : null);
+    body = init ? (
+      <ReportBuilder
+        key={`${route.view}-${route.view === 'edit' ? route.id : ''}-${nonce}`}
+        website={website}
+        api={api}
+        init={init}
+        dirtyRef={dirtyRef}
+        onCancel={toList}
+        onCreated={saved => {
+          api.setNotice({ tone: 'success', text: `The ${monthLabel(saved.month)} report was created.`, id: saved.id });
+          setResume(null);
+          go({ view: 'list' }, true);
+        }}
+        onOpenReport={id => go({ view: 'view', id })}
+      />
+    ) : (
+      <ReportViewPage website={website} api={api} report={rep} onBack={toList} onEdit={edit} canEdit={canEdit} />
+    );
+  } else if (route.view === 'edit') {
+    // View-only access: an edit link opens the read-only viewer.
+    body = <ReportViewPage website={website} api={api} report={api.find(route.id)} onBack={toList} onEdit={edit} canEdit={false} />;
+  } else {
+    body = (
+      <ReportListPage website={website} api={api} onCreate={create} onView={view} onEdit={edit} unsavedDraft={unsavedDraft} canEdit={canEdit} canSettings={canSettings} />
+    );
+  }
 
   return (
-    <div className="space-y-5 min-w-0">
-      <header className="flex flex-col sm:flex-row sm:items-end gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">Monthly reports</h1>
-          <p className="text-sm text-slate-500 mt-1">Client-ready SEO reports for {website.domain}, built from Google Analytics, Search Console, rankings and your logged work.</p>
-        </div>
-        <button type="button" onClick={() => openGenerate()} className={`${btn('primary')} max-sm:w-full`}>
-          <Plus className="w-4 h-4" aria-hidden="true" />
-          Generate report
-        </button>
-      </header>
-
-      {r.error && (
-        <Callout tone="error" role="alert" title="The report could not be generated" onDismiss={r.clearError}>
-          {r.error}
-        </Callout>
-      )}
-      {r.notice && (
-        <Callout
-          tone="success"
-          role="status"
-          onDismiss={r.clearNotice}
-          actions={
-            r.report && !customizing ? (
-              <button type="button" onClick={openCustomize} className={btn('secondary', 'sm')}>
-                <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
-                Customize
-              </button>
-            ) : undefined
-          }
-        >
-          {r.notice}
-        </Callout>
-      )}
-      {companyEmpty && (
-        <Callout
-          tone="info"
-          title="Add your agency details"
-          actions={
-            <a href={`#/settings?site=${encodeURIComponent(website.id)}&section=company`} className={btn('secondary', 'sm')}>
-              <Building2 className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
-              Open company settings
-            </a>
-          }
-        >
-          Your company name, logo and contact details appear on every report.
-        </Callout>
-      )}
-
-      {r.reports.length === 0 ? (
-        <ReportEmptyState website={website} month={lastMonth} generating={generating} onGenerate={() => r.generate(lastMonth)} onOptions={() => openGenerate()} />
-      ) : (
-        <div
-          className={`grid grid-cols-1 gap-5 items-start min-w-0 ${
-            customizing ? 'lg:grid-cols-[minmax(0,1fr)_360px] xl:grid-cols-[minmax(0,1fr)_400px]' : 'lg:grid-cols-[250px_minmax(0,1fr)]'
-          }`}
-        >
-          {!customizing && (
-            <ReportList
-              reports={r.reports}
-              activeId={r.active?.id ?? null}
-              latestId={r.latestId}
-              busy={r.busy}
-              missingMonth={missingMonth}
-              onGenerateMonth={m => r.generate(m)}
-              onSelect={r.select}
-              onRegenerate={r.regenerate}
-              onDuplicate={r.duplicate}
-              onDelete={setToDelete}
-            />
-          )}
-
-          <div className="space-y-4 min-w-0">
-            {r.active && (
-              <div className="lg:sticky lg:top-[72px] lg:-mt-4 lg:pt-4 lg:bg-[#f0f5fa] z-20">
-                <ReportToolbar
-                  report={r.active}
-                  latestId={r.latestId}
-                  designName={designName}
-                  customizing={customizing}
-                  onCustomize={customizing ? closeCustomize : openCustomize}
-                  customizeRef={customizeRef}
-                  onDownload={r.download}
-                  onRegenerate={() => r.active && r.regenerate(r.active)}
-                  regenerating={regeneratingActive}
-                  busy={isBusy}
-                  onDelete={() => setToDelete(r.active)}
-                />
-              </div>
-            )}
-            {r.report ? (
-              <>
-                <DataGapCallout report={r.report} busy={isBusy} onRegenerate={() => r.report && r.regenerate(r.report)} />
-                <ReportViewer report={r.report} website={website} company={r.company} designs={r.customDesigns} onNoteChange={(id, text) => r.update({ notes: { [id]: text } })} />
-              </>
-            ) : (
-              r.active && (
-                <OldFormatState
-                  report={r.active}
-                  regenerating={regeneratingActive}
-                  busy={isBusy}
-                  onRegenerate={() => r.active && r.regenerate(r.active)}
-                  onDelete={() => setToDelete(r.active)}
-                />
-              )
-            )}
-          </div>
-
-          {customizing && r.report && (
-            <CustomizePanel
-              report={r.report}
-              website={website}
-              onChange={r.update}
-              profiles={r.profiles}
-              customDesigns={r.customDesigns}
-              company={r.company}
-              onPdf={pdf => r.download({ kind: 'pdf', pdf })}
-              onClose={closeCustomize}
-              tab={customTab}
-              onTabChange={setCustomTab}
-            />
-          )}
-        </div>
-      )}
-
-      {generateMonth && (
-        <GenerateReportDialog
-          website={website}
-          reports={r.reports}
-          profiles={r.profiles}
-          customDesigns={r.customDesigns}
-          initialMonth={generateMonth}
-          generating={generating}
-          onGenerate={async (month, cfg, mode) => !!(await r.generate(month, cfg, mode))}
-          onClose={() => setGenerateMonth(null)}
-        />
-      )}
-      {toDelete && (
-        <DeleteReportDialog
-          report={toDelete}
-          onClose={() => setToDelete(null)}
+    <>
+      {body}
+      {pending && (
+        <ConfirmDialog
+          title="Leave without saving?"
+          confirmLabel="Leave without saving"
+          cancelLabel="Keep editing"
+          danger
+          onClose={() => setPending(null)}
           onConfirm={() => {
-            r.remove(toDelete);
-            setToDelete(null);
+            const next = pending;
+            setPending(null);
+            discardRef.current = true;
+            dirtyRef.current = false;
+            setResume(null);
+            go(next, true);
           }}
-        />
+        >
+          Your changes to this report are not saved yet. If you leave now they are lost.
+        </ConfirmDialog>
       )}
-    </div>
+    </>
   );
 };

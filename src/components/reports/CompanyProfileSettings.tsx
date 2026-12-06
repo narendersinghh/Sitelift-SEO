@@ -2,8 +2,9 @@ import React, { useMemo, useState } from 'react';
 import { Building2, FileText, Plus, Copy, Trash2, Star, Palette, Type, Image as ImageIcon, LayoutTemplate, CheckCircle2 } from 'lucide-react';
 import { CompanyProfile, ReportBranding } from '../../types';
 import { storage, StoredCompanyProfile } from '../../services/storage';
+import { can } from '../../services/permissions';
 import { BUILT_IN_DESIGNS, resolveDesign, resolveBranding } from './themes';
-import { ColorField, CoverPreview, DesignPicker, FontSelect, LogoField, inputCls as input, labelCls, smallBtn } from './brandingControls';
+import { ColorField, CoverPreview, DesignPicker, FontSelect, LogoSet, darkSwatch, inputCls as input, labelCls, smallBtn } from './brandingControls';
 
 const newId = () => `cp-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 export const profileLabel = (p: CompanyProfile) => (p.label || '').trim() || p.name.trim() || 'Untitled profile';
@@ -34,6 +35,8 @@ export const CompanyProfileSettings: React.FC<{
   const customDesigns = useMemo(() => storage.getReportDesigns(), []);
   const designs = useMemo(() => [...BUILT_IN_DESIGNS, ...customDesigns], [customDesigns]);
 
+  /** Saving company profiles needs the 'settings' permission; others see them read-only. */
+  const canEdit = can('settings');
   const sel = profiles.find(p => p.id === selId) || profiles[0];
   const design = resolveDesign(sel.defaultDesignId, customDesigns);
   const effective = resolveBranding(design, sel);
@@ -47,6 +50,7 @@ export const CompanyProfileSettings: React.FC<{
   };
 
   const update = (patch: Partial<StoredCompanyProfile>) => {
+    if (!canEdit) return;
     storage.saveCompanyProfile({ ...sel, ...patch });
     refresh();
   };
@@ -60,6 +64,7 @@ export const CompanyProfileSettings: React.FC<{
   };
 
   const add = () => {
+    if (!canEdit) return;
     const id = newId();
     storage.saveCompanyProfile({
       id,
@@ -80,6 +85,7 @@ export const CompanyProfileSettings: React.FC<{
     refresh(id);
   };
   const duplicate = () => {
+    if (!canEdit) return;
     const id = newId();
     const { isDefault: _d, updatedAt: _u, ...rest } = sel;
     storage.saveCompanyProfile({ ...structuredClone(rest), id, label: `${profileLabel(sel)} (copy)`, isDefault: false });
@@ -87,11 +93,13 @@ export const CompanyProfileSettings: React.FC<{
     refresh(id);
   };
   const remove = () => {
+    if (!canEdit) return;
     if (!storage.deleteCompanyProfile(sel.id)) return;
     setConfirmDelete(false);
     refresh(storage.getCompanyProfile().id);
   };
   const makeDefault = () => {
+    if (!canEdit) return;
     storage.setDefaultCompanyProfile(sel.id);
     refresh();
   };
@@ -114,10 +122,12 @@ export const CompanyProfileSettings: React.FC<{
                 Save one profile per brand or agency you report as. Pick a profile when you generate a report; the default is used otherwise.
               </p>
             </div>
+            {canEdit && (
             <button type="button" onClick={add} className="inline-flex items-center gap-1.5 px-3 py-2 bg-[#101ec5] hover:bg-blue-800 rounded-xl text-xs font-bold text-white whitespace-nowrap shrink-0">
               <Plus className="w-3.5 h-3.5" />
               Add profile
             </button>
+            )}
           </div>
           <ul className="border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-72 overflow-y-auto" aria-label="Company profiles">
             {profiles.map(p => {
@@ -155,20 +165,22 @@ export const CompanyProfileSettings: React.FC<{
             })}
           </ul>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-slate-500 mr-auto min-w-0 truncate">
+            <span className="text-[11px] text-slate-500 min-w-0 truncate">
               Selected: <strong className="text-slate-800">{profileLabel(sel)}</strong>
             </span>
-            {!sel.isDefault && (
+            {canEdit && !sel.isDefault && (
               <button type="button" onClick={makeDefault} className={smallBtn}>
                 <Star className="w-3.5 h-3.5 text-amber-500" />
                 Set default
               </button>
             )}
+            {canEdit && (
             <button type="button" onClick={duplicate} className={smallBtn}>
               <Copy className="w-3.5 h-3.5 text-blue-600" />
               Duplicate
             </button>
-            {confirmDelete ? (
+            )}
+            {!canEdit ? null : confirmDelete ? (
               <>
                 <button type="button" onClick={remove} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-rose-600 hover:bg-rose-700 rounded-xl text-[11px] font-bold text-white whitespace-nowrap shrink-0">
                   Delete “{profileLabel(sel).slice(0, 24)}”
@@ -191,7 +203,15 @@ export const CompanyProfileSettings: React.FC<{
             )}
           </div>
           {confirmDelete && <p className="text-[11px] text-rose-700">Reports that use this profile will switch to the default profile.</p>}
+          {!canEdit && (
+            <p className="text-[11px] text-slate-400" data-testid="profiles-view-only">
+              View only: your access level cannot change company profiles.
+            </p>
+          )}
         </div>
+
+        {/* Everything below is read-only without the settings permission. */}
+        <fieldset disabled={!canEdit} className="contents">
 
         {/* Details */}
         <div className={card} key={`details-${sel.id}`}>
@@ -288,29 +308,20 @@ export const CompanyProfileSettings: React.FC<{
             <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2 flex items-center gap-1.5">
               <ImageIcon className="w-3.5 h-3.5" /> Logos
             </div>
-            <div className="space-y-3">
-              <LogoField id="cp-logo" label="Main logo (for light backgrounds)" value={sel.logoUrl} onChange={v => set('logoUrl', v)} previewBg="#ffffff" />
-              <LogoField
-                id="cp-logo-dark"
-                label="Logo for dark backgrounds"
-                hint="Used on coloured cover bands and dark designs."
-                value={b.logoDarkUrl || ''}
-                onChange={v => setBranding('logoDarkUrl', v)}
-                fallback={sel.logoUrl}
-                fallbackLabel="Using the main logo"
-                previewBg={effective.primaryColor}
-              />
-              <LogoField
-                id="cp-logo-icon"
-                label="Square icon"
-                hint="Page headers and small spaces."
-                value={b.logoIconUrl || ''}
-                onChange={v => setBranding('logoIconUrl', v)}
-                fallback={sel.logoUrl}
-                fallbackLabel="Using the main logo"
-                square
-              />
-            </div>
+            <p className="text-[11px] text-slate-500 mb-3">
+              Reports pick the right logo for each background. Each logo is previewed on a light and a dark background so you can check it reads well on both.
+            </p>
+            <LogoSet
+              idBase="cp-logo"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+              values={{ light: sel.logoUrl, dark: b.logoDarkUrl || '', icon: b.logoIconUrl || '' }}
+              fallbacks={{
+                dark: { url: sel.logoUrl, label: 'Not set: the logo for light backgrounds is used' },
+                icon: { url: sel.logoUrl, label: 'Not set: the logo for light backgrounds is used' }
+              }}
+              darkBg={darkSwatch(effective.primaryColor)}
+              onChange={(kind, url) => (kind === 'light' ? set('logoUrl', url) : setBranding(kind === 'dark' ? 'logoDarkUrl' : 'logoIconUrl', url))}
+            />
             <p className="text-[11px] text-slate-500 mt-2">PNG, JPG, WebP, GIF or SVG, by https:// URL or upload. Uploads are stored inside the workspace (max ~300 KB each; large images are scaled down).</p>
           </div>
         </div>
@@ -329,6 +340,7 @@ export const CompanyProfileSettings: React.FC<{
             brandingFor={d => resolveBranding(d, sel)}
           />
         </div>
+        </fieldset>
       </div>
 
       {/* Live preview */}
@@ -341,7 +353,7 @@ export const CompanyProfileSettings: React.FC<{
           <div className="text-[11px] text-slate-500 space-y-1">
             <p className="flex items-center gap-1.5">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              Profiles save automatically.
+              {canEdit ? 'Profiles save automatically.' : 'Read only for your access level.'}
             </p>
             <p>Changes apply to every report that uses this profile, including ones generated earlier.</p>
           </div>

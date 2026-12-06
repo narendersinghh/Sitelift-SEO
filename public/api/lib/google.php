@@ -44,7 +44,7 @@ function google_public_status(): array
             'email' => $o['email'] ?? '',
             'connectedAt' => $o['connectedAt'] ?? null,
             'redirectUri' => oauth_redirect_uri(),
-        ],
+        ] + oauth_public_health($o),
         'connected' => ($cfg['mode'] === 'service_account' && $sa) || ($cfg['mode'] === 'oauth' && !empty($o['refreshToken'])),
         'identity' => $cfg['mode'] === 'service_account' ? ($sa['client_email'] ?? '') : ($o['email'] ?? ''),
     ];
@@ -114,6 +114,55 @@ function service_account_token(array $sa): array
     return [$json['access_token'], $now + (int) ($json['expires_in'] ?? 3600) - 120];
 }
 
+/**
+ * Google says how long a sign-in lasts when it is limited (apps left in "Testing" are signed out
+ * after 7 days): refresh_token_expires_in. No value means the sign-in does not expire on a timer.
+ */
+function oauth_expiry_fields(array $o, array $tokenResponse): array
+{
+    $in = (int) ($tokenResponse['refresh_token_expires_in'] ?? 0);
+    $o['refreshExpiresAt'] = $in > 0 ? gmdate('c', time() + $in) : null;
+    $o['expiryChecked'] = true;
+    return $o;
+}
+
+/** Browser-safe sign-in health: when it expires and whether Google has already refused it. */
+function oauth_public_health(array $o): array
+{
+    return [
+        'expiresAt' => $o['refreshExpiresAt'] ?? null,
+        'expiryChecked' => !empty($o['expiryChecked']),
+        'needsReauth' => $o['needsReauth'] ?? null,
+    ];
+}
+
+/** Remember that Google refused a sign-in (expired or revoked) so the app can ask for a new one. */
+function oauth_mark_needs_reauth(?string $siteId, string $why): void
+{
+    $now = gmdate('c');
+    if ($siteId !== null) {
+        $first = with_lock('google-sites', function () use ($siteId, $now) {
+            $all = google_sites();
+            if (!isset($all['sites'][$siteId]['oauth']) || !empty($all['sites'][$siteId]['oauth']['needsReauth'])) {
+                return false;
+            }
+            $all['sites'][$siteId]['oauth']['needsReauth'] = $now;
+            save_google_sites($all);
+            return true;
+        });
+    } else {
+        $cfg = google_config();
+        $first = empty($cfg['oauth']['needsReauth']);
+        if ($first) {
+            $cfg['oauth']['needsReauth'] = $now;
+            save_google_config($cfg);
+        }
+    }
+    if ($first && function_exists('log_error_event')) {
+        log_error_event('google', 'Google sign-in expired or was revoked' . ($siteId !== null ? ' for project ' . $siteId : ''), $why . "\nSign in with Google again in Settings → Google Connection" . ($siteId !== null ? ' (project connection)' : '') . '.');
+    }
+}
+
 function oauth_refresh_token(array $o): array
 {
     [$status, $json] = http_request('POST', GOOGLE_TOKEN_URL, ['Content-Type' => 'application/x-www-form-urlencoded'], http_build_query([
@@ -124,7 +173,8 @@ function oauth_refresh_token(array $o): array
     ]), 30);
     if ($status !== 200 || empty($json['access_token'])) {
         $msg = $json['error_description'] ?? ($json['error'] ?? 'Could not refresh the Google sign-in.');
-        throw new RuntimeException($msg . ' Please sign in with Google again in Settings → Google Connection.');
+        // invalid_grant = the sign-in expired (7-day "Testing" limit) or was revoked: it needs a new sign-in.
+        throw new RuntimeException($msg . ' Please sign in with Google again in Settings → Google Connection.', ($json['error'] ?? '') === 'invalid_grant' ? 401 : 0);
     }
     return [$json['access_token'], time() + (int) ($json['expires_in'] ?? 3600) - 120];
 }
@@ -180,7 +230,7 @@ function google_site_public(string $siteId): array
         'identity' => $isSa ? ($sa['client_email'] ?? '') : ($e['oauth']['email'] ?? ''),
         'projectId' => $isSa ? ($sa['project_id'] ?? '') : '',
         'connectedAt' => $isSa ? ($sa['_savedAt'] ?? null) : ($e['oauth']['connectedAt'] ?? null),
-    ];
+    ] + ($isSa ? [] : ['oauthHealth' => oauth_public_health((array) ($e['oauth'] ?? []))]);
 }
 
 /** The Google identity used for the current request (project connection first, then workspace). */
@@ -214,13 +264,21 @@ function google_access_token(bool $forceRefresh = false): string
         if (!$forceRefresh && ($cache['identity'] ?? '') === $identity && ($cache['exp'] ?? 0) > time()) {
             return $cache['token'];
         }
-        [$token, $exp] = $mode === 'service_account'
-            ? service_account_token($site['serviceAccount'])
-            : oauth_refresh_token(['refreshToken' => $site['oauth']['refreshToken'], 'clientId' => $w['clientId'], 'clientSecret' => $w['clientSecret']]);
+        try {
+            [$token, $exp] = $mode === 'service_account'
+                ? service_account_token($site['serviceAccount'])
+                : oauth_refresh_token(['refreshToken' => $site['oauth']['refreshToken'], 'clientId' => $w['clientId'], 'clientSecret' => $w['clientSecret']]);
+        } catch (RuntimeException $e) {
+            if ($mode !== 'service_account' && $e->getCode() === 401) {
+                oauth_mark_needs_reauth((string) $id, $e->getMessage());
+            }
+            throw $e;
+        }
         with_lock('google-sites', function () use ($id, $identity, $token, $exp) {
             $all = google_sites();
             if (isset($all['sites'][$id])) {
                 $all['sites'][$id]['tokenCache'] = ['identity' => $identity, 'token' => $token, 'exp' => $exp];
+                unset($all['sites'][$id]['oauth']['needsReauth']);
                 save_google_sites($all);
             }
         });
@@ -243,9 +301,18 @@ function google_access_token(bool $forceRefresh = false): string
     if (!$forceRefresh && ($cache['identity'] ?? '') === $identity && ($cache['exp'] ?? 0) > time()) {
         return $cache['token'];
     }
-    [$token, $exp] = $mode === 'service_account'
-        ? service_account_token($cfg['serviceAccount'])
-        : oauth_refresh_token($cfg['oauth']);
+    try {
+        [$token, $exp] = $mode === 'service_account'
+            ? service_account_token($cfg['serviceAccount'])
+            : oauth_refresh_token($cfg['oauth']);
+    } catch (RuntimeException $e) {
+        if ($mode !== 'service_account' && $e->getCode() === 401) {
+            oauth_mark_needs_reauth(null, $e->getMessage());
+        }
+        throw $e;
+    }
+    $cfg = google_config();
+    unset($cfg['oauth']['needsReauth']);
     $cfg['tokenCache'] = ['identity' => $identity, 'token' => $token, 'exp' => $exp];
     save_google_config($cfg);
     return $token;
