@@ -2,6 +2,7 @@ import { Website, Activity, DecliningPageItem, Keyword, Insight, MonthlyReport, 
 import { businessContext } from './businessAi';
 import { storage } from './storage';
 import { ApiError, api } from './api';
+import { can } from './permissions';
 
 /** Set once a browser call was blocked: later calls in this session go straight to the server relay. */
 let preferRelay = false;
@@ -33,6 +34,15 @@ export const aiSetupProblem = (ai?: Partial<AiSettings> | null): string => {
 
 /** The Settings, AI switch: only an explicit false turns it off (settings saved before the switch existed count as on, as Settings shows them). */
 export const aiSwitchedOn = (ai?: Partial<AiSettings> | null): boolean => !!ai && (ai.enabled as unknown) !== false && (ai.enabled as unknown) !== 'false';
+
+/** Switch the built-in AI on (Settings, AI) and save it. Returns false when the user may not change settings. */
+export const turnAiOn = (): boolean => {
+  if (!can('settings')) return false;
+  const cur = storage.getSettings();
+  if (!cur.aiSettings) return false;
+  storage.saveSettings({ ...cur, aiSettings: { ...cur.aiSettings, enabled: true } });
+  return true;
+};
 
 /** True when the built-in AI can be used: switched on, with a key or a custom endpoint. */
 export const aiConfigured = (ai?: Partial<AiSettings> | null): boolean => !aiSetupProblem(ai);

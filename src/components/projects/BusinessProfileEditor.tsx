@@ -70,7 +70,7 @@ export const BusinessProfileEditor: React.FC<Props> = ({ value, onChange, name, 
           )}
         </p>
       )}
-      <BusinessAnalysisFeedback state={analysis} onDismiss={analysis.clear} className="mx-3.5 mb-3" />
+      <BusinessAnalysisFeedback state={analysis} onDismiss={analysis.clear} onRetry={analyze} className="mx-3.5 mb-3" />
       {open && (
         <div className="px-3.5 pb-3.5 grid sm:grid-cols-2 gap-2.5 border-t border-slate-100 pt-3">
           {value?.analyzedAt && <p className="sm:col-span-2 text-xs text-slate-500">AI analysis from {new Date(value.analyzedAt).toLocaleDateString()}. Please check it; competitors and market insights are AI suggestions.</p>}

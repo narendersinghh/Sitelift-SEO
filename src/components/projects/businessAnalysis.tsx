@@ -1,7 +1,8 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { AlertCircle, Check, Info, Loader2, Settings } from 'lucide-react';
 import type { BusinessProfile } from '../../types';
-import { AI_SETTINGS_HREF } from '../../services/aiService';
+import { AI_SETTINGS_HREF, turnAiOn } from '../../services/aiService';
+import { can } from '../../services/permissions';
 import { BusinessAnalysisStage, analyzeBusinessDetailed, businessAiProblem } from '../../services/businessAi';
 
 type Stage = 'idle' | Exclude<BusinessAnalysisStage, 'done'>;
@@ -67,7 +68,7 @@ export const analyzeLabel = (s: Pick<BusinessAnalysisState, 'stage'>, again: boo
   s.stage === 'reading' ? 'Reading the website' : s.stage === 'asking' ? 'Asking the AI' : again ? 'Analyze again with AI' : 'Analyze with AI';
 
 /** Progress, result, warning and error lines under the Analyze button (announced to screen readers). */
-export const BusinessAnalysisFeedback: React.FC<{ state: BusinessAnalysisState; onDismiss?: () => void; className?: string }> = ({ state, onDismiss, className = '' }) => (
+export const BusinessAnalysisFeedback: React.FC<{ state: BusinessAnalysisState; onDismiss?: () => void; onRetry?: () => void; className?: string }> = ({ state, onDismiss, onRetry, className = '' }) => (
   <div className={`space-y-2 empty:hidden ${className}`} data-testid="business-analysis-feedback">
     <p aria-live="polite" className={state.busy || state.done ? 'flex items-center gap-1.5 text-xs text-slate-700' : 'sr-only'} data-testid="business-analysis-progress">
       {state.busy ? (
@@ -93,6 +94,15 @@ export const BusinessAnalysisFeedback: React.FC<{ state: BusinessAnalysisState; 
         <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-rose-600" aria-hidden="true" />
         <span className="min-w-0 flex-1 break-words">
           {state.error}
+          {state.setupError && /switched off/i.test(state.error) && onRetry && can('settings') && (
+            <>
+              {' '}
+              <button type="button" onClick={() => { if (turnAiOn()) onRetry(); }} className="inline-flex items-center gap-1 font-bold text-[#101ec5] underline underline-offset-2">
+                Turn on AI and analyze
+              </button>
+              {' or'}
+            </>
+          )}
           {state.setupError && (
             <>
               {' '}
