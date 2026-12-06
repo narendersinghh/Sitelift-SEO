@@ -9,6 +9,14 @@ RewriteRule ^storage/ - [F,L,NC]
 RewriteRule ^api(/.*)?$ api/index.php [QSA,L]
 </IfModule>
 
+# Never serve data, backups or dotfiles (.git, .env, .sitelift-backup.json), with or without mod_headers.
+<FilesMatch "\.(md|json|lock|log|sh|zip|bak|sql|env|ini|tmp)$">
+Require all denied
+</FilesMatch>
+<FilesMatch "^\.">
+Require all denied
+</FilesMatch>
+
 <IfModule mod_headers.c>
 Header always set X-Content-Type-Options "nosniff"
 Header always set X-Frame-Options "SAMEORIGIN"
@@ -18,15 +26,18 @@ Header always set Strict-Transport-Security "max-age=15552000" "expr=%{HTTPS} ==
 <FilesMatch "index\.html$">
 Header set Cache-Control "no-cache, must-revalidate"
 Header set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://api.anthropic.com https://api.openai.com https://generativelanguage.googleapis.com https://openrouter.ai; frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'"
+# Keeps window.opener for the Google sign-in popup this page opens; isolates the app from other windows.
+Header set Cross-Origin-Opener-Policy "same-origin-allow-popups"
 </FilesMatch>
-<FilesMatch "\.(md|json|lock|log|sh|zip|bak|sql|env)$">
-Require all denied
-</FilesMatch>
-<FilesMatch "\.(js|css|woff2?|svg|png|webp)$">
-Header set Cache-Control "public, max-age=31536000, immutable"
+# Hashed build files (assets/) are cached for a year by assets/.htaccess; icons and logos change rarely.
+<FilesMatch "\.(svg|png|webp|ico)$">
+Header set Cache-Control "public, max-age=604800"
 </FilesMatch>
 </IfModule>
 
+<IfModule mod_brotli.c>
+AddOutputFilterByType BROTLI_COMPRESS text/html text/css text/javascript application/javascript application/json image/svg+xml text/plain
+</IfModule>
 <IfModule mod_deflate.c>
-AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript application/json image/svg+xml
+AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript application/json image/svg+xml text/plain
 </IfModule>

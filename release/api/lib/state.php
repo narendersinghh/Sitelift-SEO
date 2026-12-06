@@ -144,6 +144,93 @@ function state_check_websites(array $me, $before, $value, array $deleted, bool $
     }
 }
 
+/**
+ * GA4 / Search Console links (sitelift_ga_connections, sitelift_gsc_connections): syncs update their status
+ * ('sync'), but pointing a project at another property needs 'connections' or 'projects', like the link
+ * fields of the project itself. Copying the project's own saved link into the map stays allowed.
+ */
+function state_check_connections(array $me, string $key, $before, $value, array $deleted): void
+{
+    if (user_can($me, 'connections', 'projects')) {
+        return;
+    }
+    $field = $key === 'sitelift_ga_connections' ? 'propertyId' : 'siteUrl';
+    $siteField = $key === 'sitelift_ga_connections' ? 'gaPropertyId' : 'gscSiteUrl';
+    $old = is_array($before) && !array_is_list($before) ? $before : [];
+    $sites = [];
+    foreach ((array) (state_read(STATE_WEBSITES_KEY) ?? []) as $w) {
+        if (is_array($w) && isset($w['id'])) {
+            $sites[(string) $w['id']] = (string) ($w[$siteField] ?? '');
+        }
+    }
+    $linkOf = fn($entry) => is_array($entry) ? trim((string) ($entry[$field] ?? '')) : '';
+    foreach ($deleted as $k) {
+        if ($linkOf($old[(string) $k] ?? null) !== '') {
+            require_perm($me, 'connections', 'projects');
+        }
+    }
+    if (!is_array($value) || ($value !== [] && array_is_list($value))) {
+        return;
+    }
+    foreach ($value as $k => $entry) {
+        $now = $linkOf($entry);
+        if ($now !== $linkOf($old[(string) $k] ?? null) && $now !== '' && $now !== trim($sites[(string) $k] ?? '')) {
+            require_perm($me, 'connections', 'projects');
+        }
+    }
+}
+
+/* ------------------------------ Secret fields ------------------------------ */
+// Keys used only by the server (SERP providers, Google API key, legacy OAuth secret) are never sent to the
+// browser in full: reads get "••••••••" plus the last 4 characters, and a save that sends that mask back
+// keeps the stored value. The AI key stays readable: the browser calls the AI provider directly.
+const STATE_SECRET_FIELDS = ['sitelift_global_settings' => ['serpApiKey', 'brightDataApiToken', 'googleApiKey', 'googleClientSecret', 'serpCustomHeaders', 'cronSecretToken']];
+const STATE_SECRET_MASK = '••••••••';
+
+function state_is_masked($v): bool
+{
+    return is_string($v) && str_starts_with($v, STATE_SECRET_MASK);
+}
+
+/** The value as the browser may see it. */
+function state_mask_secrets(string $key, $value)
+{
+    if (!isset(STATE_SECRET_FIELDS[$key]) || !is_array($value)) {
+        return $value;
+    }
+    foreach (STATE_SECRET_FIELDS[$key] as $f) {
+        if (is_string($value[$f] ?? null) && $value[$f] !== '' && !state_is_masked($value[$f])) {
+            $value[$f] = STATE_SECRET_MASK . (strlen($value[$f]) >= 16 ? substr($value[$f], -4) : '');
+        }
+    }
+    return $value;
+}
+
+/** Put the stored secrets back where a save sent the mask (unchanged field). */
+function state_restore_secrets(string $key, $merged, $before)
+{
+    if (!isset(STATE_SECRET_FIELDS[$key]) || !is_array($merged)) {
+        return $merged;
+    }
+    foreach (STATE_SECRET_FIELDS[$key] as $f) {
+        if (state_is_masked($merged[$f] ?? null)) {
+            $old = is_array($before) ? ($before[$f] ?? '') : '';
+            $merged[$f] = is_string($old) && !state_is_masked($old) ? $old : '';
+        }
+    }
+    return $merged;
+}
+
+/** A submitted secret: the stored one when the browser sent the mask back. */
+function state_secret_input(string $key, string $field, string $submitted): string
+{
+    if (!state_is_masked($submitted)) {
+        return $submitted;
+    }
+    $s = state_read($key);
+    return is_array($s) && is_string($s[$field] ?? null) ? $s[$field] : '';
+}
+
 function require_full_admin(): array
 {
     $u = require_user();
@@ -174,6 +261,15 @@ function state_update(string $key, callable $fn)
         write_raw('state/' . $key . '.json', json_encode($next, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
         return $next;
     });
+}
+
+/** Whether a stored file holds valid JSON (json_validate() on PHP 8.3+, which does not build the value). */
+function state_valid_json(string $raw): bool
+{
+    if ($raw === '') {
+        return false;
+    }
+    return function_exists('json_validate') ? json_validate($raw) : json_decode($raw) !== null || strtolower(trim($raw)) === 'null';
 }
 
 function state_site_ids(): array
@@ -425,13 +521,24 @@ function state_route(string $r1, string $method): void
     $scope = user_scope($me);
     $dir = data_dir() . '/state';
     if ($r1 === '' && $method === 'GET') {
-        $siteIds = state_site_ids();
+        $siteIds = $scope === null ? [] : state_site_ids();
         $out = [];
         foreach (glob($dir . '/*.json') ?: [] as $f) {
             $key = basename($f, '.json');
-            $out[$key] = state_filter($key, json_decode((string) file_get_contents($f), true), $scope, $siteIds);
+            $raw = (string) file_get_contents($f);
+            // Users with every project get the stored JSON as it is (no decode + re-encode of large collections).
+            if ($scope === null && !isset(STATE_SECRET_FIELDS[$key]) && state_valid_json($raw)) {
+                $out[] = json_encode($key, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ':' . $raw;
+                continue;
+            }
+            $v = state_mask_secrets($key, state_filter($key, json_decode($raw, true), $scope, $siteIds));
+            $out[] = json_encode($key, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ':' . json_encode($v, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            unset($raw, $v);
         }
-        json_out(['state' => (object) $out]);
+        if (function_exists('logs_flush_deferred')) {
+            logs_flush_deferred(200, []);
+        }
+        json_send('{"state":{' . implode(',', $out) . '}}');
     }
     if ($r1 === 'reset' && $method === 'POST') {
         require_full_admin();
@@ -448,7 +555,12 @@ function state_route(string $r1, string $method): void
         json_error(400, 'BAD_KEY', 'Invalid state key.');
     }
     if ($method === 'GET') {
-        json_out(['value' => state_filter($r1, state_read($r1), $scope, state_site_ids())]);
+        $f = $dir . '/' . $r1 . '.json';
+        $raw = is_file($f) ? (string) file_get_contents($f) : '';
+        if ($scope === null && !isset(STATE_SECRET_FIELDS[$r1]) && state_valid_json($raw)) {
+            json_send('{"value":' . $raw . '}');
+        }
+        json_out(['value' => state_mask_secrets($r1, state_filter($r1, $raw === '' ? null : json_decode($raw, true), $scope, state_site_ids()))]);
     }
     if ($method === 'PUT' || $method === 'POST') {
         if (isset(STATE_KEY_PERMS[$r1])) {
@@ -482,6 +594,9 @@ function state_route(string $r1, string $method): void
         if ($r1 === STATE_WEBSITES_KEY) {
             state_check_websites($me, state_read($r1), $value, $deleted, (bool) $patch);
         }
+        if ($r1 === 'sitelift_ga_connections' || $r1 === 'sitelift_gsc_connections') {
+            state_check_connections($me, $r1, state_read($r1), $value, $deleted);
+        }
         $before = null;
         $stored = null;
         $size = 0;
@@ -489,6 +604,7 @@ function state_route(string $r1, string $method): void
             $siteIds = state_site_ids();
             $before = state_read($r1);
             $merged = $patch ? state_patch($r1, $before, $value, $deleted, $patch, $front, $order, $scope, $siteIds) : state_merge($r1, $before, $value, $deleted, $replace, $scope, $siteIds);
+            $merged = state_restore_secrets($r1, $merged, $before);
             $json = json_encode($merged, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
             $size = strlen((string) $json);
             write_raw('state/' . $r1 . '.json', $json);
@@ -496,6 +612,7 @@ function state_route(string $r1, string $method): void
             $stored = $merged;
             return state_filter($r1, $merged, $scope, $r1 === STATE_WEBSITES_KEY ? state_site_ids() : $siteIds);
         });
+        $merged = state_mask_secrets($r1, $merged);
         // Activity Log: one human-readable summary per save (no-op saves and machine data are skipped or condensed).
         if (function_exists('log_state_save')) {
             log_state_save($r1, $before, $stored, $me);
