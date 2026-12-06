@@ -11,14 +11,23 @@ error_reporting(E_ALL);
 set_time_limit(300);
 
 require __DIR__ . '/lib/core.php';
-require __DIR__ . '/lib/google.php';
-require __DIR__ . '/lib/serp.php';
-require __DIR__ . '/lib/updater.php';
 require __DIR__ . '/lib/state.php';
-require __DIR__ . '/lib/cron_google.php';
-require __DIR__ . '/lib/cron.php';
-require __DIR__ . '/lib/sitescan.php';
-require __DIR__ . '/lib/modules.php';
+
+/**
+ * The Google, scheduler, updater and research-module libraries (most of the PHP code) are loaded only for
+ * the routes that use them. Sign-in, users, logs and the frequent state saves need core.php, logs.php and
+ * state.php alone, which saves compiling ~15,000 lines per request on hosts without OPcache.
+ */
+function sitelift_load_all(): void
+{
+    require_once __DIR__ . '/lib/google.php';
+    require_once __DIR__ . '/lib/serp.php';
+    require_once __DIR__ . '/lib/updater.php';
+    require_once __DIR__ . '/lib/cron_google.php';
+    require_once __DIR__ . '/lib/cron.php';
+    require_once __DIR__ . '/lib/sitescan.php';
+    require_once __DIR__ . '/lib/modules.php';
+}
 
 logs_install_php_handlers();
 
@@ -35,29 +44,34 @@ $pos = strpos($uriPath, '/api/');
 $route = trim($pos === false ? '' : substr($uriPath, $pos + 5), '/');
 $parts = $route === '' ? [] : explode('/', $route);
 
-// CSRF protection: state-changing requests must be JSON (cannot be sent cross-site without CORS preflight).
-$isMutation = in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true);
-if ($isMutation && stripos($_SERVER['CONTENT_TYPE'] ?? '', 'application/json') === false) {
-    json_error(415, 'JSON_REQUIRED', 'Requests must be sent as application/json.');
-}
+// CSRF protection: state-changing requests must be exact JSON and must not come from another site (see csrf_check).
+csrf_check($method);
 
 $r0 = $parts[0] ?? '';
 $r1 = $parts[1] ?? '';
 $r2 = $parts[2] ?? '';
 $r3 = $parts[3] ?? '';
 
+// Light routes run on core + state + logs; everything else (and any new route) gets every library.
+$lightRoute = in_array($r0, ['', 'health', 'users', 'logs'], true)
+    || ($r0 === 'auth' && $r1 !== 'setup')
+    || ($r0 === 'state' && !($r1 === '' && $method === 'GET'));
+if (!$lightRoute) {
+    sitelift_load_all();
+}
+
 switch ($r0) {
     case '':
     case 'health':
-        json_out([
-            'status' => 'healthy',
-            'version' => SITELIFT_VERSION,
+        // Server details (PHP version, storage layout) only for signed-in administrators.
+        $hu = current_user();
+        json_out(['status' => 'healthy', 'version' => SITELIFT_VERSION] + ($hu && is_full_admin($hu) ? [
             'php' => PHP_VERSION,
             'curl' => function_exists('curl_init'),
             'openssl' => function_exists('openssl_sign'),
             'storageWritable' => is_writable(data_dir()),
             'storageOutsideWebRoot' => strpos(data_dir(), dirname(__DIR__)) !== 0,
-        ]);
+        ] : []));
 
     /* ------------------------------- Auth ------------------------------- */
     case 'auth':
@@ -110,6 +124,10 @@ switch ($r0) {
             throttle('login-email:' . sha1($email), 8, 600, false);
             $password = (string) ($b['password'] ?? '');
             $all = users();
+            // Same bcrypt cost whether or not the email exists, so response time does not reveal accounts.
+            if (!in_array($email, array_map(fn($u) => strtolower((string) ($u['email'] ?? '')), $all), true)) {
+                password_verify($password, '$2y$10$DMejZOO02vW6k1mqCTE48.OVF41tV5xYfoKuLaGedeqUlpbGdhiJC');
+            }
             foreach ($all as $i => $u) {
                 if (strtolower($u['email']) === $email && password_verify($password, $u['passwordHash'] ?? '')) {
                     if (($u['status'] ?? 'active') !== 'active') {
@@ -301,8 +319,9 @@ switch ($r0) {
             oauth_callback();
         }
         $me = require_user();
-        // Changing the workspace's Google credentials is reserved for full administrators.
-        if ($method !== 'GET' && in_array($r1, ['mode', 'service-account', 'oauth'], true)) {
+        // Changing the workspace's Google credentials is reserved for full administrators
+        // (also the GET that starts "Sign in with Google": its callback replaces the workspace account).
+        if (($method !== 'GET' || ($r1 === 'oauth' && $r2 === 'start')) && in_array($r1, ['mode', 'service-account', 'oauth'], true)) {
             require_full_admin();
         }
         // Project context: a project with its own Google connection uses it for properties, tests and syncs.
@@ -310,7 +329,7 @@ switch ($r0) {
         $siteCtx = is_scalar($siteCtx) ? (string) $siteCtx : '#invalid';
         if ($r1 === 'site') {
             $siteCtx = $r2;
-            if ($method !== 'GET') {
+            if ($method !== 'GET' || $r3 === 'oauth-start') {
                 require_perm($me, 'connections');
             }
         }
@@ -320,6 +339,7 @@ switch ($r0) {
             }
             google_use_site($siteCtx);
         }
+        google_check_scope($me, $r1, $method, $siteCtx);
 
         if ($r1 === 'status' && $method === 'GET') {
             $st = google_public_status();
@@ -663,15 +683,25 @@ switch ($r0) {
         require_perm($me, 'settings');
         if ($r1 === 'test' && $method === 'POST') {
             throttle('psitest:' . ($me['id'] ?? ''), 20, 3600);
-            pagespeed_test(trim((string) (body()['key'] ?? '')));
+            // The settings form holds the masked key until a new one is typed: test the saved key then.
+            pagespeed_test(state_secret_input('sitelift_global_settings', 'googleApiKey', trim((string) (body()['key'] ?? ''))));
         }
         break;
 
     /* ------------------------------- SERP ------------------------------- */
     case 'serp':
-        require_user();
+        $me = require_user();
         if ($r1 === 'test-connection' && $method === 'POST') {
-            serp_test(body());
+            // Tests can use the saved (paid) key: only people who may change settings, and not in a loop.
+            require_perm($me, 'settings');
+            throttle('serptest:' . ($me['id'] ?? ''), 20, 3600);
+            $sb = body();
+            foreach (['apiKey', 'token'] as $sk) {
+                if (isset($sb[$sk]) && state_is_masked((string) $sb[$sk])) {
+                    unset($sb[$sk]); // masked = the saved key, which serp_settings() reads itself
+                }
+            }
+            serp_test($sb);
         }
         if ($r1 === 'rank' && $method === 'POST') {
             require_perm(current_user(), 'sync');
@@ -706,6 +736,9 @@ function oauth_callback(): void
         } else {
         if (!current_user()) {
             throw new RuntimeException('Your Sitelift session expired. Sign in and try again.');
+        }
+        if (!is_full_admin(current_user())) {
+            throw new RuntimeException('Only administrators with access to all projects can connect the workspace Google account.');
         }
         if (!empty($_GET['error'])) {
             throw new RuntimeException('Google returned: ' . $_GET['error']);
@@ -843,6 +876,45 @@ function oauth_callback_project(array $cfg, string $state, array $pending): void
         $all['sites'][$siteId] = $entry;
         save_google_sites($all);
     });
+}
+
+/**
+ * Google data for users limited to some projects: properties can only be listed or tested by people who may
+ * link them ('connections' or 'projects'), and syncs only read the Search Console / GA4 property that is
+ * linked to one of their projects, so they cannot read other clients' analytics through the workspace account.
+ * Syncs are also rate limited per user (they cost Google API quota).
+ */
+function google_check_scope(array $me, string $r1, string $method, string $siteCtx): void
+{
+    if ($method === 'POST' && ($r1 === 'fetch' || $r1 === 'extras')) {
+        throttle('gfetch:' . ($me['id'] ?? ''), 900, 3600);
+    }
+    if (user_scope($me) === null || !in_array($r1, ['properties', 'test', 'fetch', 'extras'], true)) {
+        return;
+    }
+    if ($siteCtx === '') {
+        json_error(403, 'FORBIDDEN', 'Choose one of your projects first.');
+    }
+    if ($r1 === 'properties' || $r1 === 'test') {
+        require_perm($me, 'connections', 'projects');
+        return;
+    }
+    $b = body();
+    $site = null;
+    foreach ((array) (state_read(STATE_WEBSITES_KEY) ?? []) as $w) {
+        if (is_array($w) && (string) ($w['id'] ?? '') === $siteCtx) {
+            $site = $w;
+        }
+    }
+    $gsc = (array) ((state_read('sitelift_gsc_connections') ?? [])[$siteCtx] ?? []);
+    $ga = (array) ((state_read('sitelift_ga_connections') ?? [])[$siteCtx] ?? []);
+    $siteUrl = trim((string) (is_string($b['siteUrl'] ?? null) ? $b['siteUrl'] : ''));
+    $pid = clean_property_id((string) (is_string($b['propertyId'] ?? null) ? $b['propertyId'] : ''));
+    $okUrls = array_filter([trim((string) ($gsc['siteUrl'] ?? '')), trim((string) ($site['gscSiteUrl'] ?? ''))]);
+    $okPids = array_filter([clean_property_id((string) ($ga['propertyId'] ?? '')), clean_property_id((string) ($site['gaPropertyId'] ?? ''))]);
+    if (!$site || ($siteUrl !== '' && !in_array($siteUrl, $okUrls, true)) || ($pid !== '' && !in_array($pid, $okPids, true))) {
+        json_error(403, 'FORBIDDEN', 'This Google property is not linked to your project.');
+    }
 }
 
 /** "all projects" or "2 projects (Acme, Brew)" for activity details. */

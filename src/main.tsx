@@ -1,6 +1,5 @@
-import { StrictMode, useEffect, useState } from 'react';
+import { StrictMode, Suspense, lazy, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import App from './App.tsx';
 import './index.css';
 import { storage } from './services/storage';
 import { api, setUnauthorizedHandler } from './services/api';
@@ -12,6 +11,11 @@ import { ErrorBoundary } from './components/ui/ErrorBoundary';
 // Report uncaught errors, failed API calls and failed saves to Logs → Errors.
 installErrorReporter();
 
+// The signed-in app (dashboard, sidebar, sync engines) is a separate chunk: the sign-in page does not wait for it,
+// and for a signed-in user it downloads while the workspace data loads.
+const loadApp = () => import('./App.tsx');
+const App = lazy(loadApp);
+
 type Phase = 'loading' | 'setup' | 'login' | 'ready' | 'error';
 
 function Root() {
@@ -20,7 +24,7 @@ function Root() {
 
   const enter = async (user: AuthUser) => {
     storage.setAuthUser(user);
-    await Promise.all([storage.load(), storage.loadUsers().catch(() => [])]);
+    await Promise.all([storage.load(), storage.loadUsers().catch(() => []), loadApp()]);
     setPhase('ready');
   };
 
@@ -46,15 +50,16 @@ function Root() {
     return () => window.removeEventListener('pagehide', unload);
   }, []);
 
-  if (phase === 'loading') {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#f4f6fb]">
-        <div className="flex flex-col items-center gap-3 text-slate-500 text-sm">
-          <div className="w-9 h-9 border-[3px] border-blue-600 border-t-transparent rounded-full animate-spin" />
-          <span>Loading your workspace…</span>
-        </div>
+  const loading = (
+    <div className="min-h-screen flex items-center justify-center bg-[#f4f6fb]">
+      <div className="flex flex-col items-center gap-3 text-slate-500 text-sm">
+        <div className="w-9 h-9 border-[3px] border-blue-600 border-t-transparent rounded-full animate-spin" />
+        <span>Loading your workspace…</span>
       </div>
-    );
+    </div>
+  );
+  if (phase === 'loading') {
+    return loading;
   }
   if (phase === 'error') {
     return (
@@ -71,12 +76,14 @@ function Root() {
     return <LoginView mode={phase} onLoginSuccess={user => enter(user)} />;
   }
   return (
-    <App
-      onLogout={async () => {
-        await storage.logout();
-        setPhase('login');
-      }}
-    />
+    <Suspense fallback={loading}>
+      <App
+        onLogout={async () => {
+          await storage.logout();
+          setPhase('login');
+        }}
+      />
+    </Suspense>
   );
 }
 
