@@ -10,6 +10,7 @@ import { isTabEnabled, moduleOfTab, moduleLabel } from './services/modules';
 import { getCurrentRoute, navigateToRoute, AppTab } from './utils/router';
 import { SaveIndicator } from './components/ui/SaveIndicator';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { NewVersionBanner } from './components/ui/NewVersionBanner';
 import { CheckCircle2, AlertCircle, Globe, Loader2, PowerOff } from 'lucide-react';
 // Screens load on demand so the first page opens faster.
 const OptimizationPipelineView = lazy(() => import('./components/OptimizationPipelineView').then(m => ({ default: m.OptimizationPipelineView })));
@@ -142,7 +143,8 @@ export function App({ onLogout }: { onLogout: () => void }) {
 
   return (
     <div className="h-screen w-screen bg-[#f0f5fa] text-slate-800 flex font-sans selection:bg-blue-600 selection:text-white relative overflow-hidden">
-      
+      <NewVersionBanner />
+
       {/* Left Side Navigation Panel (Dark sticky sidebar) */}
       <Sidebar
         activeTab={activeTab}

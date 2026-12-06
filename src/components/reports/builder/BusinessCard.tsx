@@ -98,7 +98,7 @@ export const BusinessCard: React.FC<{ draft: ReportDraft; website: Website }> = 
           )}
         </div>
       )}
-      <BusinessAnalysisFeedback state={analysis} onDismiss={analysis.clear} />
+      <BusinessAnalysisFeedback state={analysis} onDismiss={analysis.clear} onRetry={analyze} />
 
       <label className={`flex items-center gap-2 pt-2 border-t border-slate-100 text-xs font-semibold text-slate-800 ${has ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'}`}>
         <input
