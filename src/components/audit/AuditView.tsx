@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Activity, AlertTriangle, FileSearch, Gauge, ListChecks, Loader2, Play, RefreshCw, ScanSearch, Settings2, Square, Table2, X } from 'lucide-react';
+import { Activity, AlertTriangle, ChevronDown, FileCode2, FileDown, FileSearch, FileText, Gauge, ListChecks, Loader2, Play, RefreshCw, ScanSearch, Settings2, ShieldCheck, Square, Table2, X } from 'lucide-react';
 import { Website } from '../../types';
 import { CapsuleTabs } from '../ui/CapsuleTabs';
 import { auditApi } from '../../services/auditApi';
@@ -14,8 +14,10 @@ import { SpeedTab } from './SpeedTab';
 import { IndexingTab } from './IndexingTab';
 import { SettingsTab } from './SettingsTab';
 import { PageDetailModal } from './PageDetailModal';
+import { DomainTab } from './DomainTab';
+import { DropdownMenu } from '../reports/reportUi';
 
-type Tab = 'overview' | 'issues' | 'pages' | 'speed' | 'indexing' | 'settings';
+type Tab = 'overview' | 'issues' | 'pages' | 'speed' | 'indexing' | 'domain' | 'settings';
 
 /** Site audit: crawl, technical and on-page checks, speed and indexing samples, with run history. */
 export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
@@ -27,6 +29,8 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
   const [pageId, setPageId] = useState<number | null>(null);
   const [issueFilter, setIssueFilter] = useState<{ issue?: string; nonce: number }>({ nonce: 0 });
   const [openIssue, setOpenIssue] = useState<{ id: string; nonce: number } | null>(null);
+  const [reportError, setReportError] = useState<string | null>(null);
+  const external = !!website.external;
 
   useEffect(() => {
     setTab('overview');
@@ -108,9 +112,38 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
     { id: 'pages' as Tab, label: 'Pages', icon: Table2, count: summary?.pages },
     { id: 'speed' as Tab, label: 'Speed', icon: Gauge },
     { id: 'indexing' as Tab, label: 'Indexing', icon: ScanSearch },
+    { id: 'domain' as Tab, label: 'Domain', icon: ShieldCheck },
     { id: 'settings' as Tab, label: 'Settings', icon: Settings2 }
   ];
   const curTab: Tab = hasData ? tab : 'settings';
+
+  // Standalone branded report of the selected audit (report renderer loaded on demand).
+  const exportReport = (kind: 'html' | 'pdf', orientation: 'portrait' | 'landscape' = 'portrait') => {
+    if (!summary) return;
+    setReportError(null);
+    import('./auditReportExport')
+      .then(m => m.exportAuditReport(kind, website, summary, runs, { orientation, pageBreaks: true }))
+      .catch(e => setReportError(errorMessage(e, 'Could not build the audit report.')));
+  };
+  const reportMenu =
+    hasData && summary ? (
+      <DropdownMenu
+        label="Audit report"
+        triggerClassName={btnGhost}
+        trigger={
+          <>
+            <FileText className="w-3.5 h-3.5" /> Audit report <ChevronDown className="w-3.5 h-3.5" />
+          </>
+        }
+        entries={[
+          { key: 'h-pdf', heading: 'PDF (print dialog, choose Save as PDF)' },
+          { key: 'pdf-p', label: 'PDF: Portrait', hint: 'A4 pages, upright', icon: FileDown, onSelect: () => exportReport('pdf', 'portrait') },
+          { key: 'pdf-l', label: 'PDF: Landscape', hint: 'A4 pages, sideways', icon: FileDown, onSelect: () => exportReport('pdf', 'landscape') },
+          { key: 'h-file', heading: 'File' },
+          { key: 'html', label: 'HTML file', hint: 'Branded page to email or host', icon: FileCode2, onSelect: () => exportReport('html') }
+        ]}
+      />
+    ) : null;
 
   return (
     <div className="space-y-5 sm:space-y-6">
@@ -119,8 +152,8 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
           <div className="min-w-0 flex-1 basis-72">
             <h1 className="font-heading text-lg font-bold text-slate-900 tracking-tight">Site audit</h1>
             <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-              Crawls <span className="font-mono text-slate-700">{st.domain || website.domain}</span> like a search engine and checks status codes, indexability, on-page tags, links,
-              hreflang, structured data, HTTPS, images and speed.
+              Crawls <span className="font-mono text-slate-700 break-all">{st.domain || website.domain}</span> like a search engine and checks status codes, indexability, on-page tags, links,
+              hreflang, structured data, HTTPS, images, speed and domain health.{external ? ' Audits of other websites run on demand and always follow their robots.txt.' : ''}
             </p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 mt-2">
               {latest ? (
@@ -153,6 +186,7 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
                 </select>
               </label>
             )}
+            {reportMenu}
             {!running && startBtn(hasData ? 'Run audit again' : 'Start audit')}
           </div>
         </div>
@@ -226,7 +260,9 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
                 <p className="text-[11px] text-slate-500">
                   {a.busy
                     ? 'Another browser tab or the scheduler is working on this audit right now. This screen follows along.'
-                    : 'Keep this screen open to keep the audit running. If you leave, it continues with the hourly scheduler.'}
+                    : external
+                      ? 'Keep this screen open to keep the audit running. If you leave, it pauses and continues when you open this website here again.'
+                      : 'Keep this screen open to keep the audit running. If you leave, it continues with the hourly scheduler.'}
                 </p>
               )
             ) : (
@@ -241,6 +277,7 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
           </Note>
         )}
         {a.actionError && <Note tone="error">{a.actionError}</Note>}
+        {reportError && <Note tone="error">{reportError}</Note>}
         {summaryError && <Note tone="error">{summaryError}</Note>}
         {viewingOld && summary && (
           <Note tone="warn">
@@ -262,10 +299,21 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
         >
           <p>
             The audit reads robots.txt and the sitemaps, crawls up to {fmtN(st.settings.maxPages)} pages, then checks more than 90 issues and builds a health score. Speed checks use
-            PageSpeed Insights and the Chrome UX Report{st.hasApiKey ? '' : ' (needs a Google API key)'}; indexing checks use Search Console URL Inspection
-            {st.gsc.connected ? '' : ' (needs Search Console)'}.
+            PageSpeed Insights and the Chrome UX Report{st.hasApiKey ? '' : ' (needs a Google API key)'};{' '}
+            {external
+              ? 'domain health uses public registry, DNS and certificate data, and lost URLs come from the Wayback Machine. Google indexing data is only available for websites you own (connect them as a project).'
+              : `indexing checks use Search Console URL Inspection${st.gsc.connected ? '' : ' (needs Search Console)'}.`}
           </p>
-          <p>A typical 500-page site takes 5 to 15 minutes. Keep this screen open while it runs; the hourly scheduler continues it if you leave.</p>
+          <p>
+            A typical 500-page site takes 5 to 15 minutes. Keep this screen open while it runs
+            {external ? '.' : '; the hourly scheduler continues it if you leave.'}
+          </p>
+          {external && st.externalLimits && (
+            <p>
+              Limits for other websites: {st.externalLimits.maxRunning} audits at once in the workspace, {st.externalLimits.dailyPerUser} per person per day (you have started{' '}
+              {st.externalLimits.usedToday} today).
+            </p>
+          )}
           {!st.canRun && <p className="font-semibold text-slate-700">Your access level cannot start audits. Ask someone who can run syncs.</p>}
         </Empty>
       )}
@@ -285,7 +333,8 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
         <PagesTab siteId={website.id} run={runParam} version={a.dataVersion} initialIssue={issueFilter} onOpenPage={openPage} home={summary?.home} />
       )}
       {hasData && curTab === 'speed' && <SpeedTab siteId={website.id} run={runParam} version={a.dataVersion} hasApiKey={st.hasApiKey} />}
-      {hasData && curTab === 'indexing' && <IndexingTab siteId={website.id} run={runParam} version={a.dataVersion} gscConnected={st.gsc.connected} home={summary?.home} />}
+      {hasData && curTab === 'indexing' && <IndexingTab siteId={website.id} run={runParam} version={a.dataVersion} gscConnected={st.gsc.connected} home={summary?.home} external={external} />}
+      {hasData && curTab === 'domain' && <DomainTab siteId={website.id} run={runParam} version={a.dataVersion} home={summary?.home} lostEnabled={st.settings.lostUrls !== false} />}
       {(curTab === 'settings' || !hasData) && <SettingsTab siteId={website.id} status={st} onSaved={s => a.setStatus({ ...st, settings: s })} />}
 
       {pageId !== null && <PageDetailModal siteId={website.id} run={runParam} pageId={pageId} onClose={() => setPageId(null)} onOpenPage={setPageId} />}

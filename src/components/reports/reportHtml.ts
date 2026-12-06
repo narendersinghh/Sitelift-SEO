@@ -282,12 +282,12 @@ const siteAuditBody = (c: Ctx): string => {
           const key = rowKey('issue', i.id);
           const diff = i.count - i.previousCount;
           const t = toneOf(-diff);
-          const was = i.status === 'new' ? 'not found before' : k.hideBad(t) ? '' : `was ${fmt(i.previousCount)}${diff ? ` <b class="${toneCls(t)}">${signed(diff)}</b>` : ''}`;
+          const was = !a.previousRunDate ? '' : i.status === 'new' ? 'not found before' : k.hideBad(t) ? '' : `was ${fmt(i.previousCount)}${diff ? ` <b class="${toneCls(t)}">${signed(diff)}</b>` : ''}`;
           return [
             cell(E(`${key}.title`, `Issue: ${i.title}`, i.title), i.categoryLabel),
             `<span class="pill sev-${esc(i.severity)}">${sevLabel(i.severity)}</span>`,
             `${k.num(`${key}.count`, `Count for ${i.title}`, fmt(i.count))}${was ? `<div class="sub">${was}</div>` : ''}`,
-            `<span class="pill${i.status === 'new' ? ' loss' : ''}">${i.status === 'new' ? 'New' : 'Persisting'}</span>`
+            !a.previousRunDate ? '<span class="pill">Found</span>' : `<span class="pill${i.status === 'new' ? ' loss' : ''}">${i.status === 'new' ? 'New' : 'Persisting'}</span>`
           ];
         }),
         { numericFrom: 2, opt: [1] }

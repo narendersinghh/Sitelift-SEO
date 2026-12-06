@@ -24,6 +24,7 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const ro = !status.canRun;
+  const external = !!status.external;
 
   useEffect(() => {
     setF(toForm(status.settings));
@@ -72,6 +73,7 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
     <form onSubmit={save} className="space-y-5">
       {ro && <Note>Your access level can view these settings but not change them.</Note>}
       {status.run?.status === 'running' && <Note>Changes apply to the next audit. The running audit keeps the settings it started with.</Note>}
+      {external && <Note>Audits of other websites run only when you start them (no schedule) and Google indexing checks are not available for them.</Note>}
 
       <Section icon={Settings2} title="Crawl" subtitle="What the crawler visits and how fast.">
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -81,24 +83,25 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
           <Field label="Maximum click depth" htmlFor="audit-maxDepth" hint="How many clicks from the homepage to follow (1 to 20).">
             <input {...num('maxDepth', 1, 20)} />
           </Field>
-          <Field label="Parallel requests" htmlFor="audit-concurrency" hint="1 to 4. Use 1 or 2 for small or slow servers.">
-            <input {...num('concurrency', 1, 4)} />
+          <Field label="Parallel requests" htmlFor="audit-concurrency" hint={external ? '1 or 2 for other websites, to stay polite.' : '1 to 4. Use 1 or 2 for small or slow servers.'}>
+            <input {...num('concurrency', 1, external ? 2 : 4)} />
           </Field>
           <Field label="Delay between requests (seconds)" htmlFor="audit-crawlDelay" hint="0 to 30. A Crawl-delay in robots.txt is honoured when it is longer.">
             <input {...num('crawlDelay', 0, 30, 0.1)} />
           </Field>
           <div className="sm:col-span-2 lg:col-span-2 space-y-1">
             <label className="flex items-start gap-2 text-xs text-slate-800">
-              <input type="checkbox" className="mt-0.5 accent-[#101ec5]" checked={f.respectRobots} disabled={ro} onChange={e => set('respectRobots', e.target.checked)} />
+              <input type="checkbox" className="mt-0.5 accent-[#101ec5]" checked={external || f.respectRobots} disabled={ro || external} onChange={e => set('respectRobots', e.target.checked)} />
               <span>
                 <span className="font-semibold">Respect robots.txt</span>
                 <span className="block text-[11px] text-slate-500 mt-0.5">
-                  Recommended. When off, the crawler also visits pages your robots.txt blocks, which helps find pages that are blocked and noindexed at the same time (Google cannot see that
-                  noindex). The user agent is "SiteliftSEO".
+                  {external
+                    ? 'Always on when auditing another website: the crawler only visits pages the site allows. The user agent is "SiteliftSEO".'
+                    : 'Recommended. When off, the crawler also visits pages your robots.txt blocks, which helps find pages that are blocked and noindexed at the same time (Google cannot see that noindex). The user agent is "SiteliftSEO".'}
                 </span>
               </span>
             </label>
-            {!f.respectRobots && <Note tone="warn">The crawler will ignore robots.txt rules for its own requests. Only do this on your own website.</Note>}
+            {!external && !f.respectRobots && <Note tone="warn">The crawler will ignore robots.txt rules for its own requests. Only do this on your own website.</Note>}
           </div>
         </div>
         <div className="grid sm:grid-cols-2 gap-4">
@@ -111,7 +114,7 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
         </div>
       </Section>
 
-      <Section icon={CalendarClock} title="Speed, indexing and schedule">
+      <Section icon={CalendarClock} title={external ? 'Speed and extra checks' : 'Speed, indexing and schedule'}>
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           <Field
             label="PageSpeed sample (pages)"
@@ -122,6 +125,7 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
           >
             <input {...num('psiLimit', 0, 30)} />
           </Field>
+          {!external && (
           <Field
             label="URL Inspection sample (pages)"
             htmlFor="audit-inspectLimit"
@@ -133,6 +137,8 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
           >
             <input {...num('inspectLimit', 0, 2000)} />
           </Field>
+          )}
+          {!external && (
           <Field
             label="Schedule"
             htmlFor="audit-schedule"
@@ -148,6 +154,18 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
               <option value="monthly">Monthly</option>
             </select>
           </Field>
+          )}
+          <div className="space-y-1 min-w-0">
+            <label className="flex items-start gap-2 text-xs text-slate-800">
+              <input type="checkbox" className="mt-0.5 accent-[#101ec5]" checked={f.lostUrls !== false} disabled={ro} onChange={e => set('lostUrls', e.target.checked)} />
+              <span>
+                <span className="font-semibold">Check lost URLs</span>
+                <span className="block text-[11px] text-slate-500 mt-0.5">
+                  Reads up to 500 archived URLs of the site from the Wayback Machine and checks up to 200 that the crawl did not find, to list pages that now return 404 and need a redirect.
+                </span>
+              </span>
+            </label>
+          </div>
         </div>
       </Section>
 

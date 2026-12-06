@@ -1,6 +1,7 @@
 import type { AuditReportData } from './types/audit';
 import type { CompetitorsReportData } from './types/competitors';
 import type { MarketReportData } from './types/market';
+import type { ResearchTarget } from './types/targets';
 
 export type WebsiteStatus = 'active' | 'paused' | 'archived' | 'deleted';
 
@@ -55,6 +56,8 @@ export interface Website {
     refreshToken?: string;
     tokenExpiresAt?: string;
   };
+  /** Set when this "website" is a research website ("Any website" scope, id ext-...), not a project. See docs/RESEARCH_TARGETS.md. */
+  external?: ResearchTarget;
 }
 
 export interface GaConnection {
