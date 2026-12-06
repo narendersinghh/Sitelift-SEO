@@ -11,7 +11,7 @@ declare(strict_types=1);
 
 const STATE_WEBSITES_KEY = 'sitelift_websites';
 // Keys only full-access administrators may change (workspace-wide configuration).
-const STATE_ADMIN_KEYS = ['sitelift_company_profile', 'sitelift_ai_settings'];
+const STATE_ADMIN_KEYS = ['sitelift_company_profile', 'sitelift_company_profiles', 'sitelift_report_designs', 'sitelift_ai_settings'];
 
 /** null = every project, otherwise the allowed website ids. */
 function user_scope(array $u): ?array
