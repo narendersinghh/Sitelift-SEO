@@ -21,7 +21,7 @@ interface ErrorBoundaryState {
 
 /**
  * Catches render errors so one broken screen does not take down the whole app.
- * Every caught error is sent to Users → Error Logs automatically; "Report details" sends it again with the
+ * Every caught error is sent to Logs → Errors automatically; "Report details" sends it again with the
  * full component stack (the server merges it into the same entry) and shows the details on screen.
  */
 // The project has no @types/react, so give the class component base an explicit shape.
@@ -63,7 +63,7 @@ export class ErrorBoundary extends BoundaryComponent {
     const title = chunk ? 'This screen could not be loaded' : `${this.props.label || 'This screen'} ran into a problem`;
     const text = chunk
       ? 'Sitelift may have been updated, or the connection dropped while loading. Reload the page to get the latest version.'
-      : 'The problem was recorded in the Error Logs so it can be fixed. Reload the page, or open another screen from the menu.';
+      : 'The problem was recorded in Logs, Errors so it can be fixed. Reload the page, or open another screen from the menu.';
 
     const card = (
       <div role="alert" className="bg-white border border-rose-200 rounded-2xl p-6 shadow-xs max-w-xl w-full mx-auto space-y-4">

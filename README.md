@@ -34,7 +34,7 @@ Insights, activity plans and monthly reports are prepared in the browser the nex
 
 ### Scheduling sets itself up
 
-Sitelift needs something to start it every hour. It sets this up by itself, in layers, with no work in the hosting panel. **Sync & Cron Logs → Scheduling** shows which layers are active, and **Set up automatically** checks them again (this also runs after the first admin account is created and once a day).
+Sitelift needs something to start it every hour. It sets this up by itself, in layers, with no work in the hosting panel. **Logs → Sync & Cron → Scheduling** shows which layers are active, and **Set up automatically** checks them again (this also runs after the first admin account is created and once a day).
 
 1. **System cron.** When PHP may run the `crontab` program, Sitelift adds one hourly line to the account's crontab, tagged `# sitelift:<install id>`. Other lines are never changed. If an hourly cron job already runs Sitelift, nothing is added. Many shared hosts (including Hostinger) don't allow this, and the next layer takes over.
 2. **GitHub Actions.** `.github/workflows/sitelift-cron.yml` opens the secret cron URL every hour (minute 7). Sitelift saves that URL as the repository secret `SITELIFT_CRON_URL` when **App Updates** has the repository and a fine-grained token with **Secrets: Read and write** and **Actions: Read and write** (in addition to *Contents: Read*). The secret is updated whenever the update source is saved or the cron URL is renewed. The site must be reachable on a public `https://` address. Without the secret (forks, unconfigured repositories) the workflow does nothing. GitHub can delay scheduled runs, and pauses them in public repositories after 60 days without activity; Sitelift turns a paused workflow back on when its token allows it.
@@ -58,24 +58,21 @@ The page also shows the last runs, the next sync time and a **Run now** button, 
 
 You can update a deployed Sitelift from the **App Updates** page in the sidebar. Admins only.
 
-1. Enter the repository as `owner/name`.
-2. For a private repository, add a fine-grained token with *Contents: Read-only*. The token is stored only on the server. Add *Secrets: Read and write* and *Actions: Read and write* to let Sitelift schedule itself through GitHub Actions (see Scheduler).
-3. Choose where updates come from:
-   - **Latest release:** installs the release's `sitelift-dist.zip`.
-   - **Latest commit on a branch:** installs the newest commit of a branch that contains the built app, normally `build`.
-4. Click **Check for updates**, then **Install**.
+The update source is filled in already: repository `narendersinghh/Sitelift-SEO`, latest commit on branch `claude/affectionate-gauss-397ep9`. Change it under the **Update source** tab if you fork the app or want another branch. **Use default source** puts it back.
+
+1. Click **Check for updates**, then **Install**.
+2. For a private repository, add a fine-grained token with *Contents: Read-only* under **Update source**. The token is stored only on the server. Add *Secrets: Read and write* and *Actions: Read and write* to let Sitelift schedule itself through GitHub Actions (see Scheduler).
+
+Updates need no GitHub Action. The built app is committed in the repository's `release/` folder, and the updater installs that folder from the commit (or release) it downloads. After changing the code, run `npm run release` and commit `release/` together with the source.
 
 Before replacing any files, the app backs itself up to `sitelift-data/backups/`. It keeps the last three backups, and you can restore any of them from the same page. The data folder is never touched.
-
-The workflow `.github/workflows/sitelift-build.yml` produces the built files the updater installs (`sitelift-cron.yml` is the hourly scheduler trigger described above):
-- Each push to `main` refreshes the `build` branch.
-- Each published release gets `sitelift-dist.zip` attached.
 
 ## Local development
 
 ```bash
 npm install
 npm run build        # builds dist/ (the API is copied from public/)
+npm run release      # builds release/, the folder App Updates installs; commit it with your changes
 npm run api          # PHP API + built app on http://127.0.0.1:8099
 npm run dev          # Vite dev server on :5173, proxies /api to :8099
 ```

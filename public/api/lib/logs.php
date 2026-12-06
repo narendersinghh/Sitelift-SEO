@@ -14,7 +14,7 @@
  *       Record what a person did. $action is snake_case (e.g. "report_exported"). $user defaults to the signed-in user.
  *
  *   log_error_event(string $source, string $message, string $detail = '', string $level = 'error', array $extra = []): void
- *       Record a problem in Users → Error Logs. $source: frontend | backend | api | sync | scheduler | conflict.
+ *       Record a problem in Logs → Errors. $source: frontend | backend | api | sync | scheduler | conflict.
  *       $level: error | warning. $detail: stack trace or context (truncated to 8 KB). $extra may carry
  *       url, userId, userName, userAgent. Example for the scheduler:
  *           log_error_event('scheduler', 'GSC sync failed for acme.com', $e->getMessage() . "\n" . $e->getTraceAsString());
@@ -534,7 +534,7 @@ function logs_install_php_handlers(): void
         if (!headers_sent()) {
             http_response_code(500);
             header('Content-Type: application/json; charset=utf-8');
-            echo json_encode(['success' => false, 'error' => 'SERVER_ERROR', 'message' => 'Something went wrong on the server. The problem was recorded in Users → Error Logs.']);
+            echo json_encode(['success' => false, 'error' => 'SERVER_ERROR', 'message' => 'Something went wrong on the server. The problem was recorded in Logs, Errors.']);
         }
     });
 }

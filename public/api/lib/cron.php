@@ -307,7 +307,7 @@ function cron_run(array $opts): array
 
     $base = ['trigger' => $trigger, 'tasksRun' => [], 'skipped' => [], 'errors' => [], 'deferred' => 0, 'records' => 0, 'didWork' => false, 'durationMs' => 0];
     if (!$cfg['enabled'] && $trigger !== 'app') {
-        return ['status' => 'disabled', 'summary' => 'The server scheduler is turned off in Sync & Cron Logs.'] + $base;
+        return ['status' => 'disabled', 'summary' => 'The server scheduler is turned off in Logs, Sync & Cron.'] + $base;
     }
 
     $fp = @fopen(cron_lock_path(), 'c');

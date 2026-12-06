@@ -9,7 +9,7 @@ import { AuthUser } from './types';
 import { installErrorReporter, setReporterAppVersion } from './services/errorReporter';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 
-// Report uncaught errors, failed API calls and failed saves to Users → Error Logs.
+// Report uncaught errors, failed API calls and failed saves to Logs → Errors.
 installErrorReporter();
 
 type Phase = 'loading' | 'setup' | 'login' | 'ready' | 'error';

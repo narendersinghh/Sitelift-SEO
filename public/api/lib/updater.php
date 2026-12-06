@@ -24,15 +24,33 @@ function upd_app_root(): string
     return dirname(__DIR__, 2);
 }
 
+/** Where updates come from unless an administrator changes it (App Updates, "Update source" tab). */
+const UPD_DEFAULT_REPO = 'narendersinghh/Sitelift-SEO';
+const UPD_DEFAULT_BRANCH = 'claude/affectionate-gauss-397ep9';
+
+function upd_defaults(): array
+{
+    return ['repo' => UPD_DEFAULT_REPO, 'mode' => 'commit', 'branch' => UPD_DEFAULT_BRANCH, 'prerelease' => false, 'assetPattern' => '', 'token' => ''];
+}
+
 function upd_cfg(): array
 {
-    return array_merge(['repo' => '', 'mode' => 'release', 'branch' => 'build', 'prerelease' => false, 'assetPattern' => '', 'token' => ''], read_json(UPD_FILE, []) ?: []);
+    $c = array_merge(upd_defaults(), array_filter(read_json(UPD_FILE, []) ?: [], fn($v) => $v !== null));
+    if (trim((string) $c['repo']) === '') {
+        $c['repo'] = UPD_DEFAULT_REPO;
+    }
+    // Older installs defaulted to a "build" branch made by a GitHub Action, which is no longer needed.
+    if ($c['mode'] === 'commit' && in_array((string) $c['branch'], ['', 'build'], true) && $c['repo'] === UPD_DEFAULT_REPO) {
+        $c['branch'] = UPD_DEFAULT_BRANCH;
+    }
+    return $c;
 }
 
 function upd_public_cfg(): array
 {
     $c = upd_cfg();
     $t = (string) $c['token'];
+    $c['defaults'] = array_diff_key(upd_defaults(), ['token' => 1]);
     $c['hasToken'] = $t !== '';
     $c['tokenHint'] = $t !== '' ? '••••' . substr($t, -4) : '';
     unset($c['token']);
@@ -316,12 +334,17 @@ function upd_is_app(string $d): bool
     return is_file($d . '/index.html') && is_file($d . '/api/index.php') && is_file($d . '/api/lib/core.php');
 }
 
-/** Find the built app inside an extracted archive (root, dist/, or GitHub's single top-level folder). */
+/**
+ * Find the built app inside an extracted archive: the repository's release/ folder (committed with every
+ * change, so a plain commit or release download works without any GitHub Action), a release zip's root,
+ * or dist/. GitHub source downloads wrap everything in one top-level folder.
+ */
 function upd_find_app(string $x): ?string
 {
-    $cands = [$x, $x . '/dist'];
+    $cands = [$x . '/release', $x, $x . '/dist'];
     $top = array_values(array_filter(scandir($x) ?: [], fn($f) => $f !== '.' && $f !== '..' && is_dir($x . '/' . $f)));
     if (count($top) === 1) {
+        $cands[] = $x . '/' . $top[0] . '/release';
         $cands[] = $x . '/' . $top[0];
         $cands[] = $x . '/' . $top[0] . '/dist';
     }
@@ -439,7 +462,7 @@ function upd_install(array $c, array $user): array
         $src = is_file($x . '/package.json') || count(glob($x . '/*/package.json') ?: []) > 0;
         upd_rrmdir($work);
         json_error(422, 'NOT_BUILT', $src
-            ? 'This ' . ($latest['mode'] === 'commit' ? 'commit' : 'release') . ' only contains source code, not a built app. Use the included GitHub Action: it attaches sitelift-dist.zip to every release and keeps a "build" branch with the built app for commit updates.'
+            ? 'This ' . ($latest['mode'] === 'commit' ? 'commit on "' . $latest['ref'] . '"' : 'release') . ' has no built app (no release/ folder). Choose a branch that has one in App Updates, Update source (the default is ' . UPD_DEFAULT_REPO . ', branch ' . UPD_DEFAULT_BRANCH . '), or run "npm run release" and commit the release/ folder.'
             : 'No Sitelift app (index.html + api/) was found in the download.');
     }
     $backup = upd_backup('before-' . ($latest['version'] ?: 'update'));
@@ -469,7 +492,7 @@ function updates_route(string $r1, string $r2, string $method): void
     }
     if ($r1 === 'config' && $method === 'POST') {
         $b = body();
-        $repo = upd_parse_repo((string) ($b['repo'] ?? ''));
+        $repo = trim((string) ($b['repo'] ?? '')) === '' ? UPD_DEFAULT_REPO : upd_parse_repo((string) $b['repo']);
         if ($repo === '') {
             json_error(422, 'BAD_REPO', 'Enter the repository as owner/name or a github.com URL.');
         }

@@ -80,8 +80,8 @@ const TAB_METADATA: Record<AppTab, { title: string; subtitle: string; category: 
     category: 'System & Tools'
   },
   sync_logs: {
-    title: 'Sync & Cron Logs',
-    subtitle: 'Automation runs, Google syncs, rank checks and their outcomes',
+    title: 'Logs',
+    subtitle: 'Sync and scheduler runs, user activity and errors in one place',
     category: 'System & Tools'
   },
   deployment: {

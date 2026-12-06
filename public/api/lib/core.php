@@ -86,7 +86,7 @@ function json_out($data, int $status = 200): void
 
 function json_error(int $status, string $code, string $message, array $extra = []): void
 {
-    // Server-side failures go to Users → Error Logs (the exception handler logs its own, richer entry first).
+    // Server-side failures go to Logs → Errors (the exception handler logs its own, richer entry first).
     if ($status >= 500 && empty($GLOBALS['__sl_error_logged']) && function_exists('log_error_event')) {
         $caller = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3);
         $root = dirname(__DIR__, 2) . '/';

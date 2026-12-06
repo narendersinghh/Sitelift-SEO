@@ -11,6 +11,7 @@ import {
   Globe,
   Layers,
   Clock,
+  ScrollText,
   Users as UsersIcon,
   Settings,
   DownloadCloud,
@@ -168,8 +169,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'sync_logs',
-          label: 'Sync & Cron Logs',
-          icon: Clock,
+          label: 'Logs',
+          icon: ScrollText,
           iconColor: 'text-orange-400',
           iconBg: 'bg-orange-500/10 group-hover:bg-orange-500/20'
         },

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Users,
   UserPlus,
@@ -17,110 +17,22 @@ import {
   RefreshCw,
   Power,
   FolderKanban,
-  History,
-  Bug,
-  Loader2
 } from 'lucide-react';
 import { UserAccount, UserStatus, Website } from '../types';
 import { storage } from '../services/storage';
 import { th, td } from './ui/metrics';
-import { CapsuleTabs, capsuleTabPanelProps } from './ui/CapsuleTabs';
-import { ErrorBoundary } from './ui/ErrorBoundary';
-import { api } from '../services/api';
-import { isFullAdmin } from './logs/logsShared';
-
-// The log screens load on demand (only full administrators ever open them).
-const ActivityLogView = lazy(() => import('./logs/ActivityLogView').then(m => ({ default: m.ActivityLogView })));
-const ErrorLogView = lazy(() => import('./logs/ErrorLogView').then(m => ({ default: m.ErrorLogView })));
 
 interface UsersViewProps {
   onRefresh?: () => void;
 }
 
-type UsersTab = 'users' | 'activity' | 'errors';
-
-/** `#/users/activity` and `#/users/errors` open the log tabs directly. */
-const tabFromHash = (): UsersTab => {
-  const path = (window.location.hash.replace(/^#\/?/, '').split('?')[0] || '').toLowerCase();
-  const sub = path.split('/')[1];
-  return sub === 'activity' ? 'activity' : sub === 'errors' ? 'errors' : 'users';
-};
-
-const setHashTab = (tab: UsersTab) => {
-  const query = window.location.hash.split('?')[1];
-  const target = `#/users${tab === 'users' ? '' : '/' + tab}${query ? '?' + query : ''}`;
-  if (window.location.hash !== target) window.history.replaceState(null, '', target);
-};
-
-/** Users page: user management, plus the Activity Log and Error Logs for full administrators. */
+/** Users page. The Activity and Error logs moved to Logs; old `#/users/activity` and `#/users/errors` links redirect there. */
 export const UsersView: React.FC<UsersViewProps> = ({ onRefresh }) => {
-  const admin = isFullAdmin();
-  const [tab, setTab] = useState<UsersTab>(() => (admin ? tabFromHash() : 'users'));
-  const [openErrors, setOpenErrors] = useState<number | undefined>(undefined);
-
   useEffect(() => {
-    if (!admin) return;
-    const onHash = () => setTab(tabFromHash());
-    window.addEventListener('hashchange', onHash);
-    // Open-error badge on the tab.
-    api<{ counts: { open: number } }>('logs/errors?status=open')
-      .then(r => setOpenErrors(r.counts.open))
-      .catch(() => {});
-    return () => window.removeEventListener('hashchange', onHash);
-  }, [admin]);
-
-  const changeTab = (t: UsersTab) => {
-    setTab(t);
-    setHashTab(t);
-  };
-  const onCounts = useCallback((c: { open: number }) => setOpenErrors(c.open), []);
-
-  if (!admin) return <UsersManagement onRefresh={onRefresh} />;
-
-  return (
-    <div className="space-y-4">
-      <CapsuleTabs<UsersTab>
-        idBase="users-tabs"
-        ariaLabel="Users sections"
-        value={tab}
-        onChange={changeTab}
-        tabs={[
-          { id: 'users', label: 'Users', icon: Users },
-          { id: 'activity', label: 'Activity Log', icon: History },
-          { id: 'errors', label: 'Error Logs', icon: Bug, count: openErrors ? openErrors : undefined, title: openErrors ? `${openErrors} open ${openErrors === 1 ? 'error' : 'errors'}` : undefined }
-        ]}
-      />
-      <div {...capsuleTabPanelProps('users-tabs', tab)}>
-        {tab === 'users' && <UsersManagement onRefresh={onRefresh} />}
-        {tab !== 'users' && (
-          <ErrorBoundary key={tab} label={tab === 'activity' ? 'The Activity Log' : 'The Error Logs'}>
-            <Suspense fallback={<div className="py-20 flex justify-center text-slate-400" role="status" aria-label="Loading"><Loader2 className="w-6 h-6 animate-spin" /></div>}>
-              <div className="space-y-4">
-                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-start gap-3">
-                  <div className={`p-2.5 rounded-xl text-white shadow-xs shrink-0 ${tab === 'activity' ? 'bg-[#101ec5]' : 'bg-rose-600'}`}>
-                    {tab === 'activity' ? <History className="w-5 h-5" /> : <Bug className="w-5 h-5" />}
-                  </div>
-                  <div className="min-w-0">
-                    <h1 className="text-xl font-bold text-slate-900 tracking-tight">{tab === 'activity' ? 'Activity Log' : 'Error Logs'}</h1>
-                    <p className="text-xs text-slate-500 mt-1 max-w-2xl leading-relaxed">
-                      {tab === 'activity'
-                        ? 'Who did what and when: sign-ins, user and access changes, Google connections, scheduler runs and changes to projects, keywords, tasks, reports and settings.'
-                        : 'Problems anyone ran into: screen crashes, failed requests, save conflicts, server and scheduler errors. Repeats are grouped; resolve them once fixed, and they reopen if they happen again.'}
-                    </p>
-                  </div>
-                </div>
-                {tab === 'activity' ? (
-                  <ActivityLogView onOpenSettings={() => (window.location.hash = '#/settings?section=retention')} />
-                ) : (
-                  <ErrorLogView onCounts={onCounts} />
-                )}
-              </div>
-            </Suspense>
-          </ErrorBoundary>
-        )}
-      </div>
-    </div>
-  );
+    const sub = (window.location.hash.replace(/^#\/?/, '').split('?')[0] || '').toLowerCase().split('/')[1];
+    if (sub === 'activity' || sub === 'errors') window.location.replace('#/logs/' + sub);
+  }, []);
+  return <UsersManagement onRefresh={onRefresh} />;
 };
 
 const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
