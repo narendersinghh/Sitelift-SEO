@@ -39,6 +39,14 @@ export const ReportViewer: React.FC<{
   onNoteChange?: (id: ReportSectionId, text: string) => void;
   /** Custom (e.g. AI-generated) designs, searched before the built-in ones. */
   designs?: ReportDesign[];
+  /** Edit mode: texts and numbers marked data-edit become editable in place; changes go to onEdit. */
+  editable?: boolean;
+  /** A text or number was edited (value = new text; '' resets it to the computed value). */
+  onEdit?: (key: string, value: string) => void;
+  /** A section was clicked in edit mode (for the "Ask AI" popover); rect is the section's box in viewport coordinates. */
+  onSectionSelect?: (section: ReportSectionId, rect: DOMRect) => void;
+  /** Section to highlight as selected. */
+  selectedSection?: ReportSectionId | null;
 }> = ({ report, website, company, onNoteChange, designs }) => {
   // Everything except the notes; notes are edited live and rendered by React below.
   const parts = React.useMemo(() => buildReportParts(report, website, company, { designs }), [report, website, company, designs]);
