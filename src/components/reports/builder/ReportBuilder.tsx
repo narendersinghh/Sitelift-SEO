@@ -16,68 +16,77 @@ import { StepDesign } from './StepDesign';
 import { StepReview } from './StepReview';
 import { PreviewDialog, ScaledPreview } from './LivePreview';
 
-/** Vertical list of steps (desktop). */
-const StepNav: React.FC<{ current: BuilderStepId; locked: boolean; busy: boolean; onGo: (s: BuilderStepId) => void }> = ({ current, locked, busy, onGo }) => {
+/**
+ * Steps across the top: numbers, ticks for done steps and the current step highlighted, each clickable.
+ * From the md breakpoint every step shows its label (lg) or number; phones get a compact "Step 5 of 6" line
+ * with a row of segments.
+ */
+const StepBar: React.FC<{ current: BuilderStepId; locked: boolean; busy: boolean; onGo: (s: BuilderStepId) => void }> = ({ current, locked, busy, onGo }) => {
   const at = stepIndex(current);
+  const disabled = (i: number) => busy || (locked && BUILDER_STEPS[i].id !== 'setup' && i !== at);
   return (
-    <nav aria-label="Report steps" className="max-lg:hidden lg:sticky lg:top-[88px]">
-      <ol className="space-y-1">
-        {BUILDER_STEPS.map((s, i) => {
-          const on = s.id === current;
-          const done = i < at;
-          return (
+    <>
+      <nav aria-label="Report steps" className="max-md:hidden rounded-2xl border border-slate-200 bg-white shadow-xs px-2 py-1.5" data-testid="step-bar">
+        <ol className="flex items-center gap-1 min-w-0">
+          {BUILDER_STEPS.map((s, i) => {
+            const on = i === at;
+            const done = i < at;
+            return (
+              <li key={s.id} className={`flex items-center gap-1 min-w-0 ${on ? 'shrink-0' : 'flex-1'} ${i === BUILDER_STEPS.length - 1 ? '' : ''}`}>
+                <button
+                  type="button"
+                  onClick={() => onGo(s.id)}
+                  disabled={disabled(i)}
+                  aria-current={on ? 'step' : undefined}
+                  aria-label={`Step ${i + 1}: ${s.label}${done ? ' (done)' : ''}`}
+                  title={s.label}
+                  data-step={s.id}
+                  className={`flex items-center gap-2 min-w-0 px-2 py-1.5 rounded-xl text-left text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                    on ? 'bg-blue-50 text-slate-900 ring-1 ring-blue-200' : 'text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <span
+                    className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 ${
+                      on ? 'bg-blue-600 text-white' : done ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-600'
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {done ? <Check className="w-3.5 h-3.5" /> : i + 1}
+                  </span>
+                  <span className={`min-w-0 truncate ${on ? 'whitespace-nowrap' : 'max-lg:hidden'}`}>{s.label}</span>
+                </button>
+                {i < BUILDER_STEPS.length - 1 && <span className={`h-px flex-1 min-w-3 ${done ? 'bg-blue-300' : 'bg-slate-200'}`} aria-hidden="true" />}
+              </li>
+            );
+          })}
+        </ol>
+      </nav>
+      <nav aria-label="Report steps" className="md:hidden space-y-1.5" data-testid="step-bar-compact">
+        <p className="text-xs text-slate-600 min-w-0 truncate">
+          <span className="font-bold text-blue-700">
+            Step {at + 1} of {BUILDER_STEPS.length}
+          </span>{' '}
+          <span className="font-semibold text-slate-900">{BUILDER_STEPS[at].label}</span>
+        </p>
+        <ol className="grid grid-cols-6 gap-1">
+          {BUILDER_STEPS.map((s, i) => (
             <li key={s.id}>
               <button
                 type="button"
                 onClick={() => onGo(s.id)}
-                disabled={busy || (locked && s.id !== 'setup' && !on)}
-                aria-current={on ? 'step' : undefined}
+                disabled={disabled(i)}
+                aria-current={i === at ? 'step' : undefined}
+                aria-label={`Step ${i + 1}: ${s.label}`}
                 data-step={s.id}
-                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                  on ? 'bg-white text-slate-900 shadow-xs border border-slate-200' : 'text-slate-600 hover:bg-white/70 border border-transparent'
-                }`}
+                className="w-full h-6 flex items-center disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
               >
-                <span
-                  className={`w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 ${
-                    on ? 'bg-blue-600 text-white' : done ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-600'
-                  }`}
-                  aria-hidden="true"
-                >
-                  {done ? <Check className="w-3.5 h-3.5" /> : i + 1}
-                </span>
-                <span className="min-w-0 truncate">{s.label}</span>
+                <span className={`block w-full h-1.5 rounded-full ${i < at ? 'bg-blue-300' : i === at ? 'bg-blue-600' : 'bg-slate-300'}`} />
               </button>
             </li>
-          );
-        })}
-      </ol>
-    </nav>
-  );
-};
-
-/** Compact stepper (phones and tablets). */
-const MobileStepper: React.FC<{ current: BuilderStepId; locked: boolean; busy: boolean; onGo: (s: BuilderStepId) => void }> = ({ current, locked, busy, onGo }) => {
-  const at = stepIndex(current);
-  return (
-    <nav aria-label="Report steps" className="lg:hidden">
-      <ol className="grid grid-cols-6 gap-1">
-        {BUILDER_STEPS.map((s, i) => (
-          <li key={s.id}>
-            <button
-              type="button"
-              onClick={() => onGo(s.id)}
-              disabled={busy || (locked && s.id !== 'setup' && i !== at)}
-              aria-current={i === at ? 'step' : undefined}
-              aria-label={`Step ${i + 1}: ${s.label}`}
-              data-step={s.id}
-              className="w-full h-6 flex items-center disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
-            >
-              <span className={`block w-full h-1.5 rounded-full ${i <= at ? 'bg-blue-600' : 'bg-slate-300'}`} />
-            </button>
-          </li>
-        ))}
-      </ol>
-    </nav>
+          ))}
+        </ol>
+      </nav>
+    </>
   );
 };
 
@@ -163,7 +172,7 @@ export const ReportBuilder: React.FC<{
       case 'tone':
         return <StepTone draft={draft} />;
       case 'design':
-        return <StepDesign draft={draft} customDesigns={api.customDesigns} />;
+        return <StepDesign draft={draft} customDesigns={api.customDesigns} onDesignsChanged={api.reloadDesigns} />;
       case 'review':
         return <StepReview draft={draft} website={website} designs={api.customDesigns} />;
     }
@@ -214,14 +223,12 @@ export const ReportBuilder: React.FC<{
         </Callout>
       )}
 
-      <MobileStepper current={state.step} locked={locked} busy={generating} onGo={s => void goTo(s)} />
+      <StepBar current={state.step} locked={locked} busy={generating} onGo={s => void goTo(s)} />
 
-      <div className={`grid grid-cols-1 gap-5 items-start lg:grid-cols-[176px_minmax(0,1fr)] ${review ? '' : 'xl:grid-cols-[176px_minmax(0,380px)_minmax(0,1fr)]'}`}>
-        <StepNav current={state.step} locked={locked} busy={generating} onGo={s => void goTo(s)} />
-
+      <div className={`grid grid-cols-1 gap-5 items-start ${review ? '' : 'xl:grid-cols-[minmax(0,460px)_minmax(0,1fr)] 2xl:grid-cols-[minmax(0,540px)_minmax(0,1fr)]'}`}>
         <section aria-labelledby="rb-step-h" className="min-w-0 space-y-4">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-blue-700">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-blue-700 max-md:hidden">
               Step {at + 1} of {BUILDER_STEPS.length}
             </p>
             <h2 id="rb-step-h" tabIndex={-1} className="text-base sm:text-lg font-bold text-slate-900 outline-none">

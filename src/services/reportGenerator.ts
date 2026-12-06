@@ -20,13 +20,17 @@ import {
   ExtraSearchType,
   KeywordRankSnapshot,
   ReportExclusions,
-  ReportPdfOptions
+  ReportPdfOptions,
+  ReportDesign,
+  BusinessProfile,
+  ReportBusinessSnapshot
 } from '../types';
 import { storage, cleanBranding } from './storage';
 import { logActivity } from './activityLog';
 import { computeDecliningPages, resolvePageCategory } from './decliningPagesEngine';
 import { computeOptimizationPipeline } from './optimizationPipelineEngine';
 import { aiService } from './aiService';
+import { hasBusiness } from './businessAi';
 import { aiReferralSummary, aiOverviewTotals, sumDaily, SEARCH_TYPE_LABELS } from './searchExtras';
 import { today, addDays, monthLabel } from '../utils/dates';
 import { fmt, signed } from '../components/ui/metrics';
@@ -36,6 +40,7 @@ import { fmt, signed } from '../components/ui/metrics';
 /* ------------------------------------------------------------------ */
 export const REPORT_SECTIONS: { id: ReportSectionId; label: string; description: string }[] = [
   { id: 'summary', label: 'Executive summary', description: 'KPI cards and the month in a few bullets' },
+  { id: 'market', label: 'Business & market context', description: 'What the business does, audience, markets, competitors and goals (from the business profile)' },
   { id: 'traffic', label: 'Traffic trend', description: 'Daily sessions and clicks vs the previous month, channels' },
   { id: 'topPages', label: 'Top pages', description: 'Pages with the most clicks / sessions' },
   { id: 'topQueries', label: 'Top search queries', description: 'Queries by clicks, branded vs non-branded' },
@@ -48,6 +53,8 @@ export const REPORT_SECTIONS: { id: ReportSectionId; label: string; description:
   { id: 'appendix', label: 'Appendix: all keywords', description: 'Full tracked keyword list' }
 ];
 export const DEFAULT_SECTION_ORDER: ReportSectionId[] = REPORT_SECTIONS.map(s => s.id);
+/** Optional sections that are off unless switched on. */
+export const SECTIONS_OFF_BY_DEFAULT: ReportSectionId[] = ['market'];
 export const sectionLabel = (id: ReportSectionId) => REPORT_SECTIONS.find(s => s.id === id)?.label || id;
 
 export const ACTIVITY_TYPE_LABELS: Record<string, string> = {
@@ -114,7 +121,7 @@ export function normalizeReportConfig(c?: Partial<ReportConfig> | null): ReportC
   const src: any = c && typeof c === 'object' ? c : {};
   const valid = new Set<string>(DEFAULT_SECTION_ORDER);
   const sections = {} as Record<ReportSectionId, boolean>;
-  DEFAULT_SECTION_ORDER.forEach(id => (sections[id] = src.sections?.[id] !== false));
+  DEFAULT_SECTION_ORDER.forEach(id => (sections[id] = SECTIONS_OFF_BY_DEFAULT.includes(id) ? src.sections?.[id] === true : src.sections?.[id] !== false));
   const order: ReportSectionId[] = [];
   (Array.isArray(src.sectionOrder) ? src.sectionOrder : []).forEach((id: any) => {
     if (valid.has(id) && !order.includes(id)) order.push(id);
@@ -142,6 +149,10 @@ export function normalizeReportConfig(c?: Partial<ReportConfig> | null): ReportC
     topLimit: Number.isFinite(limit) && limit >= 3 ? Math.min(50, Math.round(limit)) : 10,
     ...(typeof src.companyProfileId === 'string' && src.companyProfileId ? { companyProfileId: src.companyProfileId } : {}),
     ...(typeof src.designId === 'string' && src.designId ? { designId: src.designId } : {}),
+    // A copy of the custom design is kept only for that design (checked and completed again when drawn).
+    ...(src.designSnapshot && typeof src.designSnapshot === 'object' && src.designSnapshot.id === src.designId && src.designSnapshot.defaults && typeof src.designSnapshot.defaults === 'object'
+      ? { designSnapshot: src.designSnapshot }
+      : {}),
     branding: cleanBranding(src.branding),
     exclusions: normalizeExclusions(src.exclusions),
     pdf: normalizePdfOptions(src.pdf),
@@ -149,6 +160,7 @@ export function normalizeReportConfig(c?: Partial<ReportConfig> | null): ReportC
     ...(src.positive && typeof src.positive === 'object'
       ? { positive: { hideDeclines: src.positive.hideDeclines !== false, hideNegativeChanges: src.positive.hideNegativeChanges !== false, hideNegativeHighlights: src.positive.hideNegativeHighlights !== false } }
       : {}),
+    useBusiness: src.useBusiness !== false,
     edits: normalizeEdits(src.edits),
     aiPrompts: textMap(src.aiPrompts, k => valid.has(k), 1000) as Partial<Record<ReportSectionId, string>>
   };
@@ -173,6 +185,41 @@ export const withReportDefaults = (r: MonthlyReport): MonthlyReport => (isCurren
 export const reportProfileAndDesign = (config: Partial<ReportConfig>): { companyProfileId: string; designId: string } => {
   const profile = storage.getCompanyProfile(config.companyProfileId);
   return { companyProfileId: profile.id, designId: config.designId || profile.defaultDesignId || DEFAULT_REPORT_DESIGN_ID };
+};
+
+/**
+ * Keep a copy of the report's custom design in its config (so the report still renders the same if the
+ * design is deleted later). Built-in designs need no copy; the copy of a design that no longer exists is kept.
+ */
+export const withDesignSnapshot = (config: ReportConfig, designs: ReportDesign[] = storage.getReportDesigns()): ReportConfig => {
+  const { designSnapshot: old, ...rest } = config;
+  const own = config.designId ? designs.find(d => d && d.id === config.designId) : undefined;
+  if (own) return { ...rest, designSnapshot: { ...own, builtIn: false } };
+  return old && config.designId && old.id === config.designId ? { ...rest, designSnapshot: old } : rest;
+};
+
+/**
+ * The project's business profile as kept in a report (taken when the data is built, so later edits of the
+ * profile do not change old reports). Undefined when the project has no profile.
+ */
+export const businessSnapshot = (b?: BusinessProfile | null): ReportBusinessSnapshot | undefined => {
+  if (!hasBusiness(b)) return undefined;
+  const str = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 1200) : '');
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.trim()).map(x => (x as string).trim().slice(0, 300)).slice(0, 12) : []);
+  const p = b as BusinessProfile;
+  return {
+    summary: str(p.summary),
+    industry: str(p.industry),
+    businessModel: str(p.businessModel),
+    offerings: list(p.offerings),
+    targetAudience: list(p.targetAudience),
+    markets: list(p.markets),
+    competitors: list(p.competitors),
+    usps: list(p.usps),
+    goals: list(p.goals),
+    marketInsights: list(p.marketInsights),
+    takenAt: new Date().toISOString()
+  };
 };
 
 /** Whether Google Analytics 4 and Search Console are connected for a website (as recorded in a report's data status). */
@@ -438,6 +485,9 @@ export async function generateReportSnapshot(
   });
   // New reports (and older ones being regenerated) get the default company profile and its default design.
   if (!config.companyProfileId || !config.designId) Object.assign(config, reportProfileAndDesign(config));
+  const snap = withDesignSnapshot(config).designSnapshot;
+  if (snap) config.designSnapshot = snap;
+  else delete config.designSnapshot;
   const limit = config.topLimit;
 
   /* ---------- Period ---------- */
@@ -971,9 +1021,12 @@ export async function generateReportSnapshot(
       work: { completed, inProgress, nextMonth },
       pipelineWins,
       recommendations,
-      aiVisibility
+      aiVisibility,
+      // the latest saved profile (it may have been analysed since the screen loaded the website)
+      business: businessSnapshot((storage.getWebsites().find(w => w.id === siteId) || website).business || website.business)
     }
   };
+  if (!report.snapshotData.business) delete report.snapshotData.business;
 
   storage.saveMonthlyReport(report);
   logActivity('report_generated', `${report.title} (${label})`, siteId);

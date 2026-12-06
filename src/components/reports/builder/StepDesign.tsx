@@ -2,8 +2,10 @@ import React, { useMemo } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { ReportBranding, ReportDesign } from '../../../types';
 import { DEFAULT_REPORT_PDF } from '../../../services/reportGenerator';
-import { BUILT_IN_DESIGNS, resolveBranding, resolveDesign } from '../themes';
-import { ColorField, DesignPicker, FontSelect, LogoKind, LogoSet, darkSwatch, smallBtn } from '../brandingControls';
+import { BUILT_IN_DESIGNS, customDesignList, resolveBranding, resolveDesign } from '../themes';
+import { ColorField, DesignPicker, FontSelect, LOGO_KEY, LogoSet, logoSwatchColors, smallBtn } from '../brandingControls';
+import { DesignActions } from '../DesignLibrary';
+import { can } from '../../../services/permissions';
 import { ReportDraft } from './useReportDraft';
 
 const COLOR_FIELDS: { key: keyof ReportBranding; label: string }[] = [
@@ -13,7 +15,6 @@ const COLOR_FIELDS: { key: keyof ReportBranding; label: string }[] = [
   { key: 'surfaceColor', label: 'Surface (cards)' },
   { key: 'textColor', label: 'Text' }
 ];
-const LOGO_KEY: Record<LogoKind, 'logoUrl' | 'logoDarkUrl' | 'logoIconUrl'> = { light: 'logoUrl', dark: 'logoDarkUrl', icon: 'logoIconUrl' };
 
 const Group: React.FC<{ title: string; children: React.ReactNode; aside?: React.ReactNode }> = ({ title, children, aside }) => (
   <section className="space-y-2.5">
@@ -30,12 +31,22 @@ const choice = (on: boolean) =>
     on ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
   }`;
 
-/** Step 5: design, fonts, colours, the three logos (per-report overrides of the company profile) and the default PDF layout. */
-export const StepDesign: React.FC<{ draft: ReportDraft; customDesigns: ReportDesign[] }> = ({ draft, customDesigns }) => {
+/**
+ * Step 5: design (with saving, duplicating, renaming and deleting custom designs), fonts, colours, the three
+ * logos (per-report overrides of the company profile) and the default PDF layout.
+ */
+export const StepDesign: React.FC<{ draft: ReportDraft; customDesigns: ReportDesign[]; onDesignsChanged: () => void }> = ({ draft, customDesigns, onDesignsChanged }) => {
   const cfg = draft.state.config;
   const company = draft.company;
-  const designs = useMemo(() => [...BUILT_IN_DESIGNS, ...customDesigns], [customDesigns]);
-  const design = resolveDesign(cfg.designId || company?.defaultDesignId, customDesigns);
+  const custom = useMemo(() => customDesignList(customDesigns), [customDesigns]);
+  const design = cfg.designId ? resolveDesign(cfg.designId, custom, cfg.designSnapshot) : resolveDesign(company?.defaultDesignId, custom);
+  // a deleted custom design still drawn from the copy kept in the report is listed too, so the selection shows
+  const designs = useMemo(() => {
+    const all = [...BUILT_IN_DESIGNS, ...custom];
+    return all.some(d => d.id === design.id) ? all : [...all, design];
+  }, [custom, design]);
+  /** Choose a design; a custom one is also copied into the config (kept if the design is deleted later). */
+  const choose = (d: ReportDesign) => draft.patch({ designId: d.id, designSnapshot: d.builtIn ? undefined : { ...d } });
   const override = cfg.branding || {};
   const nOverrides = Object.keys(override).length;
   const base = resolveBranding(design, company);
@@ -56,9 +67,31 @@ export const StepDesign: React.FC<{ draft: ReportDraft; customDesigns: ReportDes
           name="Report design"
           designs={designs}
           value={design.id}
-          onChange={id => draft.patch({ designId: id })}
+          onChange={id => {
+            const d = designs.find(x => x.id === id);
+            if (d) choose(d);
+          }}
           brandingFor={d => resolveBranding(d, company, override)}
-          columnsClassName="grid-cols-2"
+          columnsClassName="grid-cols-2 sm:grid-cols-3"
+        />
+        <DesignActions
+          idBase="rb-design"
+          design={design}
+          branding={effective}
+          custom={custom}
+          canManage={can('reports', 'settings')}
+          onCreated={d => {
+            onDesignsChanged();
+            choose(d);
+          }}
+          onRenamed={d => {
+            onDesignsChanged();
+            if (cfg.designId === d.id) choose(d);
+          }}
+          onDeleted={(_d, fallback) => {
+            onDesignsChanged();
+            choose(fallback);
+          }}
         />
       </Group>
 
@@ -96,15 +129,17 @@ export const StepDesign: React.FC<{ draft: ReportDraft; customDesigns: ReportDes
       </Group>
 
       <Group title="Logos">
+        <p className="text-[11px] text-slate-500 -mt-1">Empty slots use the company profile logos. Previews use this design's colours.</p>
         <LogoSet
           idBase="rb-logo"
           values={{ light: override.logoUrl || '', dark: override.logoDarkUrl || '', icon: override.logoIconUrl || '' }}
-          fallbacks={{
-            light: { url: base.logoUrl, label: 'Not set: the company profile logo is used' },
-            dark: { url: base.logoDarkUrl || base.logoUrl, label: 'Not set: the company profile logo is used' },
-            icon: { url: base.logoIconUrl || base.logoUrl, label: 'Not set: the company profile icon is used' }
+          inherited={{
+            light: { url: base.logoUrl, label: 'From profile' },
+            dark: { url: base.logoDarkUrl, label: 'From profile' },
+            icon: { url: base.logoIconUrl, label: 'From profile' }
           }}
-          darkBg={darkSwatch(effective.primaryColor)}
+          companyName={company?.name}
+          colors={logoSwatchColors(design, effective)}
           onChange={(kind, url) => setOverride(LOGO_KEY[kind], url)}
         />
       </Group>

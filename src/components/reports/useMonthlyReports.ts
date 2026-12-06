@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CompanyProfile, MonthlyReport, Website } from '../../types';
+import { CompanyProfile, MonthlyReport, ReportDesign, Website } from '../../types';
 import { storage, StoredCompanyProfile } from '../../services/storage';
 import { duplicateReport, generateReportSnapshot, isCurrentReport } from '../../services/reportGenerator';
 import { monthLabel } from '../../utils/dates';
@@ -19,7 +19,7 @@ export function useMonthlyReports(website: Website) {
   const load = useCallback(() => sortReports(storage.getMonthlyReports(website.id)), [website.id]);
   const [reports, setReports] = useState<MonthlyReport[]>(load);
   const [profiles, setProfiles] = useState<StoredCompanyProfile[]>(() => storage.getCompanyProfiles());
-  const customDesigns = useMemo(() => storage.getReportDesigns(), []);
+  const [customDesigns, setCustomDesigns] = useState<ReportDesign[]>(() => storage.getReportDesigns());
   /** Id of an old-format report being rebuilt. */
   const [rebuilding, setRebuilding] = useState<string | null>(null);
   const [notice, setNotice] = useState<ReportNotice | null>(null);
@@ -27,7 +27,10 @@ export function useMonthlyReports(website: Website) {
   const reload = useCallback(() => {
     setReports(load());
     setProfiles(storage.getCompanyProfiles());
+    setCustomDesigns(storage.getReportDesigns());
   }, [load]);
+  /** Re-read the custom designs after one is added, renamed or deleted. */
+  const reloadDesigns = useCallback(() => setCustomDesigns(storage.getReportDesigns()), []);
 
   useEffect(() => {
     reload();
@@ -90,6 +93,7 @@ export function useMonthlyReports(website: Website) {
     latestId,
     profiles,
     customDesigns,
+    reloadDesigns,
     find,
     companyFor,
     reload,

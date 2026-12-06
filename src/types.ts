@@ -653,7 +653,8 @@ export type ReportSectionId =
   | 'work'
   | 'pipeline'
   | 'recommendations'
-  | 'appendix';
+  | 'appendix'
+  | 'market';
 
 export interface ReportConfig {
   /** Overrides the website name on the cover. */
@@ -674,6 +675,8 @@ export interface ReportConfig {
   designId?: string;
   /** Copy of a custom design kept with the report, so it still renders the same if that design is deleted. */
   designSnapshot?: ReportDesign;
+  /** Use the project's business profile (AI rewrites, Business & market context section). Default true. */
+  useBusiness?: boolean;
   /** Per-report branding overrides on top of the design defaults and the company profile. */
   branding?: Partial<ReportBranding>;
   /** Metrics, keywords, pages and queries left out of this report. */
@@ -924,6 +927,24 @@ export interface ReportSnapshotData {
   recommendations: string[];
   /** Missing in reports generated before the section existed. */
   aiVisibility?: ReportAiVisibility;
+  /** The project's business profile as it was when the data was built (Business & market context section); missing when none was set. */
+  business?: ReportBusinessSnapshot;
+}
+
+/** Snapshot of a project's business profile kept in a report, so later profile edits do not change old reports. */
+export interface ReportBusinessSnapshot {
+  summary: string;
+  industry: string;
+  businessModel: string;
+  offerings: string[];
+  targetAudience: string[];
+  markets: string[];
+  competitors: string[];
+  usps: string[];
+  goals: string[];
+  marketInsights: string[];
+  /** When the snapshot was taken (ISO). */
+  takenAt: string;
 }
 
 export interface MonthlyReport {

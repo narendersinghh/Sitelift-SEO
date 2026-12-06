@@ -30,7 +30,7 @@ import {
   rankSourceTag
 } from './reportShared';
 import { reportPdfFileName } from './pdf';
-import { resolveDesign, resolveBranding, reportPalette, fontLinkHref, REPORT_FONTS, ReportPalette, mixHex, coverDarkStart, coverLogoSurface, logoForBackground, surfaceTone } from './themes';
+import { resolveDesign, resolveBranding, reportPalette, fontLinkHref, REPORT_FONTS, ReportPalette, mixHex, coverDarkStart, coverLogoSurface, logoOnSurface, surfaceTone, SurfaceLogo } from './themes';
 
 /* ------------------------------------------------------------------ */
 /* Options                                                             */
@@ -499,6 +499,35 @@ const sectionBody = (id: ReportSectionId, c: Ctx): string => {
       }`;
       return overview + referrals + brand + surfaces;
     }
+    case 'market': {
+      const b = s.business;
+      if (!b) return note('No business profile was set for this project when the data was built.', 'info');
+      const facts = [
+        b.industry ? `<div><span class="k">${E('industry.label', 'Industry heading', 'Industry')}</span><span class="v">${E('industry', 'Industry', b.industry)}</span></div>` : '',
+        b.businessModel ? `<div><span class="k">${E('model.label', 'Business model heading', 'Business model')}</span><span class="v">${E('model', 'Business model', b.businessModel)}</span></div>` : ''
+      ].join('');
+      const group = (key: string, title: string, items: string[]) => {
+        if (!items.length) return '';
+        const ids = uniqueIds();
+        return `<div class="card mk-card"><h3>${E(`${key}.title`, `${title} heading`, title)}</h3><ul class="bullets">${items
+          .map((t, i) => `<li>${E(`${key}.${ids(textHash(t))}`, `${title} ${i + 1}`, t)}</li>`)
+          .join('')}</ul></div>`;
+      };
+      const groups = [
+        group('offer', 'Products and services', b.offerings),
+        group('audience', 'Target audience', b.targetAudience),
+        group('markets', 'Markets', b.markets),
+        group('competitors', 'Competitors', b.competitors),
+        group('goals', 'Goals from SEO', b.goals),
+        group('insights', 'Market insights', b.marketInsights)
+      ].join('');
+      const taken = new Date(b.takenAt);
+      return `${b.summary ? `<p class="prose mk-sum">${E('summary', 'What the business does', b.summary, { multi: true })}</p>` : ''}${facts ? `<div class="mk-facts">${facts}</div>` : ''}${
+        groups ? `<div class="mk-grid">${groups}</div>` : ''
+      }<p class="caption">From the project's business profile${
+        Number.isNaN(taken.getTime()) ? '' : ` as of ${esc(taken.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }))}`
+      }.</p>`;
+    }
     case 'recommendations': {
       const rec = uniqueIds();
       return s.recommendations.length
@@ -562,15 +591,25 @@ export interface ReportParts {
   editables: ReportEditable[];
 }
 
+/**
+ * A logo image for a surface. A light-background logo on a dark surface (no dark-background logo set)
+ * sits on a small white rounded chip so it stays readable.
+ */
+const logoImg = (l: SurfaceLogo, cls: string, alt: string) => {
+  if (!l.src) return '';
+  const img = `<img class="${cls}" src="${esc(l.src)}" alt="${esc(alt)}">`;
+  return l.chip ? `<span class="logo-chip">${img}</span>` : img;
+};
+
 const coverHtml = (c: Ctx, meta: ReturnType<typeof resolveMeta>, company: CompanyProfile) => {
   const { design, branding: b, p } = c;
   const s = c.r.snapshotData;
   const layout = design.coverLayout;
   const E = c.ed.at('cover', 'cover');
   // The logo variant follows the colour of the surface it sits on (themes.coverLogoSurface mirrors the cover CSS).
-  const logo = logoForBackground(b, surfaceTone(coverLogoSurface(layout, p)));
+  const logo = logoOnSurface(b, surfaceTone(coverLogoSurface(layout, p)));
   const brand = `<div class="cv-brand">${
-    logo ? `<img class="cv-logo" src="${esc(logo)}" alt="${esc(company.name || 'Logo')}">` : company.name ? `<span class="cv-coname">${esc(company.name)}</span>` : ''
+    logo.src ? logoImg(logo, 'cv-logo', company.name || 'Logo') : company.name ? `<span class="cv-coname">${esc(company.name)}</span>` : ''
   }</div>`;
   const chip = `<div class="cv-chip">${esc(s.period.label)}</div>`;
   const eyebrow = `<div class="cv-eyebrow">${E('eyebrow', 'Cover label', 'Monthly SEO report')}</div>`;
@@ -639,7 +678,9 @@ const coverHtml = (c: Ctx, meta: ReturnType<typeof resolveMeta>, company: Compan
 export const buildReportParts = (raw: MonthlyReport, website: Website, company: CompanyProfile, opts: ReportRenderOptions = {}): ReportParts => {
   const { orig, report, hidden, flags, cleaned } = prepareReport(raw);
   const meta = resolveMeta(report, website, company);
-  const design = resolveDesign(report.config.designId || company.defaultDesignId, opts.designs);
+  const design = report.config.designId
+    ? resolveDesign(report.config.designId, opts.designs, report.config.designSnapshot)
+    : resolveDesign(company.defaultDesignId, opts.designs);
   const branding = resolveBranding(design, company, report.config.branding);
   const p = reportPalette(design, branding);
   const pdf = resolvePdfOptions(report, opts.pdf);
@@ -651,14 +692,14 @@ export const buildReportParts = (raw: MonthlyReport, website: Website, company: 
   const order = visibleSections(report);
   const title = (id: ReportSectionId) => ed.value(`${id}.title`, sectionLabel(id));
 
-  const iconLogo = logoForBackground(branding, surfaceTone(p.bg), 'icon');
+  const iconLogo = logoOnSurface(branding, surfaceTone(p.bg), 'icon');
   const sections: ReportSectionPart[] = order.map((id, i) => {
     const num = String(i + 1).padStart(2, '0');
     const comment = report.config.notes[id]?.trim();
     return {
       id,
       head: `<header class="sec-h"><span class="sec-n"><span class="sec-k">Section </span>${num}</span><h2>${ed.at(id, id)('title', 'Section title', sectionLabel(id))}</h2>${
-        iconLogo ? `<img class="sec-logo" src="${esc(iconLogo)}" alt="">` : ''
+        logoImg(iconLogo, 'sec-logo', '')
       }</header>`,
       comment: comment ? `<div class="comment"><div class="comment-h">Commentary</div><p>${multiline(comment)}</p></div>` : '',
       body: sectionBody(id, c)
@@ -678,10 +719,10 @@ export const buildReportParts = (raw: MonthlyReport, website: Website, company: 
   const cover = coverHtml(c, meta, company);
   const clientName = ed.value('cover.client', meta.clientName);
   const footer = company.footerText.trim();
-  const endLogo = logoForBackground(branding, surfaceTone(p.bg));
+  const endLogo = logoOnSurface(branding, surfaceTone(p.bg));
   const E = ed.at('cover', 'end');
   const endMeta = `Prepared ${meta.preparedBy ? `by ${meta.preparedBy} ` : ''}for ${clientName}\n${s.period.label} · generated ${meta.generated}`;
-  const end = `<footer class="doc-end"><div class="end-row"><div class="end-brand">${endLogo ? `<img class="end-logo" src="${esc(endLogo)}" alt="${esc(company.name || 'Logo')}">` : ''}${
+  const end = `<footer class="doc-end"><div class="end-row"><div class="end-brand">${logoImg(endLogo, 'end-logo', company.name || 'Logo')}${
     company.name ? `<div class="end-name">${esc(company.name)}</div>` : ''
   }${meta.contactLines.length ? `<div class="end-contact">${meta.contactLines.map(esc).join('<br>')}</div>` : ''}</div><div class="end-meta">${E('meta', 'Closing line', endMeta, { multi: true })}</div></div>${
     footer ? `<div class="end-note">${E('note', 'Closing note', footer, { multi: true })}</div>` : ''
@@ -768,7 +809,9 @@ ${S} .doc-end { padding: ${v(24)} ${v(38)}; }
 
 /* ---------------- cover ---------------- */
 ${S} .cover { position: relative; overflow: hidden; min-height: 680px; display: flex; flex-direction: column; color: var(--text); }
-${S} .cv-logo { display: block; max-height: 52px; max-width: 210px; object-fit: contain; object-position: left center; }
+${S} .cv-logo { display: block; height: 40px; width: auto; max-width: 260px; object-fit: contain; object-position: left center; }
+${S} .logo-chip { display: inline-flex; align-items: center; background: #ffffff; border-radius: 10px; padding: 8px 12px; line-height: 0; box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+${S} .logo-chip .cv-logo { height: 30px; max-width: 230px; }
 ${S} .cv-coname { font-family: var(--font-h); font-weight: 800; font-size: 18px; letter-spacing: -0.01em; }
 ${S} .cv-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; position: relative; z-index: 1; }
 ${S} .cv-chip { font-size: 12px; font-weight: 700; border-radius: 999px; padding: 6px 14px; white-space: nowrap; background: var(--accent); color: var(--on-accent); }
@@ -834,7 +877,9 @@ ${S} .cv-min-l .cv-meta .k { color: var(--muted); opacity: 1; }
 /* centered */
 ${S} .cv-center-l { padding: 56px 48px 44px; text-align: center; justify-content: space-between; background: radial-gradient(120% 60% at 50% 0%, var(--primary-soft) 0%, var(--bg) 70%); }
 ${S} .cv-center-l .cv-center { margin: auto 0; display: flex; flex-direction: column; align-items: center; padding: 40px 0; }
-${S} .cv-center-l .cv-logo { object-position: center; max-height: 60px; margin-bottom: 36px; }
+${S} .cv-center-l .cv-logo { object-position: center; height: 48px; max-width: 280px; margin: 0 auto 36px; }
+${S} .cv-center-l .logo-chip { margin-bottom: 36px; }
+${S} .cv-center-l .logo-chip .cv-logo { height: 34px; margin-bottom: 0; }
 ${S} .cv-center-l .cv-coname { display: block; margin-bottom: 36px; font-size: 20px; }
 ${S} .cv-center-l .cv-orn { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
 ${S} .cv-center-l .cv-orn span { display: block; width: 70px; height: 1px; background: var(--primary-ink); }
@@ -863,17 +908,19 @@ ${S} .sec-h h2 { font-size: 24px; flex: 1; min-width: 0; }
 ${S} .sec-n { font-family: var(--font-h); font-weight: 800; font-size: 13px; color: var(--primary-ink); font-variant-numeric: lining-nums tabular-nums; white-space: nowrap; }
 ${S} .sec-k { display: none; }
 ${S} .sec-logo { max-height: 22px; max-width: 90px; object-fit: contain; opacity: .9; margin-left: auto; }
+${S} .sec-h .logo-chip { margin-left: auto; padding: 4px 7px; border-radius: 6px; flex: 0 0 auto; }
+${S} .sec-h .logo-chip .sec-logo { max-height: 18px; margin-left: 0; opacity: 1; }
 ${S}.h-numbered .sec-n { background: var(--primary); color: var(--on-primary); min-width: 36px; height: 36px; padding: 0 6px; border-radius: var(--r-sm); display: inline-grid; place-items: center; font-size: 14px; }
 ${S}.h-underline .sec-h { border-bottom: 2px solid var(--primary-ink); padding-bottom: 12px; }
 ${S}.h-bar .sec-h { display: grid; grid-template-columns: 1fr auto; gap: 2px 14px; border-left: 6px solid var(--primary); padding: 2px 0 2px 16px; }
 ${S}.h-bar .sec-h .sec-n { grid-column: 1; font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
 ${S}.h-bar .sec-h h2 { grid-column: 1; }
-${S}.h-bar .sec-h .sec-logo { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+${S}.h-bar .sec-h > .sec-logo, ${S}.h-bar .sec-h > .logo-chip { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
 ${S}.h-bar .sec-k, ${S}.h-caps .sec-k { display: inline; }
 ${S}.h-caps .sec-h { display: grid; grid-template-columns: 1fr auto; gap: 6px 14px; border-bottom: 1px solid var(--border); padding-bottom: 14px; }
 ${S}.h-caps .sec-h .sec-n { grid-column: 1; font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
 ${S}.h-caps .sec-h h2 { grid-column: 1; font-size: 15px; text-transform: uppercase; letter-spacing: .14em; font-weight: 700; }
-${S}.h-caps .sec-h .sec-logo { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+${S}.h-caps .sec-h > .sec-logo, ${S}.h-caps .sec-h > .logo-chip { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
 ${S}.h-plain .sec-n { color: var(--muted); }
 ${S} .sec h3 { font-family: var(--font-b); font-size: 11px; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); margin: ${v(24)} 0 ${v(10)}; font-weight: 700; display: flex; align-items: center; gap: 8px; }
 ${S} .sec h3::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--accent); flex: 0 0 auto; }
@@ -967,13 +1014,23 @@ ${S} .tasks { list-style: none; border: 1px solid var(--hair); border-radius: va
 ${S} .tasks li { padding: ${v(9)} ${v(13)}; border-bottom: 1px solid var(--hair); }
 ${S} .tasks li:last-child { border-bottom: 0; }
 ${S} .recs { list-style: none; display: grid; gap: 10px; }
+${S} .mk-sum { font-size: 14px; color: var(--heading); max-width: 68ch; }
+${S} .mk-facts { display: flex; flex-wrap: wrap; gap: 10px 32px; margin: 0 0 ${v(16)}; }
+${S} .mk-facts .k { display: block; font-size: 9.5px; text-transform: uppercase; letter-spacing: .1em; font-weight: 700; color: var(--muted); }
+${S} .mk-facts .v { display: block; font-weight: 600; color: var(--heading); }
+${S} .mk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: ${v(10)}; }
+${S} .mk-card { min-width: 0; }
+${S} .mk-card h3 { margin-top: 0; }
+${S} .mk-card .bullets li { margin-bottom: 4px; }
 ${S} .recs li { display: flex; gap: 14px; align-items: flex-start; }
 ${S} .rec-n { flex: 0 0 auto; width: 26px; height: 26px; border-radius: 999px; background: var(--primary); color: var(--on-primary); display: grid; place-items: center; font-weight: 800; font-size: 12px; font-family: var(--font-h); }
 ${S}.card-filled .recs li { background: var(--surface); }
 
 /* ---------------- end matter ---------------- */
 ${S} .end-row { display: flex; justify-content: space-between; gap: 24px; align-items: flex-end; flex-wrap: wrap; }
-${S} .end-logo { display: block; max-height: 38px; max-width: 170px; object-fit: contain; margin-bottom: 6px; }
+${S} .end-logo { display: block; height: 34px; width: auto; max-width: 200px; object-fit: contain; object-position: left center; margin-bottom: 6px; }
+${S} .end-brand .logo-chip { margin-bottom: 8px; }
+${S} .end-brand .logo-chip .end-logo { height: 26px; margin-bottom: 0; }
 ${S} .end-name { font-family: var(--font-h); font-weight: 700; color: var(--heading); }
 ${S} .end-contact, ${S} .end-meta { font-size: 11px; color: var(--muted); }
 ${S} .end-meta { text-align: right; }
@@ -983,7 +1040,7 @@ ${S} .end-note { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(
 /* ---------------- narrow containers (phones, side panels) ---------------- */
 @container (max-width: 600px) {
   ${S} .kpis, ${S} .kpis.k3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  ${S} .charts, ${S} .two, ${S} .two.even, ${S} .split, ${S} .ov-grid { grid-template-columns: 1fr; }
+  ${S} .charts, ${S} .two, ${S} .two.even, ${S} .split, ${S} .ov-grid, ${S} .mk-grid { grid-template-columns: 1fr; }
   ${S} .overview, ${S} .sec { padding: 22px 18px; }
   ${S} .doc-end { padding: 18px; }
   ${S} .cover { min-height: 0; }
@@ -998,6 +1055,8 @@ ${S} .end-note { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(
   ${S} .cv-full-l .cv-head, ${S} .cv-min-l .cv-head { padding: 36px 0; max-width: none; }
   ${S} .cv-full-l .cv-meta { max-width: none; }
   ${S} .cv-full-l .cv-deco { width: 420px; height: 420px; right: -250px; bottom: -250px; opacity: .85; }
+  ${S} .cv-logo, ${S} .cv-center-l .cv-logo { height: 32px; max-width: 200px; }
+  ${S} .logo-chip .cv-logo, ${S} .cv-center-l .logo-chip .cv-logo { height: 26px; }
   ${S} .cv-full-l .cv-foot { padding-right: 70px; }
   ${S} .cv-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   ${S} .cv-glance .g-v { font-size: 22px; }

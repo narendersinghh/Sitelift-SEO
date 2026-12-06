@@ -132,7 +132,11 @@ export const AI_SECTION_MISSING = 'AI & search visibility is not available for t
 export const visibleSections = (report: MonthlyReport): ReportSectionId[] => {
   const hideDeclining = toneFlags(report.config).hideDeclines;
   return report.config.sectionOrder.filter(
-    id => report.config.sections[id] && (id !== 'aiVisibility' || !!report.snapshotData.aiVisibility) && (id !== 'declining' || !hideDeclining)
+    id =>
+      report.config.sections[id] &&
+      (id !== 'aiVisibility' || !!report.snapshotData.aiVisibility) &&
+      (id !== 'declining' || !hideDeclining) &&
+      (id !== 'market' || (!!report.snapshotData.business && report.config.useBusiness !== false))
   );
 };
 
@@ -531,6 +535,12 @@ export const applyTone = (report: MonthlyReport): { report: MonthlyReport; flags
       aiSummary: positiveProse(s.aiSummary),
       recommendations: s.recommendations.filter(t => !soundsNegative(t))
     };
+  }
+  // The business context adds nothing negative (e.g. "declining demand") to a positive report.
+  const b = s.business;
+  if (b) {
+    const lists = (['offerings', 'targetAudience', 'markets', 'competitors', 'usps', 'goals', 'marketInsights'] as const).map(k => [k, (b[k] || []).filter(t => !soundsNegative(t))]);
+    snapshotData = { ...snapshotData, business: { ...b, summary: positiveProse(b.summary) || '', ...Object.fromEntries(lists) } };
   }
   return { report: { ...report, snapshotData }, flags };
 };

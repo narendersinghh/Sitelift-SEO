@@ -4,6 +4,7 @@ import { storage } from './storage';
 import { sectionLabel } from './reportGenerator';
 import { listEditables } from '../components/reports/reportHtml';
 import { prepareReport, soundsNegative } from '../components/reports/reportShared';
+import { businessContext } from './businessAi';
 
 /** Result of asking the built-in AI to rewrite one report section. Applied by the builder into config.notes / config.edits. */
 export interface SectionAiResult {
@@ -21,8 +22,18 @@ export const SECTION_AI_PRESETS: { label: string; prompt: string }[] = [
   { label: 'Shorter', prompt: 'Make the texts in this section shorter and easier to scan.' },
   { label: 'Explain in plain words', prompt: 'Explain this section in plain words for a client who is not an SEO expert.' },
   { label: 'More detail', prompt: 'Add a little more detail and context to this section, using only the data given.' },
-  { label: 'Write commentary', prompt: 'Write a short commentary (2 to 3 sentences) for this section that explains what the numbers mean for the client.' }
+  { label: 'Write commentary', prompt: 'Write a short commentary (2 to 3 sentences) for this section that explains what the numbers mean for the client.' },
+  {
+    label: 'Tie to business goals',
+    prompt: "Relate this section to the business's goals, audience and offerings from the business profile: explain what the results mean for those goals in a short commentary."
+  }
 ];
+
+/** Fixed instruction of "Write with AI" in Review & edit (commentary for the Executive summary and Recommendations). */
+export const WRITE_WITH_AI_PROMPT =
+  'Write a short commentary (2 to 4 sentences) for this section for the client. Explain what this period means for the business, its audience and its goals, using only the data given. Keep all texts and numbers as they are; only write the commentary.';
+/** Sections "Write with AI" writes commentary for. */
+export const WRITE_WITH_AI_SECTIONS: ReportSectionId[] = ['summary', 'recommendations'];
 
 const NOT_CONFIGURED = 'The built-in AI is not set up. Turn it on and add an API key in Settings, AI.';
 const NOTES_MAX = 1500;
@@ -74,6 +85,8 @@ const sectionData = (report: MonthlyReport, section: ReportSectionId): unknown =
       return { recommendations: s.recommendations, kpis: s.kpis };
     case 'appendix':
       return { keywords: top(s.keywords.all, 30) };
+    case 'market':
+      return s.business || null;
   }
 };
 
@@ -110,6 +123,9 @@ export async function rewriteSectionWithAi(report: MonthlyReport, website: Websi
   const numbersOk = asksForNumbers(instruction);
   const notes = (report.config.notes[section] || '').trim();
   const period = report.snapshotData.period;
+  // The project's business profile (latest saved version), unless this report is set not to use it.
+  const site = website.business ? website : storage.getWebsites().find(w => w.id === website.id) || website;
+  const business = report.config.useBusiness === false ? '' : businessContext(site);
 
   const system = [
     'You edit one section of a monthly SEO report that an agency sends to its client.',
@@ -123,13 +139,16 @@ export async function rewriteSectionWithAi(report: MonthlyReport, website: Websi
     '- Keep each text about as long as the original unless the instruction asks otherwise. Labels and titles stay short.',
     '- Plain text only: no markdown, no HTML, no em dashes (use commas or colons).',
     positive ? '- The report uses a positive tone: focus on wins and progress, and do not mention drops, losses or declines.' : '',
+    business
+      ? '- Write for the business described in the business profile: its audience and its goals. Use its terms and brand voice, and relate results to its goals where the data supports it. The profile never changes the numbers: they stay exactly as in the data.'
+      : '',
     '- "notes" is optional: include it only when the instruction asks for commentary or explanation, at most 3 short sentences.'
   ]
     .filter(Boolean)
     .join('\n');
 
   const userPrompt = `Website: ${website.name} (${website.domain})
-Report period: ${period.label}, compared with ${period.prevLabel}
+${business ? `\n${business}\n\n` : ''}Report period: ${period.label}, compared with ${period.prevLabel}
 Section: ${sectionLabel(section)}
 Current commentary: ${notes || '(none)'}
 
@@ -149,8 +168,9 @@ Instruction: ${instruction}`;
   }
   const parsed = parseReply(reply || '');
 
-  // Numbers the AI may use in free text: those already in the section.
-  const known = numbersIn(JSON.stringify(sectionData(report, section)) + ' ' + items.map(e => e.text).join(' ') + ' ' + notes);
+  // Numbers the AI may use in free text: those already in the section
+  // (and those of the business profile, which are facts about the business, not report figures)
+  const known = numbersIn(JSON.stringify(sectionData(report, section)) + ' ' + items.map(e => e.text).join(' ') + ' ' + notes + ' ' + business);
   const skipped: string[] = [];
   const edits: Record<string, string> = {};
   const rawEdits = parsed.edits && typeof parsed.edits === 'object' && !Array.isArray(parsed.edits) ? (parsed.edits as Record<string, unknown>) : {};
