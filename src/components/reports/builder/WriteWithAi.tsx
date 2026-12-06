@@ -7,7 +7,7 @@ import { visibleSections } from '../reportShared';
 import { Callout, btn } from '../reportUi';
 
 type Item = { section: ReportSectionId; notes?: string; error?: string };
-type Status = { kind: 'idle' } | { kind: 'running' } | { kind: 'result'; items: Item[] };
+type Status = { kind: 'idle' } | { kind: 'running'; at: number; section: ReportSectionId } | { kind: 'result'; items: Item[] };
 
 /**
  * "Write with AI" in Review & edit: commentary for the Executive summary and Recommendations, written from the
@@ -24,9 +24,9 @@ export const WriteWithAi: React.FC<{
   const sections = WRITE_WITH_AI_SECTIONS.filter(s => shown.includes(s));
 
   const run = async () => {
-    setStatus({ kind: 'running' });
     const items: Item[] = [];
-    for (const section of sections) {
+    for (const [i, section] of sections.entries()) {
+      setStatus({ kind: 'running', at: i + 1, section });
       try {
         const r = await rewriteSectionWithAi(report, website, section, WRITE_WITH_AI_PROMPT);
         items.push(r.notes !== undefined ? { section, notes: r.notes } : { section, error: 'The AI did not write a commentary for this section.' });
@@ -50,14 +50,19 @@ export const WriteWithAi: React.FC<{
         data-testid="write-with-ai"
       >
         {status.kind === 'running' ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Sparkles className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />}
-        {status.kind === 'running' ? 'Writing...' : 'Write with AI'}
+        {status.kind === 'running' ? `Writing ${status.at} of ${sections.length}` : 'Write with AI'}
       </button>
+      <span className="sr-only" aria-live="polite">
+        {status.kind === 'running' ? `AI is writing the ${sectionLabel(status.section)} commentary, ${status.at} of ${sections.length}.` : status.kind === 'result' ? 'The AI commentary is ready to accept or discard.' : ''}
+      </span>
       {status.kind === 'result' && (
         <div className="basis-full rounded-xl bg-white border border-slate-200 p-3 space-y-2.5 text-slate-900" role="region" aria-label="Commentary written by AI" data-testid="write-with-ai-result">
-          <p className="text-[11px] text-slate-600">Commentary written from this month's data{report.config.useBusiness === false ? '' : ' and the business profile'}. Accept to add it under each section heading.</p>
+          <p className="text-xs text-slate-600">
+            Commentary written from this month's data{report.config.useBusiness === false ? '' : ' and the business profile'}. Accept to add it under each section heading (Undo takes it back).
+          </p>
           {status.items.map(i => (
             <div key={i.section} className="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">{sectionLabel(i.section)}</div>
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">{sectionLabel(i.section)}</div>
               {i.notes !== undefined ? (
                 <p className="text-xs text-slate-800 whitespace-pre-wrap break-words">{i.notes}</p>
               ) : (

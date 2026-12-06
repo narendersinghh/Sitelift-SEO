@@ -1,11 +1,11 @@
 import React from 'react';
-import { Copy, Eye, Loader2, MoreHorizontal, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { Copy, Eye, FileClock, Loader2, MoreHorizontal, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { MonthlyReport, ReportDesign } from '../../types';
 import { StoredCompanyProfile } from '../../services/storage';
 import { isCurrentReport } from '../../services/reportGenerator';
 import { monthLabel } from '../../utils/dates';
 import { cleanTitle } from './reportShared';
-import { resolveDesign } from './themes';
+import { designPreviewSvg, resolveBranding, resolveDesign } from './themes';
 import { profileLabel } from './CompanyProfileSettings';
 import { reportBadges, shortDate, toneLabel } from './reportStatus';
 import { ReportDownload } from './reportExport';
@@ -32,7 +32,20 @@ interface RowInfo {
   design: string;
   tone: string;
   generated: string;
+  /** Design thumbnail (data URL), '' when it cannot be drawn. */
+  thumb: string;
 }
+
+/** Small picture of the report's design and colours (built-in designs and the report's own branding). */
+const thumbFor = (rep: MonthlyReport, company: StoredCompanyProfile | undefined, designs: ReportDesign[]): string => {
+  if (!isCurrentReport(rep) || !company) return '';
+  try {
+    const d = resolveDesign(rep.config.designId || company.defaultDesignId, designs, rep.config.designSnapshot);
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(designPreviewSvg(d, resolveBranding(d, company, rep.config.branding)))}`;
+  } catch {
+    return '';
+  }
+};
 
 const rowInfo = (rep: MonthlyReport, companyFor: (r: MonthlyReport) => StoredCompanyProfile, designs: ReportDesign[]): RowInfo => {
   const current = isCurrentReport(rep);
@@ -45,7 +58,8 @@ const rowInfo = (rep: MonthlyReport, companyFor: (r: MonthlyReport) => StoredCom
     profile: current && company ? profileLabel(company) : 'n/a',
     design: current ? resolveDesign(rep.config.designId || company?.defaultDesignId, designs).name : 'n/a',
     tone: current ? toneLabel(rep) : 'n/a',
-    generated: shortDate(rep.createdAt)
+    generated: shortDate(rep.createdAt),
+    thumb: thumbFor(rep, company, designs)
   };
 };
 
@@ -103,8 +117,8 @@ const RowActions: React.FC<{ info: RowInfo; actions: ReportRowActions; rebuildin
 };
 
 /**
- * The website's reports: a table when there is room (container 56rem and wider), cards otherwise.
- * Status pills sit right after the month name.
+ * The website's reports as cards with a design thumbnail (default), or as a table when there is room (container 56rem
+ * and wider; narrower screens get the cards). Status pills sit right after the month name.
  */
 export const ReportList: React.FC<{
   reports: MonthlyReport[];
@@ -116,9 +130,29 @@ export const ReportList: React.FC<{
   actions: ReportRowActions;
   /** The user may change reports (else View and Download only). */
   canEdit: boolean;
-}> = ({ reports, latestId, companyFor, designs, highlightId, rebuilding, actions, canEdit }) => {
+  layout?: 'cards' | 'table';
+}> = ({ reports, latestId, companyFor, designs, highlightId, rebuilding, actions, canEdit, layout = 'cards' }) => {
   const rows = reports.map(r => rowInfo(r, companyFor, designs));
-  const th = 'px-3 py-2.5 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500 whitespace-nowrap';
+  if (layout === 'cards')
+    return (
+      <div className="min-w-0" data-testid="report-list">
+        <ul className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-4" aria-label="Reports for this website">
+          {rows.map(info => (
+            <ReportCard
+              key={info.rep.id}
+              info={info}
+              latestId={latestId}
+              highlight={info.rep.id === highlightId}
+              actions={actions}
+              rebuilding={rebuilding === info.rep.id}
+              busy={!!rebuilding}
+              canEdit={canEdit}
+            />
+          ))}
+        </ul>
+      </div>
+    );
+  const th = 'px-3 py-2.5 text-left text-xs font-bold uppercase tracking-wider text-slate-500 whitespace-nowrap';
   const td = 'px-3 py-3 align-middle text-xs text-slate-700';
   return (
     <div className="@container min-w-0" data-testid="report-list">
@@ -189,7 +223,7 @@ export const ReportList: React.FC<{
               </div>
               <p className="text-xs text-slate-700 break-words">{info.title}</p>
             </div>
-            <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] min-w-0">
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs min-w-0">
               {(
                 [
                   ['Prepared with', info.profile],
@@ -211,6 +245,77 @@ export const ReportList: React.FC<{
     </div>
   );
 };
+
+/** A report card: design thumbnail, month with status pills, title, design, tone, date and the quick actions. */
+const ReportCard: React.FC<{
+  info: RowInfo;
+  latestId: string | null;
+  highlight: boolean;
+  actions: ReportRowActions;
+  rebuilding: boolean;
+  busy: boolean;
+  canEdit: boolean;
+}> = ({ info, latestId, highlight, actions, rebuilding, busy, canEdit }) => (
+  <li
+    data-report-id={info.rep.id}
+    className={`group bg-white border rounded-2xl shadow-xs overflow-hidden flex flex-col min-w-0 transition-shadow hover:shadow-md ${
+      highlight ? 'border-[#101ec5] ring-2 ring-blue-100' : 'border-slate-200'
+    }`}
+  >
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-hidden="true"
+      onClick={() => actions.onView(info.rep)}
+      className="block w-full aspect-[160/62] bg-slate-100 border-b border-slate-200 overflow-hidden"
+    >
+      {info.thumb ? (
+        <img src={info.thumb} alt="" className="w-full h-full object-cover object-top" loading="lazy" />
+      ) : (
+        <span className="w-full h-full flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-500">
+          <FileClock className="w-4 h-4" />
+          {info.current ? 'n/a' : 'Old format'}
+        </span>
+      )}
+    </button>
+    <div className="p-4 space-y-3 flex-1 flex flex-col min-w-0">
+      <div className="min-w-0 space-y-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <button
+            type="button"
+            onClick={() => actions.onView(info.rep)}
+            className="font-heading font-bold text-base text-slate-900 hover:text-[#101ec5] text-left focus-visible:outline-none focus-visible:underline"
+          >
+            {info.month}
+          </button>
+          <Pills rep={info.rep} latestId={latestId} />
+        </div>
+        <p className="text-xs text-slate-700 break-words line-clamp-2" title={info.title}>
+          {info.title}
+        </p>
+      </div>
+      <dl className="grid grid-cols-3 gap-x-3 gap-y-1 text-xs min-w-0">
+        {(
+          [
+            ['Design', info.design],
+            ['Tone', info.tone],
+            ['Generated', info.generated]
+          ] as const
+        ).map(([k, v]) => (
+          <div key={k} className="min-w-0">
+            <dt className="text-slate-500">{k}</dt>
+            <dd className="font-semibold text-slate-800 truncate" title={v}>
+              {k === 'Tone' ? <ToneText tone={v} /> : v}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <div className="mt-auto pt-1">
+        <RowActions info={info} actions={actions} rebuilding={rebuilding} busy={busy} canEdit={canEdit} />
+      </div>
+    </div>
+  </li>
+);
 
 const ToneText: React.FC<{ tone: string }> = ({ tone }) =>
   tone === 'Positive' ? (

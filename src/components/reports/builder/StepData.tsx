@@ -101,12 +101,12 @@ const Checklist: React.FC<{
                 <span className={`min-w-0 flex-1 truncate ${on ? 'text-slate-800' : 'text-slate-400'}`} title={i.label}>
                   {i.label}
                 </span>
-                <span className="text-[10px] text-slate-500 whitespace-nowrap shrink-0">{i.meta}</span>
+                <span className="text-xs text-slate-500 whitespace-nowrap shrink-0">{i.meta}</span>
               </label>
             </li>
           );
         })}
-        {!shown.length && <li className="px-3 py-3 text-[11px] text-slate-400 text-center">No match for “{q}”.</li>}
+        {!shown.length && <li className="px-3 py-3 text-xs text-slate-400 text-center">No match for “{q}”.</li>}
       </ul>
     </div>
   );
@@ -127,7 +127,7 @@ export const StepData: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
 
   return (
     <div className="space-y-3">
-      <p className="text-[11px] text-slate-500">Untick anything you do not want in the report and its downloads. Totals such as sessions and clicks stay as measured.</p>
+      <p className="text-xs text-slate-500">Untick anything you do not want in the report and its downloads. Totals such as sessions and clicks stay as measured.</p>
       <CapsuleTabs<Kind> tabs={KINDS.map(k => ({ id: k.id, label: k.label, count: countFor(k.id) }))} value={kind} onChange={setKind} ariaLabel="What to show" idBase="rb-data" />
       <div {...capsuleTabPanelProps('rb-data', kind)}>
         <Checklist

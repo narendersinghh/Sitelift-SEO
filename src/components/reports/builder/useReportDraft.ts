@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MonthlyReport, ReportConfig, ReportSectionId, ReportSnapshotData, Website } from '../../../types';
 import { storage } from '../../../services/storage';
 import { defaultReportTitle, generateReportSnapshot, isCurrentReport, reportIdFor, reportProfileAndDesign, withDesignSnapshot } from '../../../services/reportGenerator';
@@ -8,8 +8,9 @@ import { monthLabel, prevMonth } from '../../../utils/dates';
 import { fullConfig, isReportCopy } from '../reportStatus';
 import { MonthlyReportsApi } from '../useMonthlyReports';
 import { BuilderStepId } from './steps';
+import { ReportPresetId, presetPatch } from './presets';
 
-/** Everything the builder edits. Held in memory until Save. */
+/** Everything the builder edits. Autosaved to this browser as a draft; written to the report on Save. */
 export interface DraftState {
   mode: 'new' | 'edit';
   /** Id of the report being edited (edit mode). */
@@ -26,22 +27,102 @@ export interface DraftState {
   /** New report for a month that already has one: overwrite it on save (else it is saved next to it). */
   replaceExisting: boolean;
   step: BuilderStepId;
+  /** New report: the report its settings were copied from (null = the defaults). */
+  basedOn?: { id: string; month: string } | null;
+  /** Quick create: open Review & edit as soon as the data is built. */
+  quick?: boolean;
 }
 
-export type DraftInit = { mode: 'new' } | { mode: 'edit'; report: MonthlyReport } | { mode: 'restore'; state: DraftState };
+export type DraftInit = { mode: 'new'; quick?: boolean } | { mode: 'edit'; report: MonthlyReport } | { mode: 'restore'; state: DraftState };
 
-/* A draft left with unsaved changes (e.g. the user opened another screen) is kept here so it can be resumed. */
-let stash: { siteId: string; state: DraftState } | null = null;
-export const stashedDraft = (siteId: string) => (stash && stash.siteId === siteId ? stash.state : null);
-export const clearStashedDraft = () => {
-  stash = null;
+/* ------------------------------------------------------------------ */
+/* Draft autosave (this browser, per user and project)                 */
+/* ------------------------------------------------------------------ */
+interface StoredDraft {
+  siteId: string;
+  state: DraftState;
+  savedAt: string;
+}
+const DRAFT_PREFIX = () => `sl_report_draft_${storage.getAuthUser()?.id || 'anon'}_`;
+const draftKey = (siteId: string) => DRAFT_PREFIX() + siteId;
+
+const readStash = (siteId: string): StoredDraft | null => {
+  try {
+    const raw = localStorage.getItem(draftKey(siteId));
+    const d = raw ? (JSON.parse(raw) as StoredDraft) : null;
+    return d && d.siteId === siteId && d.state && typeof d.state.month === 'string' && d.state.config ? d : null;
+  } catch {
+    return null;
+  }
 };
 
-const newDraft = (website: Website, reports: MonthlyReport[]): DraftState => {
-  // Sections, order and rows per table carry over from the most recent report of this site.
-  const last = reports.filter(isCurrentReport).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-  const base: Partial<ReportConfig> = last ? { sections: last.config.sections, sectionOrder: last.config.sectionOrder, topLimit: last.config.topLimit } : {};
-  const config = fullConfig({ ...base, ...reportProfileAndDesign({}) });
+/** Keep the draft in this browser. A large data snapshot is left out when it does not fit (it is rebuilt on resume). */
+const writeStash = (siteId: string, state: DraftState): string | null => {
+  const savedAt = new Date().toISOString();
+  const put = (s: DraftState) => localStorage.setItem(draftKey(siteId), JSON.stringify({ siteId, state: { ...s, quick: false }, savedAt }));
+  try {
+    const full = JSON.stringify(state.snapshot || null);
+    put(full.length > 1500000 ? { ...state, snapshot: null, snapshotMonth: null, snapshotTopLimit: null } : state);
+    return savedAt;
+  } catch {
+    try {
+      put({ ...state, snapshot: null, snapshotMonth: null, snapshotTopLimit: null });
+      return savedAt;
+    } catch {
+      return null;
+    }
+  }
+};
+
+/** A draft left with unsaved changes (kept in this browser), for the "Continue editing" notice on the reports list. */
+export const stashedDraft = (siteId: string) => readStash(siteId)?.state ?? null;
+/** When that draft was last saved (ISO), or null. */
+export const stashedDraftSavedAt = (siteId: string) => readStash(siteId)?.savedAt ?? null;
+/** Forget the stored draft of a project (of every project of this user when no id is given). */
+export const clearStashedDraft = (siteId?: string) => {
+  try {
+    if (siteId) localStorage.removeItem(draftKey(siteId));
+    else Object.keys(localStorage).filter(k => k.startsWith(DRAFT_PREFIX())).forEach(k => localStorage.removeItem(k));
+  } catch {
+    /* storage unavailable */
+  }
+};
+
+/* ------------------------------------------------------------------ */
+/* New and edit drafts                                                 */
+/* ------------------------------------------------------------------ */
+/** The most recent current-format report of the site (its settings are the defaults of a new one). */
+export const lastReportOf = (reports: MonthlyReport[]) => reports.filter(isCurrentReport).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] || null;
+
+/**
+ * Settings a new report copies from the last one: sections, order, rows, tone, design and branding, company profile,
+ * PDF layout, client and "prepared by" names, the business profile switch and what was left out. Never the month's
+ * commentary, inline edits, title, introduction or AI prompts.
+ */
+const carryOver = (last: MonthlyReport): Partial<ReportConfig> => {
+  const c = last.config;
+  return {
+    sections: c.sections,
+    sectionOrder: c.sectionOrder,
+    topLimit: c.topLimit,
+    tone: c.tone,
+    positive: c.positive,
+    designId: c.designId,
+    designSnapshot: c.designSnapshot,
+    branding: c.branding ? { ...c.branding } : undefined,
+    companyProfileId: c.companyProfileId,
+    pdf: c.pdf,
+    useBusiness: c.useBusiness,
+    clientName: c.clientName,
+    preparedBy: c.preparedBy,
+    exclusions: c.exclusions ? structuredClone(c.exclusions) : undefined
+  };
+};
+
+const newDraft = (reports: MonthlyReport[], quick = false, fresh = false): DraftState => {
+  const last = fresh ? null : lastReportOf(reports);
+  const base: Partial<ReportConfig> = last ? carryOver(last) : {};
+  const config = fullConfig({ ...base, ...reportProfileAndDesign(base) });
   return {
     mode: 'new',
     sourceId: null,
@@ -53,7 +134,9 @@ const newDraft = (website: Website, reports: MonthlyReport[]): DraftState => {
     snapshotTopLimit: null,
     createdAt: new Date().toISOString(),
     replaceExisting: false,
-    step: 'setup'
+    step: 'setup',
+    basedOn: last ? { id: last.id, month: last.month } : null,
+    quick
   };
 };
 
@@ -71,6 +154,13 @@ const editDraft = (rep: MonthlyReport): DraftState => ({
   step: 'setup'
 });
 
+/** A restored draft without its data: an edited report gets its saved data back (a new report is rebuilt). */
+const restoreDraft = (s: DraftState, reports: MonthlyReport[]): DraftState => {
+  if (s.snapshot || !s.sourceId) return s;
+  const rep = reports.find(r => r.id === s.sourceId);
+  return rep && isCurrentReport(rep) && rep.month === s.month ? { ...s, snapshot: rep.snapshotData, snapshotMonth: rep.month, snapshotTopLimit: rep.config.topLimit } : s;
+};
+
 /** Build a snapshot without keeping it in storage (generateReportSnapshot saves what it builds). */
 const buildSnapshot = async (website: Website, month: string, config: ReportConfig) => {
   const tmpId = `draft-${month}-${website.id}-${Date.now().toString(36)}`;
@@ -82,27 +172,88 @@ const buildSnapshot = async (website: Website, month: string, config: ReportConf
   }
 };
 
+/** What undo and redo restore. */
+type HistoryEntry = Pick<DraftState, 'config' | 'title' | 'month' | 'replaceExisting'>;
+const entryOf = (s: DraftState): HistoryEntry => ({ config: s.config, title: s.title, month: s.month, replaceExisting: s.replaceExisting });
+/** Changes closer together than this are one undo step (typing a word, dragging a colour). */
+const HISTORY_GAP_MS = 700;
+const HISTORY_MAX = 60;
+const AUTOSAVE_MS = 700;
+
 /**
- * State and actions of the report builder: setup fields, config changes, inline edits, AI results,
- * building the data snapshot and saving. One draft per builder; nothing is written until save().
+ * State and actions of the report builder: setup fields, config changes, inline edits, AI results, presets,
+ * undo and redo, building the data snapshot, autosaving the draft to this browser and saving the report.
  */
 export function useReportDraft(website: Website, api: MonthlyReportsApi, init: DraftInit) {
   const [state, setState] = useState<DraftState>(() =>
-    init.mode === 'restore' ? init.state : init.mode === 'edit' ? editDraft(init.report) : newDraft(website, api.reports)
+    init.mode === 'restore' ? restoreDraft(init.state, api.reports) : init.mode === 'edit' ? editDraft(init.report) : newDraft(api.reports, !!init.quick)
   );
   const [dirty, setDirty] = useState(init.mode === 'restore');
   const [busy, setBusy] = useState<'generate' | null>(null);
   const [error, setError] = useState('');
+  /** When the draft was last written to this browser (ISO), and whether a write is pending. */
+  const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
+  const [draftPending, setDraftPending] = useState(false);
   const stateRef = useRef(state);
   stateRef.current = state;
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
 
-  const change = useCallback((fn: (s: DraftState) => DraftState, markDirty = true) => {
-    setState(s => fn(s));
-    if (markDirty) setDirty(true);
+  /* ----------------------------- history ----------------------------- */
+  const past = useRef<HistoryEntry[]>([]);
+  const future = useRef<HistoryEntry[]>([]);
+  const lastPush = useRef(0);
+  const [, setHistoryVersion] = useState(0);
+  const bump = () => setHistoryVersion(v => v + 1);
+
+  /** Set the next state now (stateRef too, so two changes in one tick both apply). */
+  const commit = useCallback((fn: (s: DraftState) => DraftState) => {
+    const next = fn(stateRef.current);
+    if (next === stateRef.current) return next;
+    stateRef.current = next;
+    setState(next);
+    return next;
   }, []);
 
+  const change = useCallback(
+    (fn: (s: DraftState) => DraftState, markDirty = true) => {
+      const before = stateRef.current;
+      const after = commit(fn);
+      if (after === before || !markDirty) return;
+      const now = Date.now();
+      if (now - lastPush.current > HISTORY_GAP_MS || !past.current.length) {
+        past.current.push(entryOf(before));
+        if (past.current.length > HISTORY_MAX) past.current.shift();
+      }
+      lastPush.current = now;
+      future.current = [];
+      bump();
+      setDirty(true);
+    },
+    [commit]
+  );
+
+  const undo = useCallback(() => {
+    const prev = past.current.pop();
+    if (!prev) return;
+    future.current.push(entryOf(stateRef.current));
+    lastPush.current = 0;
+    commit(s => ({ ...s, ...prev }));
+    setDirty(true);
+    bump();
+  }, [commit]);
+
+  const redo = useCallback(() => {
+    const next = future.current.pop();
+    if (!next) return;
+    past.current.push(entryOf(stateRef.current));
+    lastPush.current = 0;
+    commit(s => ({ ...s, ...next }));
+    setDirty(true);
+    bump();
+  }, [commit]);
+
+  /* ----------------------------- edits ----------------------------- */
   const patch = useCallback((p: Partial<ReportConfig>) => change(s => ({ ...s, config: { ...s.config, ...p } })), [change]);
   const setNote = useCallback((id: ReportSectionId, text: string) => change(s => ({ ...s, config: { ...s.config, notes: { ...s.config.notes, [id]: text } } })), [change]);
   /** Inline edit of a text or number; '' resets it to the computed value. */
@@ -134,34 +285,71 @@ export function useReportDraft(website: Website, api: MonthlyReportsApi, init: D
       })),
     [change]
   );
+  const applyPreset = useCallback((id: ReportPresetId) => patch(presetPatch(id)), [patch]);
+  /** New report: drop the settings copied from the last report and start from the defaults (keeps month and texts). */
+  const startFromDefaults = useCallback(
+    () =>
+      change(s => {
+        const d = newDraft([], false, true);
+        return { ...s, config: { ...d.config, clientName: s.config.clientName, preparedBy: s.config.preparedBy, customIntro: s.config.customIntro }, basedOn: null };
+      }),
+    [change]
+  );
   const setMonth = useCallback((month: string) => change(s => ({ ...s, month, replaceExisting: false })), [change]);
   const setTitle = useCallback((title: string) => change(s => ({ ...s, title })), [change]);
   const setReplaceExisting = useCallback((replaceExisting: boolean) => change(s => ({ ...s, replaceExisting })), [change]);
   const setStep = useCallback((step: BuilderStepId) => change(s => ({ ...s, step }), false), [change]);
+  const clearQuick = useCallback(() => change(s => (s.quick ? { ...s, quick: false } : s), false), [change]);
 
   /** The snapshot is missing or was built for another month. */
   const needsSnapshot = !state.snapshot || state.snapshotMonth !== state.month;
   /** Rows per table changed since the snapshot was built (applies after "Refresh data"). */
   const rowsStale = !needsSnapshot && state.snapshotTopLimit !== state.config.topLimit;
 
-  /** Build (or rebuild) the data snapshot for the draft's month and config. */
-  const generate = useCallback(async (): Promise<boolean> => {
+  /** Builds running now (a quick month change can start a second one before the first ends). */
+  const running = useRef(0);
+  const inflight = useRef<{ month: string; topLimit: number; p: Promise<boolean> } | null>(null);
+  /** Snapshots built in this session by month and rows (going back to a month reuses its data: no new AI call). */
+  const built = useRef(new Map<string, ReportSnapshotData>());
+
+  /**
+   * Build (or rebuild) the data snapshot for the draft's month and config. A build already running for the same
+   * month and rows is reused. A build that ends after the month was changed is dropped (returns false).
+   */
+  const generate = useCallback((opts?: { reuse?: boolean }): Promise<boolean> => {
     const s = stateRef.current;
+    const cacheKey = `${s.month}|${s.config.topLimit}`;
+    const cached = opts?.reuse ? built.current.get(cacheKey) : undefined;
+    if (cached) {
+      commit(cur => ({ ...cur, snapshot: cached, snapshotMonth: s.month, snapshotTopLimit: s.config.topLimit }));
+      return Promise.resolve(true);
+    }
+    if (inflight.current && inflight.current.month === s.month && inflight.current.topLimit === s.config.topLimit) return inflight.current.p;
+    running.current++;
     setBusy('generate');
     setError('');
-    try {
-      const snapshot = await buildSnapshot(website, s.month, s.config);
-      setState(cur => ({ ...cur, snapshot, snapshotMonth: s.month, snapshotTopLimit: s.config.topLimit, createdAt: new Date().toISOString() }));
-      setDirty(true);
-      return true;
-    } catch (err: unknown) {
-      console.error('Failed to build report data:', err);
-      setError((err as Error)?.message || 'The report data could not be built.');
-      return false;
-    } finally {
-      setBusy(null);
-    }
-  }, [website]);
+    const p = (async () => {
+      try {
+        const snapshot = await buildSnapshot(website, s.month, s.config);
+        built.current.set(cacheKey, snapshot);
+        if (stateRef.current.month !== s.month) return false;
+        commit(cur => ({ ...cur, snapshot, snapshotMonth: s.month, snapshotTopLimit: s.config.topLimit, createdAt: new Date().toISOString() }));
+        // New data is a change to a saved report; a new report is unsaved anyway.
+        if (s.mode === 'edit' && stateRef.current.mode === 'edit') setDirty(true);
+        return true;
+      } catch (err: unknown) {
+        console.error('Failed to build report data:', err);
+        if (stateRef.current.month === s.month) setError((err as Error)?.message || 'The report data could not be built.');
+        return false;
+      } finally {
+        running.current--;
+        if (!running.current) setBusy(null);
+        if (inflight.current?.p === p) inflight.current = null;
+      }
+    })();
+    inflight.current = { month: s.month, topLimit: s.config.topLimit, p };
+    return p;
+  }, [website, commit]);
 
   /** A report for the draft's month that already exists (new reports only). */
   const existing = useMemo(() => {
@@ -191,6 +379,21 @@ export function useReportDraft(website: Website, api: MonthlyReportsApi, init: D
     [api.profiles, state.config.companyProfileId]
   );
 
+  /* ----------------------------- autosave ----------------------------- */
+  useEffect(() => {
+    if (!dirty) {
+      setDraftPending(false);
+      return;
+    }
+    setDraftPending(true);
+    const t = setTimeout(() => {
+      const at = writeStash(website.id, stateRef.current);
+      setDraftPending(false);
+      if (at) setDraftSavedAt(at);
+    }, AUTOSAVE_MS);
+    return () => clearTimeout(t);
+  }, [state, dirty, website.id]);
+
   /** Write the draft to storage. Returns the saved report, or null when it could not be saved. */
   const save = useCallback(async (): Promise<MonthlyReport | null> => {
     if (needsSnapshot && !(await generate())) return null;
@@ -215,17 +418,18 @@ export function useReportDraft(website: Website, api: MonthlyReportsApi, init: D
     };
     storage.saveMonthlyReport(rep);
     logActivity(s.mode === 'new' ? 'report_created' : 'report_saved', `${rep.title} (${monthLabel(rep.month)})`, website.id);
-    setState(cur => ({ ...cur, mode: 'edit', sourceId: id, config: cur.config === s.config ? rep.config : cur.config }));
+    commit(cur => ({ ...cur, mode: 'edit', sourceId: id, config: cur.config === s.config ? rep.config : cur.config, quick: false }));
     setDirty(false);
     dirtyRef.current = false;
-    clearStashedDraft();
+    clearStashedDraft(website.id);
+    setDraftSavedAt(null);
     api.reload();
     return rep;
-  }, [needsSnapshot, generate, website.id, existing, api]);
+  }, [needsSnapshot, generate, website.id, existing, api, commit]);
 
-  /** Keep the draft in memory when the builder closes with unsaved changes. */
+  /** Keep the draft in this browser right away (the builder is closing with unsaved changes). */
   const stashIfDirty = useCallback(() => {
-    if (dirtyRef.current) stash = { siteId: website.id, state: stateRef.current };
+    if (dirtyRef.current) writeStash(website.id, stateRef.current);
   }, [website.id]);
 
   return {
@@ -239,16 +443,25 @@ export function useReportDraft(website: Website, api: MonthlyReportsApi, init: D
     clearError: () => setError(''),
     needsSnapshot,
     rowsStale,
+    draftSavedAt,
+    draftPending,
+    canUndo: past.current.length > 0,
+    canRedo: future.current.length > 0,
+    undo,
+    redo,
     patch,
     setNote,
     setEdit,
     resetEdits,
     setAiPrompt,
     applyAi,
+    applyPreset,
+    startFromDefaults,
     setMonth,
     setTitle,
     setReplaceExisting,
     setStep,
+    clearQuick,
     generate,
     save,
     stashIfDirty

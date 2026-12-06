@@ -38,7 +38,7 @@ const BADGE_TONES: Record<BadgeTone, string> = {
 };
 
 export const Badge: React.FC<{ tone: BadgeTone; title?: string; children: React.ReactNode }> = ({ tone, title, children }) => (
-  <span title={title} className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold leading-4 whitespace-nowrap shrink-0 ${BADGE_TONES[tone]}`}>
+  <span title={title} className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold leading-4 whitespace-nowrap shrink-0 ${BADGE_TONES[tone]}`}>
     {children}
   </span>
 );

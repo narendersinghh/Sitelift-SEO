@@ -59,7 +59,7 @@ export const ReportEmptyState: React.FC<{ website: Website; onCreate?: () => voi
               <span className="block text-xs font-bold text-slate-900">
                 {i + 1}. {s.title}
               </span>
-              <span className="block text-[11px] text-slate-500">{s.text}</span>
+              <span className="block text-xs text-slate-500">{s.text}</span>
             </span>
           </li>
         ))}

@@ -1,5 +1,5 @@
 import React from 'react';
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, FastForward, History } from 'lucide-react';
 import { Website } from '../../../types';
 import { StoredCompanyProfile } from '../../../services/storage';
 import { defaultReportTitle, googleConnectionStatus, isCurrentReport } from '../../../services/reportGenerator';
@@ -10,14 +10,17 @@ import { inputCls, labelCls } from '../brandingControls';
 import { Callout, btn } from '../reportUi';
 import { ReportDraft } from './useReportDraft';
 import { BusinessCard } from './BusinessCard';
+import { PresetPicker } from './PresetPicker';
 
-/** Step 1: month, company profile, the project's business profile and cover text. */
+/** Step 1: where the settings come from, a preset, month, company profile, the project's business profile and cover text. */
 export const StepSetup: React.FC<{
   draft: ReportDraft;
   website: Website;
   profiles: StoredCompanyProfile[];
   onOpenReport: (id: string) => void;
-}> = ({ draft, website, profiles, onOpenReport }) => {
+  /** Go straight to Review & edit with everything as it is. */
+  onSkipToReview: () => void;
+}> = ({ draft, website, profiles, onOpenReport, onSkipToReview }) => {
   const { state, existing } = draft;
   const cfg = state.config;
   const isNew = state.mode === 'new';
@@ -27,8 +30,35 @@ export const StepSetup: React.FC<{
   if (!months.includes(state.month)) months.push(state.month);
   const profile = draft.company;
 
+  const basedOn = state.basedOn;
+
   return (
     <div className="space-y-5">
+      {isNew && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-3 space-y-3" data-testid="setup-start">
+          <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
+            <History className="w-4 h-4 text-[#101ec5] shrink-0 mt-0.5" aria-hidden="true" />
+            <p className="min-w-0 flex-1 basis-56 text-xs text-slate-700" data-testid="based-on">
+              {basedOn ? (
+                <>
+                  Sections, tone, design, branding and data choices are copied from the <span className="font-semibold text-slate-900">{monthLabel(basedOn.month)}</span> report.
+                  Commentary and edits start empty.{' '}
+                  <button type="button" onClick={draft.startFromDefaults} className="font-semibold text-blue-700 hover:underline">
+                    Use the defaults instead
+                  </button>
+                </>
+              ) : (
+                <>Default settings. Your next report starts from this one's settings.</>
+              )}
+            </p>
+            <button type="button" onClick={onSkipToReview} className={btn('secondary', 'sm')} data-testid="skip-to-review">
+              <FastForward className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
+              Skip to review
+            </button>
+          </div>
+          <PresetPicker draft={draft} compact />
+        </div>
+      )}
       <div className="space-y-2">
         <label htmlFor="rb-month" className={labelCls}>
           Report month
@@ -76,7 +106,7 @@ export const StepSetup: React.FC<{
               />
               Replace it when I save
             </label>
-            {!state.replaceExisting && <p className="mt-1 text-[11px] opacity-80">Otherwise this report is saved next to it.</p>}
+            {!state.replaceExisting && <p className="mt-1 text-xs opacity-80">Otherwise this report is saved next to it.</p>}
           </Callout>
         )}
         {(!google.ga4Connected || !google.gscConnected) && (
@@ -105,7 +135,7 @@ export const StepSetup: React.FC<{
             </option>
           ))}
         </select>
-        <p className="text-[11px] text-slate-500">
+        <p className="text-xs text-slate-500">
           Name, logos, contact details and footer on the report.{' '}
           <a href={`#/settings?site=${encodeURIComponent(website.id)}&section=company`} className="font-semibold text-blue-700 hover:underline">
             Manage profiles
