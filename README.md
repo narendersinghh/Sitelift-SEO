@@ -58,7 +58,7 @@ The page also shows the last runs, the next sync time and a **Run now** button, 
 
 You can update a deployed Sitelift from the **App Updates** page in the sidebar. Admins only.
 
-The update source is filled in already: repository `narendersinghh/Sitelift-SEO`, latest commit on branch `claude/affectionate-gauss-397ep9`. Change it under the **Update source** tab if you fork the app or want another branch. **Use default source** puts it back.
+The update source is filled in already: repository `narendersinghh/Sitelift-SEO`, latest commit on branch `main`. Change it under the **Update source** tab if you fork the app or want another branch. **Use default source** puts it back.
 
 1. Click **Check for updates**, then **Install**.
 2. For a private repository, add a fine-grained token with *Contents: Read-only* under **Update source**. The token is stored only on the server. Add *Secrets: Read and write* and *Actions: Read and write* to let Sitelift schedule itself through GitHub Actions (see Scheduler).

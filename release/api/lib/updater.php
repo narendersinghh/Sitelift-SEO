@@ -26,7 +26,7 @@ function upd_app_root(): string
 
 /** Where updates come from unless an administrator changes it (App Updates, "Update source" tab). */
 const UPD_DEFAULT_REPO = 'narendersinghh/Sitelift-SEO';
-const UPD_DEFAULT_BRANCH = 'claude/affectionate-gauss-397ep9';
+const UPD_DEFAULT_BRANCH = 'main';
 
 function upd_defaults(): array
 {
@@ -39,8 +39,8 @@ function upd_cfg(): array
     if (trim((string) $c['repo']) === '') {
         $c['repo'] = UPD_DEFAULT_REPO;
     }
-    // Older installs defaulted to a "build" branch made by a GitHub Action, which is no longer needed.
-    if ($c['mode'] === 'commit' && in_array((string) $c['branch'], ['', 'build'], true) && $c['repo'] === UPD_DEFAULT_REPO) {
+    // Earlier defaults: a "build" branch made by a GitHub Action (no longer needed) and the development branch, now merged into main.
+    if ($c['mode'] === 'commit' && in_array((string) $c['branch'], ['', 'build', 'claude/affectionate-gauss-397ep9'], true) && $c['repo'] === UPD_DEFAULT_REPO) {
         $c['branch'] = UPD_DEFAULT_BRANCH;
     }
     return $c;
