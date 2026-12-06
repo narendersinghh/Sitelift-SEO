@@ -32,20 +32,34 @@ A server-side scheduler keeps the data fresh even when no one has Sitelift open:
 
 Insights, activity plans and monthly reports are prepared in the browser the next time someone opens Sitelift.
 
-Set up one hourly cron job. On Hostinger: **hPanel → Advanced → Cron Jobs**, choose "every hour" and use the command shown on the **Sync & Cron Logs** page, for example:
+### Scheduling sets itself up
 
-```bash
-php /home/USER/domains/example.com/public_html/api/lib/cron-cli.php
-```
+Sitelift needs something to start it every hour. It sets this up by itself, in layers, with no work in the hosting panel. **Sync & Cron Logs → Scheduling** shows which layers are active, and **Set up automatically** checks them again (this also runs after the first admin account is created and once a day).
 
-Add `--force` to run every task now, or `--site=<website id>` for one website. If your host has no cron jobs, let any cron service open the secret cron URL from the same page every hour (`https://example.com/api/cron/run?token=…`). Until a cron job runs, Sitelift falls back to running these tasks after app visits and in the browser. The page also shows the last runs, the next sync time and a **Run now** button, and lets an administrator change the sync hour, turn the scheduler off or create a new cron URL.
+1. **System cron.** When PHP may run the `crontab` program, Sitelift adds one hourly line to the account's crontab, tagged `# sitelift:<install id>`. Other lines are never changed. If an hourly cron job already runs Sitelift, nothing is added. Many shared hosts (including Hostinger) don't allow this, and the next layer takes over.
+2. **GitHub Actions.** `.github/workflows/sitelift-cron.yml` opens the secret cron URL every hour (minute 7). Sitelift saves that URL as the repository secret `SITELIFT_CRON_URL` when **App Updates** has the repository and a fine-grained token with **Secrets: Read and write** and **Actions: Read and write** (in addition to *Contents: Read*). The secret is updated whenever the update source is saved or the cron URL is renewed. The site must be reachable on a public `https://` address. Without the secret (forks, unconfigured repositories) the workflow does nothing. GitHub can delay scheduled runs, and pauses them in public repositories after 60 days without activity; Sitelift turns a paused workflow back on when its token allows it.
+3. **Visit fallback.** When nothing has run for 2 hours, the next signed-in app load starts a run in the background (PHP-FPM, LiteSpeed/Hostinger, or a short loopback request to the cron URL).
+
+### Manual setup (fallback)
+
+If no automatic layer is active, open **Manual setup** on the same page:
+- **Cron job:** on Hostinger, **hPanel → Advanced → Cron Jobs**, choose "every hour" and use the command shown, for example:
+
+  ```bash
+  php /home/USER/domains/example.com/public_html/api/lib/cron-cli.php
+  ```
+
+  Add `--force` to run every task now, or `--site=<website id>` for one website.
+- **Cron URL:** let any cron service open the secret URL (`https://example.com/api/cron/run?token=…`) every hour.
+
+The page also shows the last runs, the next sync time and a **Run now** button, and lets an administrator change the sync hour, turn the scheduler off or create a new cron URL. Environment variables: `SITELIFT_AUTO_CRON=0` stops Sitelift from editing the crontab, and `SITELIFT_PUBLIC_URL` sets the public address when the app runs behind a proxy.
 
 ## Updating from GitHub (App Updates)
 
 You can update a deployed Sitelift from the **App Updates** page in the sidebar. Admins only.
 
 1. Enter the repository as `owner/name`.
-2. For a private repository, add a fine-grained token with *Contents: Read-only*. The token is stored only on the server.
+2. For a private repository, add a fine-grained token with *Contents: Read-only*. The token is stored only on the server. Add *Secrets: Read and write* and *Actions: Read and write* to let Sitelift schedule itself through GitHub Actions (see Scheduler).
 3. Choose where updates come from:
    - **Latest release:** installs the release's `sitelift-dist.zip`.
    - **Latest commit on a branch:** installs the newest commit of a branch that contains the built app, normally `build`.
@@ -53,7 +67,7 @@ You can update a deployed Sitelift from the **App Updates** page in the sidebar.
 
 Before replacing any files, the app backs itself up to `sitelift-data/backups/`. It keeps the last three backups, and you can restore any of them from the same page. The data folder is never touched.
 
-The workflow `.github/workflows/sitelift-build.yml` produces the built files the updater installs:
+The workflow `.github/workflows/sitelift-build.yml` produces the built files the updater installs (`sitelift-cron.yml` is the hourly scheduler trigger described above):
 - Each push to `main` refreshes the `build` branch.
 - Each published release gets `sitelift-dist.zip` attached.
 

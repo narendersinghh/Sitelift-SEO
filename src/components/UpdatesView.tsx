@@ -43,7 +43,9 @@ export const UpdatesView: React.FC = () => {
     try {
       const r = await api<any>('updates/config', { body: form });
       setCfg(r.config); setForm(f => ({ ...f, token: '' }));
-      if (!silent) setMsg({ ok: true, text: 'Update source saved.' });
+      const sched: { active: boolean; state: string; message: string } | null = r.scheduling || null;
+      const schedNote = !sched || sched.state === 'not_connected' ? '' : sched.active ? ' Automatic scheduling through GitHub Actions is on.' : ` Automatic scheduling: ${sched.message}`;
+      if (!silent) setMsg({ ok: true, text: `Update source saved.${schedNote}` });
       setBusy(''); return true;
     } catch (e) { setMsg({ ok: false, text: errorMessage(e) }); setBusy(''); return false; }
   };
@@ -147,6 +149,10 @@ export const UpdatesView: React.FC = () => {
           <p className="text-[11px] text-slate-500 mt-1">
             Create a <a className="text-[#101ec5] font-semibold underline" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">fine-grained token</a> with access to only this repository and <strong>Contents: Read-only</strong>. It stays on your server and is never shown again.
             {cfg?.hasToken && <> <button type="button" onClick={removeToken} className="text-rose-600 font-semibold underline">Remove token</button></>}
+          </p>
+          <p className="text-[11px] text-slate-500 mt-1.5 p-2 bg-slate-50 border border-slate-200 rounded-lg">
+            <strong className="text-slate-700">Automatic scheduling:</strong> also give the token <strong>Secrets: Read and write</strong> and <strong>Actions: Read and write</strong>.
+            Sitelift then saves its cron URL as the repository secret <code className="px-1 bg-white border border-slate-200 rounded">SITELIFT_CRON_URL</code>, and the included workflow runs the scheduler every hour through GitHub Actions. Status is shown on Sync &amp; Cron Logs.
           </p>
         </div>
         <div className="flex flex-wrap gap-2 pt-1">

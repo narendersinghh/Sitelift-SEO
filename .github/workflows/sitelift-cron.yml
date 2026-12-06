@@ -1,0 +1,50 @@
+# Hourly trigger for the Sitelift server scheduler, for hosts where no system cron job can be added.
+#
+# Sitelift sets this up by itself: when App Updates has this repository and a fine-grained token with
+# "Secrets: Read and write" and "Actions: Read and write", the app stores its secret cron URL as the
+# repository secret SITELIFT_CRON_URL. Without the secret (forks, unconfigured repositories) the job
+# does nothing and succeeds.
+#
+# Scheduled runs only start from the default branch. GitHub can delay them, and pauses them in public
+# repositories after 60 days without activity (Sitelift turns the workflow back on when it can).
+name: Sitelift scheduler
+
+on:
+  schedule:
+    - cron: '7 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: sitelift-cron
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Open the Sitelift cron URL
+        env:
+          SITELIFT_CRON_URL: ${{ secrets.SITELIFT_CRON_URL }}
+        run: |
+          if [ -z "${SITELIFT_CRON_URL}" ]; then
+            echo "::notice title=Sitelift scheduler::The SITELIFT_CRON_URL secret is not set, so there is nothing to do. Sitelift sets it from App Updates when its token may manage Actions secrets."
+            exit 0
+          fi
+          ping() {
+            curl --fail --silent --show-error --max-time 120 \
+              -H 'User-Agent: Sitelift-GitHub-Actions' \
+              -o response.json -w '%{http_code}' "${SITELIFT_CRON_URL}"
+          }
+          if ! code="$(ping)"; then
+            echo "First attempt failed (HTTP ${code:-none}). Retrying in 30 seconds."
+            sleep 30
+            if ! code="$(ping)"; then
+              echo "::error title=Sitelift scheduler::The cron URL failed twice (HTTP ${code:-none}). Check that the site is online; if the cron URL was renewed, open Sitelift so it can update the secret."
+              exit 1
+            fi
+          fi
+          summary="$(jq -r '.summary // .status // empty' response.json 2>/dev/null || true)"
+          echo "HTTP ${code}: ${summary:-ok}"

@@ -7,6 +7,8 @@
  *   php /path/to/api/lib/cron-cli.php --site=ID  only this website
  *
  * Prints a one-line summary. Exit code 0 when no task failed, 1 otherwise.
+ * Sitelift adds this job to the account's crontab by itself when the host allows it (cron_auto_setup),
+ * tagged "# sitelift:<install id>"; otherwise add it by hand, every hour.
  * This folder is blocked from the web (lib/.htaccess); the script also refuses to run outside the CLI.
  */
 
@@ -24,6 +26,7 @@ error_reporting(E_ALL);
 require __DIR__ . '/core.php';
 require __DIR__ . '/google.php';
 require __DIR__ . '/serp.php';
+require __DIR__ . '/updater.php'; // GitHub token + helpers for the GitHub Actions scheduling layer
 require __DIR__ . '/state.php';
 require __DIR__ . '/cron_google.php';
 require __DIR__ . '/cron.php';
