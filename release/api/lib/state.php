@@ -195,6 +195,114 @@ function state_merge(string $key, $current, $incoming, array $deleted, bool $rep
     return $incoming;
 }
 
+/**
+ * Apply a partial save: only the records that changed are sent, plus the ids (or map keys) that were removed.
+ * Everything else stays as stored, in its stored order. New list records listed in $front go first.
+ */
+function state_patch(string $key, $current, $incoming, array $deleted, string $kind, array $front, array $order, ?array $scope, array $siteIds)
+{
+    $del = array_fill_keys(array_map('strval', $deleted), true);
+    $incoming = is_array($incoming) ? $incoming : [];
+    if ($kind === 'list') {
+        $current = state_is_id_list($current) ? $current : [];
+        $pos = [];
+        foreach ($current as $i => $item) {
+            $pos[(string) $item['id']] = $i;
+        }
+        $head = [];
+        $tail = [];
+        $isFront = array_fill_keys(array_map('strval', $front), true);
+        foreach ($incoming as $item) {
+            if (!is_array($item) || !array_key_exists('id', $item) || !state_allowed(state_site_of($key, $item), $scope)) {
+                continue;
+            }
+            $id = (string) $item['id'];
+            if (isset($pos[$id])) {
+                if (state_allowed(state_site_of($key, $current[$pos[$id]]), $scope)) {
+                    $current[$pos[$id]] = $item;
+                }
+            } elseif (isset($isFront[$id])) {
+                $head[$id] = $item;
+            } else {
+                $tail[$id] = $item;
+            }
+        }
+        $out = array_values($head);
+        foreach ($current as $item) {
+            $id = (string) $item['id'];
+            if (isset($del[$id]) && state_allowed(state_site_of($key, $item), $scope)) {
+                continue;
+            }
+            $out[] = $item;
+        }
+        foreach ($tail as $item) {
+            $out[] = $item;
+        }
+        if ($order) {
+            $rank = array_flip(array_map('strval', $order));
+            $n = count($rank);
+            $keyed = [];
+            foreach ($out as $i => $item) {
+                $keyed[] = [$rank[(string) $item['id']] ?? $n + $i, $item];
+            }
+            usort($keyed, fn($a, $b) => $a[0] <=> $b[0]);
+            $out = array_column($keyed, 1);
+        }
+        return $out;
+    }
+    $out = is_array($current) && ($current === [] || !array_is_list($current)) ? $current : [];
+    $blocked = fn($k) => isset($siteIds[$k]) && $scope !== null && !in_array($k, $scope, true);
+    foreach (array_keys($del) as $k) {
+        if (!$blocked((string) $k)) {
+            unset($out[$k]);
+        }
+    }
+    foreach ($incoming as $k => $v) {
+        if (!$blocked((string) $k)) {
+            $out[$k] = $v;
+        }
+    }
+    return $out;
+}
+
+/** Large saves arrive in parts (?part=1&parts=N&upload=ID). Returns the whole body once the last part is in. */
+function state_collect_parts(string $key, array $me): ?string
+{
+    $parts = (int) ($_GET['parts'] ?? 1);
+    if ($parts <= 1) {
+        return null;
+    }
+    $part = (int) ($_GET['part'] ?? 0);
+    $upload = (string) ($_GET['upload'] ?? '');
+    if ($parts > 64 || $part < 1 || $part > $parts || !preg_match('/^[a-z0-9]{8,40}$/', $upload)) {
+        json_error(400, 'BAD_PART', 'Invalid upload part.');
+    }
+    $dir = data_dir() . '/tmp';
+    @mkdir($dir, 0700, true);
+    foreach (glob($dir . '/part-*') ?: [] as $f) {
+        if (@filemtime($f) < time() - 3600) {
+            @unlink($f);
+        }
+    }
+    $base = $dir . '/part-' . preg_replace('/[^a-z0-9_-]/i', '', (string) ($me['id'] ?? 'u')) . '-' . $key . '-' . $upload . '-';
+    $raw = raw_body();
+    if (strlen($raw) > 16 * 1024 * 1024) {
+        json_error(413, 'TOO_LARGE', 'Upload part is too large.');
+    }
+    file_put_contents($base . $part, $raw);
+    for ($i = 1; $i <= $parts; $i++) {
+        if (!is_file($base . $i)) {
+            json_out(['success' => true, 'part' => $part]);
+        }
+    }
+    $all = '';
+    for ($i = 1; $i <= $parts; $i++) {
+        $all .= (string) file_get_contents($base . $i);
+        @unlink($base . $i);
+    }
+    return $all;
+}
+
 function state_route(string $r1, string $method): void
 {
     $me = require_user();
@@ -223,13 +331,23 @@ function state_route(string $r1, string $method): void
     if (!preg_match('/^sitelift_[a-z0-9_]{1,60}$/', $r1)) {
         json_error(400, 'BAD_KEY', 'Invalid state key.');
     }
+    if ($method === 'GET') {
+        json_out(['value' => state_filter($r1, state_read($r1), $scope, state_site_ids())]);
+    }
     if ($method === 'PUT' || $method === 'POST') {
         if (in_array($r1, STATE_ADMIN_KEYS, true) && !is_full_admin($me)) {
             json_error(403, 'FORBIDDEN', 'Only administrators with access to all projects can change this setting.');
         }
-        $raw = raw_body();
-        if (strlen($raw) > 40 * 1024 * 1024) {
+        $raw = state_collect_parts($r1, $me) ?? raw_body();
+        if (strlen($raw) > 160 * 1024 * 1024) {
             json_error(413, 'TOO_LARGE', 'This data set is too large to save.');
+        }
+        if (strlen($raw) > 8 * 1024 * 1024) {
+            $ml = trim((string) ini_get('memory_limit'));
+            $n = (int) $ml * (['g' => 1073741824, 'm' => 1048576, 'k' => 1024][strtolower(substr($ml, -1))] ?? 1);
+            if ($ml !== '-1' && $n < 1024 * 1048576) {
+                @ini_set('memory_limit', '1024M');
+            }
         }
         $body = json_decode($raw, true);
         if (json_last_error() !== JSON_ERROR_NONE) {
@@ -240,13 +358,22 @@ function state_route(string $r1, string $method): void
         $value = $envelope ? ($body['value'] ?? null) : $body;
         $deleted = $envelope && is_array($body['deleted'] ?? null) ? $body['deleted'] : [];
         $replace = $envelope ? !empty($body['replace']) : $scope === null;
+        // "patch" saves carry only the changed records ("list" or "map"); the rest stays as stored.
+        $patch = $envelope && in_array($body['patch'] ?? null, ['list', 'map'], true) ? $body['patch'] : null;
+        $front = $patch && is_array($body['front'] ?? null) ? $body['front'] : [];
+        $order = $patch && is_array($body['order'] ?? null) ? $body['order'] : [];
+        unset($body, $raw);
         $before = null;
         $stored = null;
-        $merged = with_lock('state-' . $r1, function () use ($r1, $value, $deleted, $replace, $scope, &$before, &$stored) {
+        $size = 0;
+        $merged = with_lock('state-' . $r1, function () use ($r1, $value, $deleted, $replace, $patch, $front, $order, $scope, &$before, &$stored, &$size) {
             $siteIds = state_site_ids();
             $before = state_read($r1);
-            $merged = state_merge($r1, $before, $value, $deleted, $replace, $scope, $siteIds);
-            write_raw('state/' . $r1 . '.json', json_encode($merged, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+            $merged = $patch ? state_patch($r1, $before, $value, $deleted, $patch, $front, $order, $scope, $siteIds) : state_merge($r1, $before, $value, $deleted, $replace, $scope, $siteIds);
+            $json = json_encode($merged, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $size = strlen((string) $json);
+            write_raw('state/' . $r1 . '.json', $json);
+            unset($json);
             $stored = $merged;
             return state_filter($r1, $merged, $scope, $r1 === STATE_WEBSITES_KEY ? state_site_ids() : $siteIds);
         });
@@ -255,7 +382,8 @@ function state_route(string $r1, string $method): void
             log_state_save($r1, $before, $stored, $me);
         }
         // Only send the merged copy back when it differs from what the browser sent (saves bandwidth on big collections).
-        json_out(['success' => true] + ($merged === $value ? [] : ['value' => $merged]));
+        // Small collections come back merged (they include changes saved meanwhile by others); big ones stay where they are.
+        json_out(['success' => true] + ($merged === $value || ($patch && $size > 2 * 1024 * 1024) ? [] : ['value' => $merged]));
     }
     if ($method === 'DELETE') {
         require_full_admin();
