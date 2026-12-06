@@ -19,7 +19,22 @@ export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn;
 }
 
-export async function api<T = any>(path: string, options: { method?: string; body?: any; raw?: string; silent401?: boolean } = {}): Promise<T> {
+/** Called for network failures, HTTP 5xx and 409 conflicts (not 4xx validation errors). Used by the error reporter. */
+export type ApiFailureHook = (info: { path: string; method: string; status: number; code: string; message: string }) => void;
+let onFailure: ApiFailureHook | null = null;
+export function setApiFailureHook(fn: ApiFailureHook | null) {
+  onFailure = fn;
+}
+const notifyFailure = (path: string, method: string, err: ApiError) => {
+  if (!onFailure || (err.status !== 0 && err.status !== 409 && err.status < 500)) return;
+  try {
+    onFailure({ path, method, status: err.status, code: err.code, message: err.message });
+  } catch {
+    /* never let reporting break a request */
+  }
+};
+
+export async function api<T = any>(path: string, options: { method?: string; body?: any; raw?: string; silent401?: boolean; noReport?: boolean } = {}): Promise<T> {
   const method = options.method || (options.body !== undefined || options.raw !== undefined ? 'POST' : 'GET');
   const init: RequestInit = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
   if (method !== 'GET') {
@@ -30,7 +45,9 @@ export async function api<T = any>(path: string, options: { method?: string; bod
   try {
     res = await fetch(API_BASE + path.replace(/^\//, ''), init);
   } catch {
-    throw new ApiError(0, 'NETWORK', 'Could not reach the Sitelift server. Check your internet connection and try again.', null);
+    const err = new ApiError(0, 'NETWORK', 'Could not reach the Sitelift server. Check your internet connection and try again.', null);
+    if (!options.noReport) notifyFailure(path, method, err);
+    throw err;
   }
   let data: any = null;
   const text = await res.text();
@@ -41,7 +58,9 @@ export async function api<T = any>(path: string, options: { method?: string; bod
   }
   if (!res.ok) {
     if (res.status === 401 && !options.silent401 && onUnauthorized) onUnauthorized();
-    throw new ApiError(res.status, data?.error || 'HTTP_' + res.status, data?.message || `Server error (HTTP ${res.status}).`, data);
+    const err = new ApiError(res.status, data?.error || 'HTTP_' + res.status, data?.message || `Server error (HTTP ${res.status}).`, data);
+    if (!options.noReport) notifyFailure(path, method, err);
+    throw err;
   }
   return data as T;
 }

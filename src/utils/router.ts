@@ -80,6 +80,11 @@ export function getCurrentRoute(): { tab: AppTab; siteId?: string } {
     if (slug && SLUG_TO_TAB[slug]) {
       return { tab: SLUG_TO_TAB[slug], siteId };
     }
+    // Sub-routes such as `#/users/activity` open the parent screen; the screen reads the rest itself.
+    const head = slug.split('/')[0];
+    if (head && head !== slug && SLUG_TO_TAB[head]) {
+      return { tab: SLUG_TO_TAB[head], siteId };
+    }
   }
 
   // 2. Try URL Search Params (e.g. `?tab=declining-pages&site=site-acme`)
