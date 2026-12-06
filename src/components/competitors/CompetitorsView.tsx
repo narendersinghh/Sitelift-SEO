@@ -5,7 +5,8 @@ import type { CmpOverview, CmpRunState } from '../../types/competitors';
 import { competitorsApi } from '../../services/competitorsApi';
 import { errorMessage } from '../../services/api';
 import { CapsuleTabs } from '../ui/CapsuleTabs';
-import { Card, Notice, Pill, Spinner, btnGhost, btnPrimary, colorFor, when } from './ui';
+import { Card, Notice, Pill, Spinner, WeightsBadge, btnGhost, btnPrimary, colorFor, when } from './ui';
+import { IdeasTab } from './IdeasTab';
 import { OverviewTab } from './OverviewTab';
 import { KeywordsTab } from './KeywordsTab';
 import { GapsTab } from './GapsTab';
@@ -15,7 +16,7 @@ import { ProfilesTab } from './ProfilesTab';
 import { SetupTab } from './SetupTab';
 import { MethodTab } from './MethodTab';
 
-export type TabId = 'overview' | 'keywords' | 'gaps' | 'h2h' | 'features' | 'profiles' | 'setup' | 'method';
+export type TabId = 'overview' | 'keywords' | 'gaps' | 'h2h' | 'features' | 'ideas' | 'profiles' | 'setup' | 'method';
 
 /** What every tab receives. */
 export interface TabProps {
@@ -126,6 +127,7 @@ export const CompetitorsView: React.FC<{ website: Website }> = ({ website }: { w
   }
 
   const st = data.state;
+  const ext = data.scope === 'external';
   const a = data.analysis;
   const running = st.status === 'running';
   const pct = st.total ? Math.round(((st.pos || 0) / st.total) * 100) : 0;
@@ -150,6 +152,7 @@ export const CompetitorsView: React.FC<{ website: Website }> = ({ website }: { w
     { id: 'gaps' as const, label: 'Gaps', count: a ? a.gapCount : undefined },
     { id: 'h2h' as const, label: 'Head to head' },
     { id: 'features' as const, label: 'SERP features' },
+    { id: 'ideas' as const, label: 'Keyword ideas' },
     { id: 'profiles' as const, label: 'Profiles' },
     { id: 'setup' as const, label: 'Setup and run' },
     { id: 'method' as const, label: 'Method and settings' }
@@ -167,6 +170,11 @@ export const CompetitorsView: React.FC<{ website: Website }> = ({ website }: { w
             {data.siteDomain}
             {a ? <> · last run {when(a.run.finishedAt || a.run.startedAt)} · {a.run.market.country.toUpperCase()}, {a.run.market.language}, {a.run.market.device} · {a.run.providerLabel}</> : ' · no run yet'}
           </p>
+          <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-xs text-slate-500">
+            {ext && <Pill tone="yellow" title="Any website: no Search Console, no tracked keywords, no schedule">Research website</Pill>}
+            <span>Weights:</span>
+            <WeightsBadge w={a?.run.weights || data.weights} />
+          </div>
         </div>
       </div>
 
@@ -201,13 +209,14 @@ export const CompetitorsView: React.FC<{ website: Website }> = ({ website }: { w
           <div className="mt-3 h-2 bg-slate-100 rounded-full overflow-hidden" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Run progress">
             <div className="h-full bg-[#101ec5] transition-all" style={{ width: `${pct}%` }} />
           </div>
-          <div className="text-[11px] text-slate-500 mt-2 flex flex-wrap gap-x-4 gap-y-1">
+          <div className="text-xs text-slate-500 mt-2 flex flex-wrap gap-x-4 gap-y-1">
             <span>{st.fetched || 0} searched live</span>
             <span>{st.cached || 0} from the 7-day cache</span>
             <span>{st.failed || 0} failed</span>
             <span>{st.credits || 0} credits used{st.estimate ? ` of about ${st.estimate.credits}` : ''}</span>
           </div>
-          {running && <div className="text-[11px] text-slate-500 mt-1">{data.canRun ? 'Work runs in batches of about 40 seconds while this screen is open. If you leave, the hourly server scheduler continues it.' : 'Another user started this run. Progress updates every few seconds.'}</div>}
+          {running && st.phase === 'volumes' && <div className="text-xs text-slate-600 mt-1">Looking up search volumes first ({st.volumesPending ?? 'n/a'} left). No SERP credits are used in this step.</div>}
+          {running && <div className="text-xs text-slate-500 mt-1">{!data.canRun ? 'Another user started this run. Progress updates every few seconds.' : ext ? 'Work runs in batches of about 40 seconds while this screen is open. Research websites do not use the scheduler: if you leave, the run waits and continues when this page is opened again.' : 'Work runs in batches of about 40 seconds while this screen is open. If you leave, the hourly server scheduler continues it.'}</div>}
           {st.message && <Notice tone={st.status === 'failed' ? 'error' : 'info'} className="mt-2">{st.message}</Notice>}
           {driver.stepError && <Notice tone="error" className="mt-2">Last batch failed: {driver.stepError}{driver.paused ? ' Paused after 3 tries.' : ' Retrying.'}</Notice>}
         </div>
@@ -228,6 +237,7 @@ export const CompetitorsView: React.FC<{ website: Website }> = ({ website }: { w
         {tab === 'gaps' && <GapsTab {...props} />}
         {tab === 'h2h' && <HeadToHeadTab {...props} />}
         {tab === 'features' && <FeaturesTab {...props} />}
+        {tab === 'ideas' && <IdeasTab {...props} />}
         {tab === 'profiles' && <ProfilesTab {...props} />}
         {tab === 'setup' && <SetupTab {...props} />}
         {tab === 'method' && <MethodTab {...props} />}

@@ -15,9 +15,14 @@ export const FEATURE_LABELS: Record<string, string> = {
 };
 
 /** Method note shown with every share-of-voice figure (reports and screen). */
-export const methodNote = (d: { sampleSize: number; keywordsCounted: number; provider: string; market: { country: string; device: string }; depth: number; ctrSource: string; aioFactor: number }) =>
+const weightPhrase = (w?: { mode?: string; label?: string } | null) =>
+  !w || !w.mode || w.mode === 'gsc' ? 'weighted by Search Console impressions and a click-through curve'
+    : w.mode === 'volume' ? `weighted by monthly search volume (${w.label || 'third party'}) and a click-through curve`
+      : 'counted equally (no impressions or search volumes were available) and weighted by a click-through curve';
+
+export const methodNote = (d: { sampleSize: number; keywordsCounted: number; provider: string; market: { country: string; device: string }; depth: number; ctrSource: string; aioFactor: number; weights?: { mode?: string; label?: string } | null }) =>
   `Share of voice is relative visibility in a sample of ${d.keywordsCounted} keywords (of ${d.sampleSize} sampled), not traffic. ` +
-  `Each keyword's live Google top ${Math.min(d.depth, 20)} (${d.provider}, ${d.market.country.toUpperCase()}, ${d.market.device}) is weighted by Search Console impressions and a click-through curve ` +
+  `Each keyword's live Google top ${Math.min(d.depth, 20)} (${d.provider}, ${d.market.country.toUpperCase()}, ${d.market.device}) is ${weightPhrase(d.weights)} ` +
   `(${d.ctrSource === 'calibrated' ? 'calibrated from this site\'s Search Console data' : d.ctrSource === 'custom' ? 'custom curve' : 'default industry curve'}); ` +
   `results with an AI Overview count ${Math.round(d.aioFactor * 100)}%. Gaps and overlap cover the sampled keywords only. A SERP is one location and device at one moment.`;
 
@@ -47,7 +52,7 @@ export async function getCompetitorsReportData(websiteId: string): Promise<Compe
     ctrSource: r.ctrSource,
     aioFactor: r.aioFactor,
     aioCount: r.aioCount,
-    shareOfVoice: (r.domains || []).map((d: any) => ({ domain: d.domain, label: d.label || '', isSite: !!d.isSite, sov: d.sov, change: d.sovDelta, top3: d.top3, top10: d.top10, avgPosition: d.avgPos })),
+    shareOfVoice: (r.domains || []).map((d: any) => ({ domain: d.domain, label: d.label || '', isSite: !!d.isSite, sov: d.sov, change: d.sovDelta, top3: d.top3, top10: d.top10, avgPosition: d.avgPos, dr: typeof d.dr === 'number' ? d.dr : null })),
     topGaps: (r.topGaps || []).map((g: any) => ({ keyword: g.keyword, competitor: g.competitor, competitorPosition: g.competitorPos, sitePosition: g.sitePos, competitorsInTop10: g.competitorsInTop10, weight: g.weight })),
     gapCount: r.gapCount || 0,
     topWins: (r.topWins || []).map((w: any) => ({ keyword: w.keyword, sitePosition: w.sitePos, competitor: w.competitor, competitorPosition: w.competitorPos, weight: w.weight })),
@@ -55,6 +60,8 @@ export async function getCompetitorsReportData(websiteId: string): Promise<Compe
       features: Object.entries(counts).map(([feature, n]) => ({ feature, label: FEATURE_LABELS[feature] || feature, keywords: n, share: n / total })),
       snippetOwners: r.features?.snippetOwners || []
     },
-    methodNote: methodNote({ sampleSize: r.sampleSize, keywordsCounted: r.keywordsCounted, provider: r.provider, market: r.market, depth: r.depth, ctrSource: r.ctrSource, aioFactor: r.aioFactor })
+    methodNote: methodNote({ sampleSize: r.sampleSize, keywordsCounted: r.keywordsCounted, provider: r.provider, market: r.market, depth: r.depth, ctrSource: r.ctrSource, aioFactor: r.aioFactor, weights: r.weights }),
+    scope: r.scope === 'external' ? 'external' : 'project',
+    ...(r.weights?.label ? { weightLabel: String(r.weights.label), weightMode: r.weights.mode } : {})
   };
 }

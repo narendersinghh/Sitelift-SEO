@@ -65,16 +65,16 @@ export const TrendChart: React.FC<{ xLabels: string[]; series: LineSeries[]; hei
         {ticks.map((t, i) => (
           <g key={i}>
             <line x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} stroke="#e2e8f0" strokeWidth={1} />
-            <text x={pad.l - 6} y={y(t) + 3} textAnchor="end" fontSize="11" fill="#64748b">{fmt(t * 100, ticks[1] < 0.01 ? 1 : 0)}%</text>
+            <text x={pad.l - 6} y={y(t) + 3} textAnchor="end" fontSize="12" fill="#64748b">{fmt(t * 100, ticks[1] < 0.01 ? 1 : 0)}%</text>
           </g>
         ))}
         {xLabels.map((l, i) => shownLabels.has(i) && (
-          <text key={i} x={x(i)} y={H - 8} textAnchor={n > 1 && i === 0 ? 'start' : n > 1 && i === n - 1 ? 'end' : 'middle'} fontSize="11" fill="#64748b">{l}</text>
+          <text key={i} x={x(i)} y={H - 8} textAnchor={n > 1 && i === 0 ? 'start' : n > 1 && i === n - 1 ? 'end' : 'middle'} fontSize="12" fill="#64748b">{l}</text>
         ))}
         {notes.map((note, i) => note && (
           <g key={'n' + i}>
             <line x1={x(i)} x2={x(i)} y1={pad.t} y2={H - pad.b} stroke="#94a3b8" strokeDasharray="3 3" />
-            <text x={x(i) + 3} y={pad.t + 9} fontSize="9" fill="#64748b">!</text>
+            <text x={x(i) + 3} y={pad.t + 9} fontSize="11" fill="#64748b">!</text>
           </g>
         ))}
         {series.map(s => {
@@ -90,7 +90,7 @@ export const TrendChart: React.FC<{ xLabels: string[]; series: LineSeries[]; hei
         {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={pad.t} y2={H - pad.b} stroke="#0f172a" strokeOpacity={0.25} />}
       </svg>
       {hover !== null && (
-        <div className="pointer-events-none absolute top-2 z-10 bg-white border border-slate-200 shadow-lg rounded-xl p-2.5 text-[11px] min-w-[170px]" style={{ left: Math.max(0, Math.min(x(hover) + 10, W - 180)) }}>
+        <div className="pointer-events-none absolute top-2 z-10 bg-white border border-slate-200 shadow-lg rounded-xl p-2.5 text-xs min-w-[170px]" style={{ left: Math.max(0, Math.min(x(hover) + 10, W - 180)) }}>
           <div className="font-bold text-slate-900 mb-1">{xLabels[hover]}</div>
           {series
             .map(s => ({ s, v: s.values[hover] }))
@@ -105,7 +105,7 @@ export const TrendChart: React.FC<{ xLabels: string[]; series: LineSeries[]; hei
           {notes[hover] && <div className="text-amber-700 mt-1 max-w-[220px]">{notes[hover]}</div>}
         </div>
       )}
-      <ul className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-[11px] text-slate-700" aria-label="Legend">
+      <ul className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-xs text-slate-700" aria-label="Legend">
         {series.map(s => (
           <li key={s.id} className="inline-flex items-center gap-1.5">
             <span className="w-3 h-0.5 rounded" style={{ background: s.color, height: 3 }} />
@@ -138,10 +138,10 @@ export const CurveChart: React.FC<{ curves: { id: string; label: string; color: 
         {ticks.map((t, i, all) => (
           <g key={i}>
             <line x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} stroke="#e2e8f0" />
-            <text x={pad.l - 6} y={y(t) + 3} textAnchor="end" fontSize="11" fill="#64748b">{fmt(t * 100, all[1] < 0.01 ? 1 : 0)}%</text>
+            <text x={pad.l - 6} y={y(t) + 3} textAnchor="end" fontSize="12" fill="#64748b">{fmt(t * 100, all[1] < 0.01 ? 1 : 0)}%</text>
           </g>
         ))}
-        {Array.from({ length: 20 }, (_, i) => ((i % 2 === 0 && i !== 18) || i === 19) && <text key={i} x={x(i)} y={H - 8} textAnchor="middle" fontSize="11" fill="#64748b">{i + 1}</text>)}
+        {Array.from({ length: 20 }, (_, i) => ((i % 2 === 0 && i !== 18) || i === 19) && <text key={i} x={x(i)} y={H - 8} textAnchor="middle" fontSize="12" fill="#64748b">{i + 1}</text>)}
         {curves.map(c => (
           <path key={c.id} d={c.values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(' ')} fill="none" stroke={c.color} strokeWidth={2} strokeDasharray={c.dashed ? '5 4' : undefined} />
         ))}
@@ -149,7 +149,7 @@ export const CurveChart: React.FC<{ curves: { id: string; label: string; color: 
         {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={pad.t} y2={H - pad.b} stroke="#0f172a" strokeOpacity={0.25} />}
       </svg>
       {hover !== null && (
-        <div className="pointer-events-none absolute top-2 z-10 bg-white border border-slate-200 shadow-lg rounded-xl p-2.5 text-[11px] min-w-[160px]" style={{ left: Math.max(0, Math.min(x(hover) + 10, W - 170)) }}>
+        <div className="pointer-events-none absolute top-2 z-10 bg-white border border-slate-200 shadow-lg rounded-xl p-2.5 text-xs min-w-[160px]" style={{ left: Math.max(0, Math.min(x(hover) + 10, W - 170)) }}>
           <div className="font-bold text-slate-900 mb-1">Position {hover + 1}</div>
           {curves.map(c => (
             <div key={c.id} className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ background: c.color }} /><span className="text-slate-700">{c.label}</span><span className="ml-auto pl-2 font-mono font-bold">{fmt(c.values[hover] * 100, 2)}%</span></div>
@@ -157,7 +157,7 @@ export const CurveChart: React.FC<{ curves: { id: string; label: string; color: 
           {points && <div className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ background: points.color }} /><span className="text-slate-700">{points.label}</span><span className="ml-auto pl-2 font-mono font-bold">{points.values[hover] === null ? 'n/a' : fmt((points.values[hover] as number) * 100, 2) + '%'}</span></div>}
         </div>
       )}
-      <ul className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-[11px] text-slate-700" aria-label="Legend">
+      <ul className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-xs text-slate-700" aria-label="Legend">
         {curves.map(c => <li key={c.id} className="inline-flex items-center gap-1.5"><span className="w-3 rounded" style={{ background: c.color, height: 3 }} />{c.label}</li>)}
         {points && <li className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: points.color }} />{points.label}</li>}
       </ul>

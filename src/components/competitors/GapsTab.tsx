@@ -7,7 +7,7 @@ import { PageCompareModal } from './PageCompareModal';
 import { SerpModal } from './SerpModal';
 import { AiSummaryBox } from './AiSummaryBox';
 import { summariseGaps } from './ai';
-import { Card, FEATURE_LABEL, FEATURE_SHORT, MoreButton, PosCell, SortTh, SourceBadge, btnGhost, downloadCsv, input, num, tdc, thc, usePaged, useSort } from './ui';
+import { Card, FEATURE_LABEL, FEATURE_SHORT, MoreButton, PosCell, SortTh, SourceBadge, btnGhost, downloadCsv, input, num, tdc, thc, usePaged, useSort, WeightsBadge, weightMark, weightTitle } from './ui';
 
 export const GapsTab: React.FC<TabProps> = (props: TabProps) => {
   const { data, color, website } = props;
@@ -42,7 +42,7 @@ export const GapsTab: React.FC<TabProps> = (props: TabProps) => {
         badge={<SourceBadge tag="third_party" detail={a.run.providerLabel} />}
         actions={<button type="button" className={btnGhost} onClick={exportCsv} disabled={!sorted.length}><Download className="w-3.5 h-3.5" />CSV</button>}
       >
-        <p className="text-xs text-slate-500 mb-3">Keywords where a competitor ranks in the top 10 and you are not in the top 20. "Opportunity" is the keyword weight times the click-through share of the best competitor position <SourceBadge tag="estimated" />, so it ranks gaps by the clicks at stake in this sample.</p>
+        <p className="text-xs text-slate-500 mb-3">Keywords where a competitor ranks in the top 10 and you are not in the top 20. "Opportunity" is the keyword weight times the click-through share of the best competitor position <SourceBadge tag="estimated" />, so it ranks gaps by the clicks at stake in this sample. Weights: <WeightsBadge w={a.run.weights} /></p>
         {comps.length === 0 ? <p className="text-xs text-slate-500">Confirm competitors in Setup and run to see gaps.</p> : (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mb-3">
@@ -60,14 +60,14 @@ export const GapsTab: React.FC<TabProps> = (props: TabProps) => {
                 <option value={3}>3+ competitors in the top 10</option>
               </select>
             </div>
-            <div className="text-[11px] text-slate-500 mb-2">{rows.length} of {a.gapCount} gaps{a.gapCount > a.gaps.length ? ` (the ${a.gaps.length} largest are listed)` : ''}.</div>
+            <div className="text-xs text-slate-500 mb-2">{rows.length} of {a.gapCount} gaps{a.gapCount > a.gaps.length ? ` (the ${a.gaps.length} largest are listed)` : ''}.</div>
             <div className="overflow-x-auto -mx-4 sm:-mx-5 border-t border-slate-200">
               <table className="w-full text-xs min-w-[760px]">
                 <thead className="bg-slate-50 border-b border-slate-200">
                   <tr>
                     <SortTh k="keyword" sort={sort} onSort={toggle} firstDir="asc">Keyword</SortTh>
                     <SortTh k="score" sort={sort} onSort={toggle}>Opportunity</SortTh>
-                    <SortTh k="weight" sort={sort} onSort={toggle} right>Weight</SortTh>
+                    <SortTh k="weight" sort={sort} onSort={toggle} right title={a.run.weights?.label}>Weight</SortTh>
                     <SortTh k="best" sort={sort} onSort={toggle} firstDir="asc">Competitors in top 10</SortTh>
                     <th className={`${thc} text-right`}>You</th>
                     <th className={thc}>Features</th>
@@ -84,7 +84,7 @@ export const GapsTab: React.FC<TabProps> = (props: TabProps) => {
                           <div className="h-1.5 flex-1 bg-slate-100 rounded-full overflow-hidden"><div className="h-full bg-[#101ec5] rounded-full" style={{ width: `${Math.max(2, (g.score / maxScore) * 100)}%` }} /></div>
                         </div>
                       </td>
-                      <td className={`${tdc} text-right font-mono`}>{num(g.weight)}{g.weightSource === 'imputed' && <span className="text-slate-400">*</span>}</td>
+                      <td className={`${tdc} text-right font-mono`} title={weightTitle(g.weightSource, a.run.weights?.label)}>{num(g.weight)}<span className="text-slate-400">{weightMark(g.weightSource)}</span></td>
                       <td className={tdc}>
                         <div className="flex flex-wrap gap-x-2 gap-y-1">
                           {g.competitors.map(c => (
@@ -97,7 +97,7 @@ export const GapsTab: React.FC<TabProps> = (props: TabProps) => {
                         </div>
                       </td>
                       <td className={`${tdc} text-right`}><PosCell p={g.sitePos} checkedTo={g.sitePos === null ? g.checkedTo : undefined} /></td>
-                      <td className={tdc}><div className="flex flex-wrap gap-1">{g.features.filter(f => f !== 'people_also_ask').map(f => <span key={f} title={FEATURE_LABEL[f] || f} className="text-[9px] font-bold px-1 rounded border bg-slate-50 border-slate-200 text-slate-600">{FEATURE_SHORT[f] || f}</span>)}</div></td>
+                      <td className={tdc}><div className="flex flex-wrap gap-1">{g.features.filter(f => f !== 'people_also_ask').map(f => <span key={f} title={FEATURE_LABEL[f] || f} className="text-[11px] font-bold px-1 rounded border bg-slate-50 border-slate-200 text-slate-600">{FEATURE_SHORT[f] || f}</span>)}</div></td>
                       <td className={`${tdc} text-right`}>
                         {data.canRun && <button type="button" className={`${btnGhost} !px-2 !py-1 whitespace-nowrap`} onClick={() => setCompare({ keyword: g.keyword, competitor: g.competitors[0].domain, url: g.competitors[0].url })} title="Compare the competitor page with yours"><Columns2 className="w-3.5 h-3.5" /><span className="hidden lg:inline">Compare pages</span></button>}
                       </td>

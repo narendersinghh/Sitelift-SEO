@@ -23,10 +23,10 @@ export const MethodNote: React.FC<{ data: TabProps['data'] }> = ({ data }: { dat
   const a = data.analysis;
   if (!a) return null;
   return (
-    <div className="flex gap-2 text-[11px] text-slate-500 leading-relaxed">
+    <div className="flex gap-2 text-xs text-slate-500 leading-relaxed">
       <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
       <p>
-        {methodNote({ sampleSize: a.run.sampleSize, keywordsCounted: a.keywordsCounted, provider: a.run.providerLabel, market: a.run.market, depth: a.depth, ctrSource: a.ctrSource, aioFactor: a.aioFactor })}
+        {methodNote({ sampleSize: a.run.sampleSize, keywordsCounted: a.keywordsCounted, provider: a.run.providerLabel, market: a.run.market, depth: a.depth, ctrSource: a.ctrSource, aioFactor: a.aioFactor, weights: a.run.weights })}
         {!a.run.aioDetection && ' This provider does not report AI Overviews, so the AI Overview factor was not applied.'}
       </p>
     </div>
@@ -64,7 +64,7 @@ export const OverviewTab: React.FC<TabProps> = (props: TabProps) => {
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-4 gap-3">
         <Kpi label="Your share of voice" badge={<SourceBadge tag="estimated" />} value={pct(site.sov)} sub={prev ? `${pts(site.sovDelta)} since ${day(prev.date)}` : 'First run: no change yet'} />
         <Kpi label="Keywords in top 10" badge={<SourceBadge tag="third_party" detail={prov} />} value={`${site.top10} / ${a.keywordsCounted}`} sub={`${site.top3} in the top 3`} />
         <Kpi label="Keyword gaps" badge={<SourceBadge tag="third_party" detail={prov} />} value={num(a.gapCount)} sub="A competitor is top 10, you are not in the top 20" />
@@ -104,7 +104,7 @@ export const OverviewTab: React.FC<TabProps> = (props: TabProps) => {
                   <td className={`${tdc} text-right font-mono`}>{r.top3}</td>
                   <td className={`${tdc} text-right font-mono`}>{r.top10}</td>
                   <td className={`${tdc} text-right font-mono`}>{a.depth >= 20 ? r.top20 : 'n/a'}</td>
-                  <td className={`${tdc} text-right font-mono`}>{num(r.avgPos, 1)}<span className="text-slate-400 text-[10px]"> ({r.ranked})</span></td>
+                  <td className={`${tdc} text-right font-mono`}>{num(r.avgPos, 1)}<span className="text-slate-400 text-xs"> ({r.ranked})</span></td>
                   <td className={`${tdc} text-right font-mono`}>{r.snippets}</td>
                 </tr>
               ))}
@@ -117,10 +117,10 @@ export const OverviewTab: React.FC<TabProps> = (props: TabProps) => {
 
       <Card title="Share of voice over time" badge={<SourceBadge tag="estimated" />}>
         {hist.length < 2 ? (
-          <p className="text-xs text-slate-500">The trend appears after the second run. {data.settings.monthly ? 'The monthly refresh is on.' : 'Turn on the monthly refresh in Method and settings to build it automatically.'}</p>
+          <p className="text-xs text-slate-500">The trend appears after the second run. {data.scope === 'external' ? 'Research websites have no scheduled refresh: run again from Setup and run.' : data.settings.monthly ? 'The monthly refresh is on.' : 'Turn on the monthly refresh in Method and settings to build it automatically.'}</p>
         ) : null}
         {hist.length >= 1 && <TrendChart ariaLabel="Share of voice by run" xLabels={trend.x} series={trend.series} notes={trend.notes} />}
-        <p className="text-[11px] text-slate-500 mt-2">Every run is recalculated with the current curve, AI Overview factor and competitor set, so the points are comparable. A "!" marks a run whose sample or market changed.</p>
+        <p className="text-xs text-slate-500 mt-2">Every run is recalculated with the current curve, AI Overview factor and competitor set, so the points are comparable. A "!" marks a run whose sample or market changed.</p>
       </Card>
 
       <div className="grid lg:grid-cols-2 gap-4">

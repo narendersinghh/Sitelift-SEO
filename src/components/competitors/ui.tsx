@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronsUpDown, Loader2 } from 'lucide-react';
-import type { CmpSourceTag } from '../../types/competitors';
+import type { CmpSourceTag, CmpWeightSource, CmpWeights } from '../../types/competitors';
 import { fmt, signed } from '../ui/metrics';
 
 /* ------------------------------ Formatting ------------------------------ */
@@ -37,11 +37,35 @@ const TAGS: Record<CmpSourceTag, { label: string; cls: string; title: string }> 
 export const SourceBadge: React.FC<{ tag: CmpSourceTag; detail?: string; className?: string }> = ({ tag, detail, className = '' }: { tag: CmpSourceTag; detail?: string; className?: string }) => {
   const t = TAGS[tag];
   return (
-    <span title={detail ? `${t.title} ${detail}` : t.title} className={`inline-flex items-center whitespace-nowrap shrink-0 text-[9px] leading-4 px-1.5 rounded-full font-bold uppercase tracking-wide border ${t.cls} ${className}`}>
+    <span title={detail ? `${t.title} ${detail}` : t.title} className={`inline-flex items-center whitespace-nowrap shrink-0 text-[11px] leading-4 px-1.5 rounded-full font-bold uppercase tracking-wide border ${t.cls} ${className}`}>
       {t.label}
       {detail ? <span className="normal-case font-semibold tracking-normal ml-1 opacity-80">{detail}</span> : null}
     </span>
   );
+};
+
+/** How a keyword got its weight, for tooltips. */
+export const weightTitle = (ws: CmpWeightSource, label?: string) =>
+  ws === 'gsc' ? 'Search Console impressions'
+    : ws === 'imputed' ? 'No Search Console impressions: median weight of the sample'
+      : ws === 'volume' ? `Monthly search volume${label ? ` (${label})` : ''}`
+        : ws === 'volume_imputed' ? 'No search volume for this keyword: the lowest known volume of the sample'
+          : ws === 'volume_pending' ? 'Search volume not looked up yet'
+            : 'Equal weights';
+/** Marks weights that were filled in rather than read. */
+export const weightMark = (ws: CmpWeightSource) => (ws === 'imputed' || ws === 'volume_imputed' ? '*' : '');
+export const weightFootnote = (w?: CmpWeights | null) =>
+  w?.pending ? 'Search volumes are looked up when the run starts.'
+  : !w || w.mode === 'gsc' ? '* No Search Console impressions for this keyword: it gets the median weight of the sample.'
+    : w.mode === 'volume' ? '* No search volume for this keyword: it gets the lowest known volume of the sample.'
+      : 'Every keyword counts the same.';
+
+/** Where the keyword weights come from: search volume (third party), Search Console (measured) or none. */
+export const WeightsBadge: React.FC<{ w?: CmpWeights | null }> = ({ w }: { w?: CmpWeights | null }) => {
+  if (!w) return null;
+  if (w.mode === 'volume') return <SourceBadge tag="third_party" detail={`${w.label.replace(/^Third party:\s*/i, '')} volumes`} />;
+  if (w.mode === 'gsc') return <SourceBadge tag="measured" detail="Search Console impressions" />;
+  return <Pill title={w.reason || 'Every keyword counts the same.'}>Equal weights</Pill>;
 };
 
 /** Small neutral pill (counts, states). */
@@ -54,7 +78,7 @@ export const Pill: React.FC<{ children: React.ReactNode; tone?: 'slate' | 'blue'
     amber: 'bg-amber-50 text-amber-800 border-amber-200',
     yellow: 'bg-[#f5d708]/30 text-slate-900 border-[#f5d708]'
   }[tone];
-  return <span title={title} className={`inline-flex items-center whitespace-nowrap shrink-0 text-[10px] leading-4 px-1.5 rounded-full font-bold border ${c}`}>{children}</span>;
+  return <span title={title} className={`inline-flex items-center whitespace-nowrap shrink-0 text-[11px] leading-4 px-1.5 rounded-full font-bold border ${c}`}>{children}</span>;
 };
 
 /* ------------------------------ Layout ------------------------------ */
@@ -78,7 +102,7 @@ export const Card: React.FC<{ title?: React.ReactNode; badge?: React.ReactNode; 
 
 export const Kpi: React.FC<{ label: string; value: React.ReactNode; sub?: React.ReactNode; badge?: React.ReactNode }> = ({ label, value, sub, badge }: { label: string; value: React.ReactNode; sub?: React.ReactNode; badge?: React.ReactNode }) => (
   <div className="bg-white border border-slate-200 rounded-2xl shadow-xs p-4 min-w-0">
-    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wide">
+    <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-slate-500 uppercase tracking-wide">
       <span>{label}</span>
       {badge}
     </div>
@@ -107,7 +131,7 @@ export const btnPrimary = `${btn} bg-[#101ec5] border-[#101ec5] text-white hover
 export const btnGhost = `${btn} bg-white border-slate-300 text-slate-700 hover:bg-slate-50`;
 export const btnDark = `${btn} bg-slate-900 border-slate-900 text-white hover:bg-black`;
 export const input = 'w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-[#101ec5] focus:ring-1 focus:ring-[#101ec5] disabled:bg-slate-50 disabled:text-slate-500 disabled:cursor-not-allowed';
-export const label = 'block text-[11px] font-bold text-slate-600 mb-1';
+export const label = 'block text-xs font-bold text-slate-600 mb-1';
 
 export const Toggle: React.FC<{ checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; hint?: string }> = ({ checked, onChange, label: text, disabled, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; hint?: string }) => (
   <label className={`flex items-start gap-2.5 text-xs ${disabled ? 'opacity-60' : 'cursor-pointer'}`}>
@@ -158,7 +182,7 @@ export function useSort<T>(rows: T[], get: (row: T, key: string) => number | str
   return { sorted, sort, toggle };
 }
 
-export const thc = 'px-2.5 py-2 text-[10px] uppercase font-bold text-slate-500 tracking-wider whitespace-nowrap';
+export const thc = 'px-2.5 py-2 text-xs uppercase font-bold text-slate-500 tracking-wider whitespace-nowrap';
 export const tdc = 'px-2.5 py-2 align-middle';
 
 export const SortTh: React.FC<{ k: string; sort: { key: string; dir: SortDir }; onSort: (k: string, d?: SortDir) => void; children: React.ReactNode; right?: boolean; firstDir?: SortDir; title?: string; className?: string }> = ({ k, sort, onSort, children, right, firstDir = 'desc', title, className = '' }: { k: string; sort: { key: string; dir: SortDir }; onSort: (k: string, d?: SortDir) => void; children: React.ReactNode; right?: boolean; firstDir?: SortDir; title?: string; className?: string }) => {

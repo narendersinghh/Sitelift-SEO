@@ -28,7 +28,7 @@ export const FeaturesTab: React.FC<TabProps> = (props: TabProps) => {
               ))}
             </ul>
           )}
-          <p className="text-[11px] text-slate-500 mt-3">Share of the {a.keywordsCounted} sampled keywords whose result page shows the feature.</p>
+          <p className="text-xs text-slate-500 mt-3">Share of the {a.keywordsCounted} sampled keywords whose result page shows the feature.</p>
         </Card>
         <Card title="Who owns the featured snippets" badge={<SourceBadge tag="third_party" detail={prov} />}>
           {fsTotal === 0 ? <p className="text-xs text-slate-500">No featured snippets in this sample.</p> : (

@@ -609,3 +609,67 @@ function domain_facts(string $host, array $opts = []): array
     domaininfo_cache_put('domaininfo', $key, $out);
     return ['cached' => false] + $out;
 }
+
+/* ---------------------------------- Tranco ---------------------------------- */
+
+/**
+ * Tranco list rank of a registrable domain (research-grade popularity list of the top 1 million sites, built
+ * from several sources so it is hard to manipulate). API: GET https://tranco-list.eu/api/ranks/domain/<domain>,
+ * documented as alpha, at most 1 query a second. Cached 30 days. Test-only base: SITELIFT_TEST_ENDPOINTS + /tranco/.
+ * Returns ['ok', 'rank' => ?int (latest; null = not in the top 1M), 'date', 'best', 'change' (latest minus oldest
+ * in the history: negative = rising), 'days', 'error', 'source' => 'Tranco', 'cached'].
+ */
+function tranco_rank(string $domain): array
+{
+    $domain = strtolower(trim($domain));
+    $out = ['ok' => false, 'rank' => null, 'date' => null, 'best' => null, 'change' => null, 'days' => 0, 'error' => null, 'source' => 'Tranco', 'cached' => false];
+    if (!preg_match('/^[a-z0-9.-]+\.[a-z0-9-]{2,}$/', $domain)) {
+        return ['error' => 'Not a domain name'] + $out;
+    }
+    $c = domaininfo_cache_get('tranco', $domain, WAYBACK_CACHE_DAYS);
+    if ($c) {
+        return ['cached' => true] + $c;
+    }
+    $test = getenv('SITELIFT_ALLOW_LOCAL_FETCH') === '1' ? (string) getenv('SITELIFT_TEST_ENDPOINTS') : '';
+    $base = $test !== '' ? rtrim($test, '/') . '/tranco/' : 'https://tranco-list.eu/api/ranks/domain/';
+    // One query a second across the install.
+    with_lock('tranco-pace', function () {
+        $f = domaininfo_cache_dir('tranco') . '/.pace';
+        $last = (float) @file_get_contents($f);
+        $wait = $last + 1.1 - microtime(true);
+        if ($wait > 0 && $wait < 3) {
+            usleep((int) ($wait * 1e6));
+        }
+        @file_put_contents($f, (string) microtime(true));
+    });
+    $r = domaininfo_get($base . rawurlencode($domain), ['Accept: application/json'], 10, 262144);
+    if ($r['error'] !== '' && $r['status'] !== 404) {
+        return ['error' => $r['status'] === 429 ? 'Tranco asked us to slow down, try again later' : 'Tranco did not answer (' . $r['error'] . ')'] + $out;
+    }
+    $j = json_decode($r['body'], true);
+    $res = tranco_summarise(is_array($j) ? $j : []);
+    domaininfo_cache_put('tranco', $domain, $res);
+    return $res;
+}
+
+/** Summary of a Tranco ranks answer {"domain", "ranks": [{"date", "rank"}]}. No ranks = not in the top 1 million. */
+function tranco_summarise(array $j): array
+{
+    $ranks = [];
+    foreach ((array) ($j['ranks'] ?? []) as $x) {
+        if (is_array($x) && isset($x['date'], $x['rank']) && is_numeric($x['rank']) && preg_match('/^\d{4}-\d{2}-\d{2}/', (string) $x['date'])) {
+            $ranks[substr((string) $x['date'], 0, 10)] = (int) $x['rank'];
+        }
+    }
+    ksort($ranks);
+    $out = ['ok' => true, 'rank' => null, 'date' => null, 'best' => null, 'change' => null, 'days' => count($ranks), 'error' => null, 'source' => 'Tranco', 'cached' => false];
+    if ($ranks) {
+        $dates = array_keys($ranks);
+        $last = end($dates);
+        $out['rank'] = $ranks[$last];
+        $out['date'] = $last;
+        $out['best'] = min($ranks);
+        $out['change'] = count($ranks) > 1 ? $ranks[$last] - $ranks[$dates[0]] : null;
+    }
+    return $out;
+}
