@@ -277,6 +277,46 @@ export const reportPalette = (design: ReportDesign, b: ReportBranding): ReportPa
 };
 
 /* ------------------------------------------------------------------ */
+/* Logo variants                                                       */
+/* ------------------------------------------------------------------ */
+export type SurfaceTone = 'light' | 'dark';
+/** Whether a background colour is light or dark (decides which logo variant sits on it). */
+export const surfaceTone = (hex: string): SurfaceTone => (isDarkHex(hex) ? 'dark' : 'light');
+
+/**
+ * Logo to draw on a light or dark background.
+ * - full, light: logoUrl only (a logo made for dark backgrounds is usually white and would vanish), '' = show the company name;
+ * - full, dark: logoDarkUrl, else logoUrl;
+ * - icon (small page headers): logoIconUrl, else the full logo for that background. On dark backgrounds a
+ *   dedicated icon is used only when it differs from the light logo; otherwise the dark logo is used.
+ * Unsafe URLs are ignored, so raw (unresolved) branding can be passed for previews.
+ */
+export const logoForBackground = (b: Partial<Pick<ReportBranding, 'logoUrl' | 'logoDarkUrl' | 'logoIconUrl'>>, bg: SurfaceTone, size: 'full' | 'icon' = 'full'): string => {
+  const light = safeLogoUrl(b.logoUrl);
+  const dark = safeLogoUrl(b.logoDarkUrl) || light;
+  const icon = safeLogoUrl(b.logoIconUrl);
+  if (size === 'icon') return bg === 'dark' ? (icon && icon !== light ? icon : dark) : icon || light;
+  return bg === 'dark' ? dark : light;
+};
+
+/** Colour behind the cover logo for a cover layout (kept in step with the cover CSS in reportHtml). */
+export const coverLogoSurface = (layout: ReportDesign['coverLayout'], p: ReportPalette): string => {
+  switch (layout) {
+    case 'band':
+    case 'split':
+      return p.primary;
+    case 'full-bleed':
+      return p.dark ? coverDarkStart(p) : p.primary;
+    case 'centered':
+      return mixHex(p.primarySoft, p.bg, 0.5);
+    default:
+      return p.bg;
+  }
+};
+/** Top-left colour of the full-bleed cover gradient on dark designs. */
+export const coverDarkStart = (p: ReportPalette) => mixHex(p.primary, p.bg, 0.45);
+
+/* ------------------------------------------------------------------ */
 /* Picker thumbnail                                                    */
 /* ------------------------------------------------------------------ */
 /** A small (160 x 110) SVG suggesting the cover and the cards of a design, for design pickers. */

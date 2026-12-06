@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
+import { Modal } from '../ui/Modal';
 
 /* ------------------------------------------------------------------ */
 /* Buttons                                                             */
@@ -149,12 +150,21 @@ export const DropdownMenu: React.FC<{
     const onDown = (e: MouseEvent | TouchEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
     };
+    // Escape closes the menu even before focus has moved into it.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setOpen(false);
+      btnRef.current?.focus();
+    };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('touchstart', onDown);
+    document.addEventListener('keydown', onKey);
     return () => {
       cancelAnimationFrame(raf);
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('touchstart', onDown);
+      document.removeEventListener('keydown', onKey);
     };
   }, [open]);
 
@@ -280,4 +290,78 @@ export const useMediaQuery = (query: string): boolean => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query]);
   return match;
+};
+
+/* ------------------------------------------------------------------ */
+/* Popover dismissal                                                   */
+/* ------------------------------------------------------------------ */
+/** While `open`, Escape and a pointer press outside `ref` call `onClose` (Escape also returns focus to `returnFocus`). */
+export const useDismiss = (
+  open: boolean,
+  ref: React.RefObject<HTMLElement | null>,
+  onClose: () => void,
+  returnFocus?: React.RefObject<HTMLElement | null>
+) => {
+  const cb = useRef(onClose);
+  cb.current = onClose;
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      cb.current();
+      returnFocus?.current?.focus();
+    };
+    const onDown = (e: MouseEvent | TouchEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node) && !returnFocus?.current?.contains(e.target as Node)) cb.current();
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('touchstart', onDown);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('touchstart', onDown);
+    };
+  }, [open, ref, returnFocus]);
+};
+
+/* ------------------------------------------------------------------ */
+/* Confirmation dialog                                                 */
+/* ------------------------------------------------------------------ */
+/** Small modal asking the user to confirm an action. Cancel has the initial focus. */
+export const ConfirmDialog: React.FC<{
+  title: string;
+  children: React.ReactNode;
+  confirmLabel: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  icon?: React.ElementType;
+  onConfirm: () => void;
+  onClose: () => void;
+}> = ({ title, children, confirmLabel, cancelLabel = 'Cancel', danger, icon: Icon = AlertCircle, onConfirm, onClose }) => {
+  const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  return (
+    <Modal onClose={onClose} labelledBy={`cd-${id}`} className="bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-md" bodyClassName="p-5 sm:p-6 space-y-4">
+      <div className="flex items-start gap-3 pr-8">
+        <span className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${danger ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-600'}`}>
+          <Icon className="w-5 h-5" aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <h2 id={`cd-${id}`} className="text-base font-bold text-slate-900">
+            {title}
+          </h2>
+          <div className="text-xs text-slate-600 mt-1 break-words">{children}</div>
+        </div>
+      </div>
+      <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+        <button type="button" onClick={onClose} className={btn('secondary')} data-autofocus>
+          {cancelLabel}
+        </button>
+        <button type="button" onClick={onConfirm} className={btn(danger ? 'danger' : 'primary')}>
+          {confirmLabel}
+        </button>
+      </div>
+    </Modal>
+  );
 };

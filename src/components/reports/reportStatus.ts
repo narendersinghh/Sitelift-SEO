@@ -1,11 +1,33 @@
-import { MonthlyReport } from '../../types';
-import { isCurrentReport, reportIdFor, withReportDefaults } from '../../services/reportGenerator';
-import { compact } from '../ui/metrics';
+import { MonthlyReport, ReportConfig, ReportPositiveOptions } from '../../types';
+import { isCurrentReport, normalizeReportConfig, reportIdFor } from '../../services/reportGenerator';
 import { BadgeTone } from './reportUi';
+
+/** Positive tone leaves out every kind of negative point unless the report says otherwise. */
+export const DEFAULT_POSITIVE: ReportPositiveOptions = { hideDeclines: true, hideNegativeChanges: true, hideNegativeHighlights: true };
+
+/**
+ * A report config with every default filled in. Builder-only fields (tone, positive options, edits, AI prompts)
+ * are kept even when normalizeReportConfig does not know them yet.
+ */
+export const fullConfig = (c?: Partial<ReportConfig> | null): ReportConfig => {
+  const src: Partial<ReportConfig> = c && typeof c === 'object' ? c : {};
+  const n = normalizeReportConfig(src);
+  const edits = src.edits && typeof src.edits === 'object' ? Object.fromEntries(Object.entries(src.edits).filter(([, v]) => typeof v === 'string')) : {};
+  return {
+    ...n,
+    tone: (n.tone ?? src.tone) === 'positive' ? 'positive' : 'standard',
+    positive: { ...DEFAULT_POSITIVE, ...(src.positive || {}), ...(n.positive || {}) },
+    edits: { ...edits, ...(n.edits || {}) },
+    aiPrompts: { ...(src.aiPrompts || {}), ...(n.aiPrompts || {}) }
+  };
+};
+
+/** A stored report with its config completed (older reports have no design, branding, exclusions, tone or PDF settings). */
+export const withConfigDefaults = (r: MonthlyReport): MonthlyReport => (isCurrentReport(r) ? { ...r, config: fullConfig(r.config) } : r);
 
 /** Newest month first; for the same month the most recently generated first. Configs get their defaults filled in. */
 export const sortReports = (list: MonthlyReport[]): MonthlyReport[] =>
-  list.map(withReportDefaults).sort((a, b) => b.month.localeCompare(a.month) || String(b.createdAt).localeCompare(String(a.createdAt)));
+  list.map(withConfigDefaults).sort((a, b) => b.month.localeCompare(a.month) || String(b.createdAt).localeCompare(String(a.createdAt)));
 
 /** A duplicated report (its id is not the month's own id). */
 export const isReportCopy = (r: MonthlyReport) => r.id !== reportIdFor(r.month, r.websiteId);
@@ -40,21 +62,4 @@ export const shortDate = (iso?: string) => {
   return d && !isNaN(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'n/a';
 };
 
-/** Headline figures for the list and toolbar, e.g. "220 clicks, 768 sessions" ("n/a" for missing figures). */
-export const headlineFigures = (r: MonthlyReport) => {
-  const k = r.snapshotData.kpis;
-  const v = (n: number | null) => (n === null ? 'n/a' : compact(n));
-  return `${v(k.clicks.cur)} clicks, ${v(k.sessions.cur)} sessions`;
-};
-
-/** Reports grouped by year, newest year first (input must be sorted). */
-export const groupByYear = (sorted: MonthlyReport[]): { year: string; reports: MonthlyReport[] }[] => {
-  const out: { year: string; reports: MonthlyReport[] }[] = [];
-  sorted.forEach(r => {
-    const year = r.month.slice(0, 4);
-    const last = out[out.length - 1];
-    if (last && last.year === year) last.reports.push(r);
-    else out.push({ year, reports: [r] });
-  });
-  return out;
-};
+export const toneLabel = (r: MonthlyReport) => (isCurrentReport(r) && r.config.tone === 'positive' ? 'Positive' : 'Standard');

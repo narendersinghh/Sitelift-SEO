@@ -11,7 +11,7 @@ Private SEO monitoring for your websites: Google Analytics 4 and Search Console 
 1. Run `npm ci && npm run build`.
 2. Upload the contents of `dist/` to the domain's document root.
 3. Open the site. The first visitor creates the administrator account.
-4. Connect Google in **Settings → Google**. A service account is recommended.
+4. Connect Google in **Settings → Google** with a service account or Google sign-in (OAuth). The page compares the two.
 
 Data is stored in `../../sitelift-data` relative to `api/`, which keeps it outside the web root. If that folder isn't writable, the app falls back to `storage/`, which `.htaccess` protects. You can override the location with the `SITELIFT_DATA_DIR` environment variable.
 

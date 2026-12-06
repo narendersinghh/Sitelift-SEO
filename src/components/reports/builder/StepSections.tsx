@@ -1,16 +1,17 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronUp, GripVertical, MessageSquare } from 'lucide-react';
-import { ReportSectionId } from '../../types';
-import { REPORT_SECTIONS, defaultReportTitle, normalizeReportConfig } from '../../services/reportGenerator';
-import { cleanTitle } from './reportShared';
-import { inputCls, labelCls } from './brandingControls';
-import { CustomizeSectionProps, rowChoices } from './customizeTypes';
+import { ChevronDown, ChevronUp, GripVertical, Loader2, MessageSquare, RefreshCw } from 'lucide-react';
+import { ReportSectionId } from '../../../types';
+import { REPORT_SECTIONS, normalizeReportConfig } from '../../../services/reportGenerator';
+import { inputCls, labelCls } from '../brandingControls';
+import { Callout, btn } from '../reportUi';
+import { ReportDraft } from './useReportDraft';
 
-const groupHead = 'text-[11px] font-bold uppercase tracking-wider text-slate-500';
+/** "Rows per table" choices, including a stored value that is not one of the presets. */
+const rowChoices = (current?: number) => [...new Set([5, 10, 15, 20, 25, ...(current ? [current] : [])])].sort((a, b) => a - b);
 
-/** Content tab: sections (on/off, order, commentary) first, then the cover text. */
-export const CustomizeContent: React.FC<CustomizeSectionProps & { preparedByFallback: string }> = ({ report, website, onChange, preparedByFallback }) => {
-  const cfg = report.config;
+/** Step 2: switch sections on and off, reorder them (drag or arrows), commentary per section, rows per table. */
+export const StepSections: React.FC<{ draft: ReportDraft }> = ({ draft }) => {
+  const cfg = draft.state.config;
   const [dragId, setDragId] = useState<ReportSectionId | null>(null);
   const [noteOpen, setNoteOpen] = useState<ReportSectionId | null>(null);
   const shownCount = cfg.sectionOrder.filter(id => cfg.sections[id]).length;
@@ -18,26 +19,24 @@ export const CustomizeContent: React.FC<CustomizeSectionProps & { preparedByFall
   const moveSection = (id: ReportSectionId, to: number) => {
     const order = cfg.sectionOrder.filter(x => x !== id);
     order.splice(Math.max(0, Math.min(order.length, to)), 0, id);
-    onChange({ sectionOrder: order });
+    draft.patch({ sectionOrder: order });
   };
   const resetSections = () => {
     const d = normalizeReportConfig(null);
-    onChange({ sections: d.sections, sectionOrder: d.sectionOrder });
+    draft.patch({ sections: d.sections, sectionOrder: d.sectionOrder });
   };
 
   return (
-    <div className="space-y-6">
-      <section aria-labelledby="rc-sections-h" className="space-y-2">
-        <div className="flex items-baseline justify-between gap-2">
-          <h3 id="rc-sections-h" className={groupHead}>
-            Sections
-          </h3>
+    <div className="space-y-5">
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <h3 className="text-xs font-bold text-slate-800">Sections</h3>
           <span className="text-[11px] text-slate-500 whitespace-nowrap">
             {shownCount} of {cfg.sectionOrder.length} shown
           </span>
         </div>
         <p className="text-[11px] text-slate-500">Untick to leave a section out. Drag or use the arrows to reorder. Commentary appears under the section heading.</p>
-        <ul className="border border-slate-200 rounded-xl divide-y divide-slate-100">
+        <ul className="border border-slate-200 rounded-xl divide-y divide-slate-100 bg-white" aria-label="Report sections">
           {cfg.sectionOrder.map((id, idx) => {
             const meta = REPORT_SECTIONS.find(s => s.id === id);
             const label = meta?.label || id;
@@ -60,7 +59,7 @@ export const CustomizeContent: React.FC<CustomizeSectionProps & { preparedByFall
                   setDragId(null);
                 }}
                 onDragEnd={() => setDragId(null)}
-                className={`bg-white first:rounded-t-xl last:rounded-b-xl ${dragId === id ? 'opacity-50' : ''}`}
+                className={`first:rounded-t-xl last:rounded-b-xl ${dragId === id ? 'opacity-50' : ''}`}
                 data-section={id}
               >
                 <div className="flex items-center gap-1.5 px-2 py-2 text-xs">
@@ -69,7 +68,7 @@ export const CustomizeContent: React.FC<CustomizeSectionProps & { preparedByFall
                     <input
                       type="checkbox"
                       checked={on}
-                      onChange={e => onChange({ sections: { ...cfg.sections, [id]: e.target.checked } })}
+                      onChange={e => draft.patch({ sections: { ...cfg.sections, [id]: e.target.checked } })}
                       className="w-4 h-4 rounded border-slate-300 accent-blue-600 shrink-0"
                     />
                     <span className="min-w-0">
@@ -112,7 +111,7 @@ export const CustomizeContent: React.FC<CustomizeSectionProps & { preparedByFall
                       className={inputCls}
                       rows={3}
                       value={note}
-                      onChange={e => onChange({ notes: { [id]: e.target.value } })}
+                      onChange={e => draft.setNote(id, e.target.value)}
                       placeholder={`Commentary for ${label}`}
                       maxLength={4000}
                       aria-label={`Commentary for ${label}`}
@@ -127,81 +126,35 @@ export const CustomizeContent: React.FC<CustomizeSectionProps & { preparedByFall
         <button type="button" onClick={resetSections} className="text-[11px] font-semibold text-blue-700 hover:underline">
           Reset sections to default
         </button>
-      </section>
+      </div>
 
-      <section aria-labelledby="rc-cover-h" className="space-y-3">
-        <h3 id="rc-cover-h" className={groupHead}>
-          Cover and introduction
-        </h3>
-        <div>
-          <label htmlFor="rc-title" className={labelCls}>
-            Report title
-          </label>
-          <input
-            id="rc-title"
-            className={inputCls}
-            value={cleanTitle(report.title)}
-            onChange={e => onChange({}, e.target.value)}
-            placeholder={defaultReportTitle(report.month)}
-            maxLength={160}
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="min-w-0">
-            <label htmlFor="rc-client" className={labelCls}>
-              Client name
-            </label>
-            <input
-              id="rc-client"
-              className={inputCls}
-              value={cfg.clientName || ''}
-              onChange={e => onChange({ clientName: e.target.value })}
-              placeholder={website.name}
-              maxLength={160}
-            />
-          </div>
-          <div className="min-w-0">
-            <label htmlFor="rc-prepared" className={labelCls}>
-              Prepared by
-            </label>
-            <input
-              id="rc-prepared"
-              className={inputCls}
-              value={cfg.preparedBy || ''}
-              onChange={e => onChange({ preparedBy: e.target.value })}
-              placeholder={preparedByFallback || 'Name'}
-              maxLength={160}
-            />
-          </div>
-        </div>
-        <div>
-          <label htmlFor="rc-intro" className={labelCls}>
-            Introduction
-          </label>
-          <textarea
-            id="rc-intro"
-            className={inputCls}
-            rows={3}
-            value={cfg.customIntro || ''}
-            onChange={e => onChange({ customIntro: e.target.value })}
-            placeholder="Leave empty for the standard introduction"
-            maxLength={2000}
-          />
-        </div>
-        <div>
-          <label htmlFor="rc-rows" className={labelCls}>
-            Rows per table
-          </label>
-          <select id="rc-rows" className={inputCls} value={cfg.topLimit} onChange={e => onChange({ topLimit: Number(e.target.value) })}>
-            {rowChoices(cfg.topLimit).map(n => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
-          <p className="text-[10px] text-slate-500 mt-1">Applies the next time you regenerate.</p>
-        </div>
-      </section>
+      <div className="space-y-1.5">
+        <label htmlFor="rb-rows" className={labelCls}>
+          Rows per table
+        </label>
+        <select id="rb-rows" className={inputCls} value={cfg.topLimit} onChange={e => draft.patch({ topLimit: Number(e.target.value) })}>
+          {rowChoices(cfg.topLimit).map(n => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+        {draft.rowsStale ? (
+          <Callout
+            tone="info"
+            actions={
+              <button type="button" className={btn('secondary', 'sm')} onClick={() => void draft.generate()} disabled={!!draft.busy}>
+                {draft.busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <RefreshCw className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />}
+                Refresh data now
+              </button>
+            }
+          >
+            The tables show {draft.state.snapshotTopLimit} rows until the data is refreshed.
+          </Callout>
+        ) : (
+          <p className="text-[11px] text-slate-500">Top pages, queries and keyword tables.</p>
+        )}
+      </div>
     </div>
   );
 };

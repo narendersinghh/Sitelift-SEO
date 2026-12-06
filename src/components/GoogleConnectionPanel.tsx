@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Copy, Check, ExternalLink, Upload, KeyRound, LogIn, ShieldCheck, AlertCircle, Loader2, RefreshCw, Trash2, ChevronDown, Search } from 'lucide-react';
+import { OAuthHealthNote } from './ui/OAuthHealthNote';
 import { googleApi, GoogleStatus, GoogleApiError, GooglePropertiesResult, startGoogleOAuthPopup } from '../services/google';
 import { isFullAdmin } from '../services/permissions';
 
@@ -221,7 +222,7 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
       <div className="p-5 sm:p-6 space-y-5">
         <div role="tablist" aria-label="Connection method" className="grid sm:grid-cols-2 gap-3">
           {[
-            { id: 'service_account' as const, icon: KeyRound, title: 'Service account', badge: 'Recommended', desc: 'Upload one key file. Never expires, works for every client site you share with it.' },
+            { id: 'service_account' as const, icon: KeyRound, title: 'Service account', badge: '', desc: 'Upload one key file. Never expires, works for every client site you share with it.' },
             { id: 'oauth' as const, icon: LogIn, title: 'Sign in with Google', badge: '', desc: 'Use your own Google login. Needs an OAuth client in Google Cloud.' }
           ].map(m => (
             <button
@@ -247,10 +248,10 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
           ))}
         </div>
 
-        <details className="group rounded-xl border border-slate-200 bg-slate-50/60">
+        <details open={!status?.connected} className="group rounded-xl border border-slate-200 bg-slate-50/60">
           <summary className="cursor-pointer select-none px-4 py-2.5 text-xs font-bold text-slate-700 flex items-center gap-2">
             <span className="text-[#101ec5] group-open:rotate-90 transition-transform">▸</span>
-            Which one should I choose? (simple comparison)
+            How the two methods differ: please check before you choose
           </summary>
           <div className="px-4 pb-4 overflow-x-auto">
             <table className="w-full text-xs text-left border-separate border-spacing-0">
@@ -267,8 +268,7 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
                   ['Which sites it sees', 'Only the sites where you add the robot\'s email as a user.', 'Every Search Console and GA4 property your Google account can already open.'],
                   ['Work per client site', 'Add one email to the site in Search Console and in GA4 (about a minute).', 'None, if your account already has access.'],
                   ['Does it stop working?', 'Never expires.', 'Stops every 7 days while your Google Cloud app is in "Testing". Never expires once the app is "In production" or "Internal".'],
-                  ['If a person leaves', 'Keeps working. It is not tied to anyone.', 'Stops if that person\'s Google account is removed or their access is taken away.'],
-                  ['Best for', 'Agencies with many client sites; set and forget.', 'Quick start when one account already has access to every site.']
+                  ['If a person leaves', 'Keeps working. It is not tied to anyone.', 'Stops if that person\'s Google account is removed or their access is taken away.']
                 ].map(([k, a, b]) => (
                   <tr key={k}>
                     <td className="py-2 pr-3 font-semibold text-slate-900 border-t border-slate-200">{k}</td>
@@ -480,6 +480,7 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
                   <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
                     <ShieldCheck className="w-4 h-4" /> Signed in as {o.email || 'Google account'}
                   </span>
+                  <OAuthHealthNote health={o} className="basis-full" />
                   {admin && (
                   <button type="button" disabled={busy} onClick={() => run(async () => update(await googleApi.disconnectOAuth(), 'Signed out of Google.'))} className="text-xs font-semibold text-rose-600">
                     Disconnect
