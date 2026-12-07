@@ -13,6 +13,9 @@ declare(strict_types=1);
 
 const AUDIT_LOST_SAMPLE = 500;      // historic URLs read from the Wayback Machine
 const AUDIT_LOST_CHECK = 200;       // of those, checked live at most
+const AUDIT_LOST_TIMEOUT = 45;      // seconds one Wayback CDX request may take (bounded by the step's time budget)
+const AUDIT_LOST_TRIES = 2;         // a full query, then a lighter one after a timeout or a 5xx answer
+const AUDIT_LOST_NOTE = 'Lost URLs check skipped:';
 const AUDIT_EXT_MAX_RUNNING = 2;    // audits of research websites running at the same time (workspace)
 const AUDIT_EXT_DAILY_PER_USER = 20; // audits of research websites one user may start per day (UTC)
 const AUDIT_EXT_STALE = 900;        // a running external audit untouched for 15 minutes no longer holds a slot
@@ -103,12 +106,29 @@ function audit_phase_history(array &$state, array $site, float $deadline): void
         return;
     }
     if (!isset($state['history']['todo'])) {
+        $h0 = (array) ($state['history'] ?? []);
+        $attempt = (int) ($h0['attempts'] ?? 0);
+        // archive.org is often slow. Each try gets a request step of its own (up to AUDIT_LOST_TIMEOUT s) rather
+        // than the few seconds left after the analysis, and never more than the step's own time budget.
+        $left = $deadline - microtime(true) - 3;
+        if ($left < 25 && (int) ($h0['waits'] ?? 0) < 2) {
+            $state['history'] = ['waits' => (int) ($h0['waits'] ?? 0) + 1] + $h0;
+            return; // same phase: audit_step ends this step and the next one starts with its full budget
+        }
         $hp = audit_url_parts((string) $state['home']);
         $authority = ($hp['host'] ?? '') . (($hp['port'] ?? null) !== null ? ':' . $hp['port'] : '');
-        $w = wayback_history_urls($authority, AUDIT_LOST_SAMPLE);
+        $w = wayback_history_urls($authority, AUDIT_LOST_SAMPLE, ['timeout' => (int) max(10, min(AUDIT_LOST_TIMEOUT, $left)), 'light' => $attempt > 0]);
         if (empty($w['ok'])) {
-            $state['history'] = ['skipped' => 'unavailable', 'error' => (string) ($w['error'] ?? 'Unavailable')];
-            $state['notes'][] = 'Lost URLs check skipped: ' . ($w['error'] ?? 'the Wayback Machine was unavailable.');
+            $attempt++;
+            if (!empty($w['retryable']) && $attempt < AUDIT_LOST_TRIES) {
+                // One more try in the next step, with a lighter query (fewer rows, so the archive answers sooner).
+                $state['history'] = ['attempts' => $attempt, 'lastError' => (string) ($w['detail'] ?? $w['error'] ?? '')];
+                $state['note'] = 'The Wayback Machine is slow to answer. Trying once more with a smaller query.';
+                return;
+            }
+            $why = (string) ($w['error'] ?? 'The Wayback Machine (web.archive.org) did not answer.');
+            $state['history'] = ['skipped' => 'unavailable', 'error' => $why, 'detail' => (string) ($w['detail'] ?? ''), 'attempts' => $attempt, 'retryable' => true];
+            $state['notes'][] = AUDIT_LOST_NOTE . ' ' . $why . ' This happens when archive.org is busy and does not affect the rest of the audit. You can retry this check on its own in the Domain tab.';
             $state['phase'] = 'domain';
             return;
         }
@@ -120,7 +140,7 @@ function audit_phase_history(array &$state, array $site, float $deadline): void
         $todo = [];
         $seen = [];
         foreach ((array) $w['urls'] as [$u, $ts]) {
-            $n = audit_url_norm((string) $u);
+            $n = audit_crawl_url((string) $u); // no tracking variants, nothing under Cloudflare's /cdn-cgi/
             if ($n === null || !audit_in_site($state, $n) || !audit_lost_is_page($n)) {
                 continue;
             }
@@ -181,6 +201,61 @@ function audit_phase_history(array &$state, array $site, float $deadline): void
     }
     unset($h);
     audit_write_file($dir . '/lost.json', $file + ['archived' => $state['history']['archived'] ?? 0, 'checked' => $state['history']['checked'] ?? 0]);
+}
+
+/**
+ * Retry only the Lost URLs check of the latest finished audit (after the Wayback Machine did not answer).
+ * Works in steps like the audit itself: each call runs for up to $budget seconds and answers done=false
+ * while archived URLs are still being checked. When it is done, the issues, score and summary of that
+ * audit are rebuilt (audit_phase_finalize keeps the run's finish time). Errors end the request (json_error).
+ */
+function audit_lost_retry(array $site, float $budget): array
+{
+    $siteId = (string) $site['id'];
+    $fp = @fopen(data_dir() . '/.lock-audit-step-' . preg_replace('/[^a-z0-9_-]/i', '', $siteId), 'c');
+    if (!$fp || !flock($fp, LOCK_EX | LOCK_NB)) {
+        if ($fp) {
+            fclose($fp);
+        }
+        return ['busy' => true, 'done' => false];
+    }
+    ignore_user_abort(true);
+    @set_time_limit((int) $budget + 120);
+    try {
+        $state = audit_current($siteId);
+        if (!$state || $state['status'] !== 'done') {
+            json_error(409, 'NOT_AVAILABLE', 'The Lost URLs check can be retried on the latest finished audit, while no other audit is running.');
+        }
+        $h = (array) ($state['history'] ?? []);
+        $inProgress = !empty($h['retried']) && !isset($h['skipped']) && !isset($h['found']);
+        if (!$inProgress && ($h['skipped'] ?? null) !== 'unavailable') {
+            json_error(409, 'NOTHING_TO_RETRY', 'The Lost URLs check of this audit did not fail, so there is nothing to retry.');
+        }
+        if (!is_file($state['dir'] . '/pages_base.json') || !is_file($state['dir'] . '/issues_base.json')) {
+            json_error(409, 'NOT_AVAILABLE', 'This audit no longer has the data needed to retry the check. Run a new audit.');
+        }
+        if (!$inProgress) {
+            $state['history'] = ['retried' => true];
+        }
+        $state['settings']['lostUrls'] = true;
+        $state['phase'] = 'history';
+        audit_phase_history($state, $site, microtime(true) + $budget);
+        $state['history']['retried'] = true;
+        $done = $state['phase'] !== 'history';
+        $state['phase'] = 'done';
+        if ($done) {
+            if (($state['history']['skipped'] ?? null) !== 'unavailable') {
+                $state['notes'] = array_values(array_filter((array) ($state['notes'] ?? []), fn($n) => !str_starts_with((string) $n, AUDIT_LOST_NOTE)));
+            }
+            unset($state['note']);
+            audit_phase_finalize($state); // rebuilds issues.json, the score and summary.json with the new lost.json
+        }
+        audit_state_save($state);
+        return ['busy' => false, 'done' => $done, 'note' => $state['note'] ?? null, 'lost' => audit_extra_summary($state)['lost']];
+    } finally {
+        flock($fp, LOCK_UN);
+        fclose($fp);
+    }
 }
 
 /* ------------------------------ Domain health ------------------------------ */
@@ -263,7 +338,8 @@ function audit_extra_summary(array $state): array
     $d = audit_read_file($dir . '/domain.json', null);
     return [
         'lost' => ['archived' => (int) ($h['archived'] ?? 0), 'candidates' => (int) ($h['candidates'] ?? 0), 'checked' => (int) ($h['checked'] ?? 0), 'found' => count((array) ($lost['rows'] ?? [])),
-            'skipped' => $h['skipped'] ?? (isset($h['todo']) ? null : (!empty($state['partial']) ? 'stopped' : null)), 'error' => $h['error'] ?? null, 'source' => $h['source'] ?? null, 'fetchedAt' => $h['fetchedAt'] ?? null],
+            'skipped' => $h['skipped'] ?? (isset($h['todo']) ? null : (!empty($state['partial']) ? 'stopped' : null)), 'error' => $h['error'] ?? null, 'source' => $h['source'] ?? null, 'fetchedAt' => $h['fetchedAt'] ?? null,
+            'retryable' => ($h['skipped'] ?? null) === 'unavailable', 'retried' => !empty($h['retried'])],
         'domainHealth' => is_array($d) ? [
             'tlsDaysLeft' => $d['tls']['daysLeft'] ?? null, 'tlsIssuer' => $d['tls']['issuer'] ?? null, 'domainExpiresAt' => $d['registration']['expiresAt'] ?? null,
             'registeredAt' => $d['registration']['registeredAt'] ?? null, 'dnssec' => $d['dns']['dnssec'] ?? null, 'ipv6' => $d['dns']['ipv6'] ?? null,
