@@ -1,6 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw, FileText, Check } from 'lucide-react';
-import { reportException, isChunkLoadError } from '../../services/errorReporter';
+import { reportException, isChunkLoadError, reloadForNewVersion } from '../../services/errorReporter';
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -40,6 +40,8 @@ export class ErrorBoundary extends BoundaryComponent {
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
+    // the app was probably updated while this tab was open: load the new build instead of showing an error
+    if (isChunkLoadError(error) && reloadForNewVersion()) return;
     const componentStack = (info?.componentStack || '').trim();
     this.setState({ componentStack });
     reportException(error, { detail: componentStack ? componentStack.split('\n').slice(0, 15).join('\n') : undefined });

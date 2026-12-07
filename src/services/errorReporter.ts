@@ -105,9 +105,31 @@ export function reportException(e: unknown, extra?: { detail?: string; source?: 
 }
 
 /** Install global handlers once (called from main.tsx). */
+/**
+ * A screen's file is gone: usually the app was updated while this tab was open, and the tab still asks for the
+ * old build's files. Reload once to get the new build (at most once a minute, so a real network fault shows its
+ * error instead of looping). Returns true when a reload was started.
+ */
+export const reloadForNewVersion = (): boolean => {
+  try {
+    const last = Number(sessionStorage.getItem('sl-chunk-reload') || 0);
+    if (Date.now() - last < 60000) return false;
+    sessionStorage.setItem('sl-chunk-reload', String(Date.now()));
+  } catch {
+    return false;
+  }
+  window.location.reload();
+  return true;
+};
+
 export function installErrorReporter(): void {
   if (installed || typeof window === 'undefined') return;
   installed = true;
+
+  // A preloaded file of a lazy screen failed (see reloadForNewVersion).
+  window.addEventListener('vite:preloadError', (ev: Event) => {
+    if (reloadForNewVersion()) ev.preventDefault();
+  });
 
   window.addEventListener('error', (ev: ErrorEvent) => {
     const msg = ev?.message || '';

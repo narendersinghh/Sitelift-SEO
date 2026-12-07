@@ -395,7 +395,33 @@ function upd_backups(): array
     return $out;
 }
 
-/** Replace the app files with those in $src. Old assets/ and api/ are removed so no stale files remain. */
+/**
+ * Copy the previous build's script and style files (names carry a content hash, so they never clash) into the new
+ * assets/ folder. A tab opened before the update still asks for them when it opens another screen; without them
+ * that screen fails to load. Files are kept for 30 days after they were first installed, then dropped.
+ */
+function upd_keep_old_assets(string $oldDir, string $newDir): void
+{
+    if (!is_dir($oldDir)) {
+        return;
+    }
+    $cut = time() - 30 * 86400;
+    foreach (scandir($oldDir) ?: [] as $f) {
+        $from = $oldDir . '/' . $f;
+        if ($f[0] === '.' || !preg_match('/\.(js|css)$/', $f) || !is_file($from) || is_link($from) || file_exists($newDir . '/' . $f)) {
+            continue;
+        }
+        $mt = (int) @filemtime($from);
+        if ($mt < $cut) {
+            continue;
+        }
+        if (@copy($from, $newDir . '/' . $f)) {
+            @touch($newDir . '/' . $f, $mt);
+        }
+    }
+}
+
+/** Replace the app files with those in $src. Old api/ is removed so no stale files remain; old assets/ scripts and styles are kept for 30 days (open tabs). */
 function upd_swap(string $src): void
 {
     $root = upd_app_root();
@@ -407,6 +433,9 @@ function upd_swap(string $src): void
         if (is_dir($src . '/' . $e)) {
             $tmp = $to . '.new-' . bin2hex(random_bytes(3));
             upd_copy($src . '/' . $e, $tmp);
+            if ($e === 'assets') {
+                upd_keep_old_assets($to, $tmp);
+            }
             $old = $to . '.old-' . bin2hex(random_bytes(3));
             if (is_dir($to) && !@rename($to, $old)) {
                 upd_rrmdir($tmp);
