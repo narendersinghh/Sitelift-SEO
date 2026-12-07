@@ -34,7 +34,7 @@ const notifyFailure = (path: string, method: string, err: ApiError) => {
   }
 };
 
-export async function api<T = any>(path: string, options: { method?: string; body?: any; raw?: string; silent401?: boolean; noReport?: boolean } = {}): Promise<T> {
+export async function api<T = any>(path: string, options: { method?: string; body?: any; raw?: string; silent401?: boolean; noReport?: boolean; onBody?: (bytes: ArrayBuffer) => void } = {}): Promise<T> {
   const method = options.method || (options.body !== undefined || options.raw !== undefined ? 'POST' : 'GET');
   const init: RequestInit = { method, credentials: 'same-origin', headers: { Accept: 'application/json' } };
   if (method !== 'GET') {
@@ -50,7 +50,15 @@ export async function api<T = any>(path: string, options: { method?: string; bod
     throw err;
   }
   let data: any = null;
-  const text = await res.text();
+  let text: string;
+  if (options.onBody && res.ok) {
+    // the caller also wants the raw bytes (e.g. to parse them again in a worker)
+    const buf = await res.arrayBuffer();
+    text = new TextDecoder().decode(buf);
+    options.onBody(buf);
+  } else {
+    text = await res.text();
+  }
   try {
     data = text ? JSON.parse(text) : null;
   } catch {

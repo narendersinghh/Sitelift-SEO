@@ -1,5 +1,5 @@
 import { addDays, dataEndDate, rollingWindow } from '../utils/dates';
-import { PageMetricDaily, GscQueryMetricDaily, DecliningPageItem, DecliningPriority, PageResearchBreakdown } from '../types';
+import { PageMetricDaily, GscQueryMetricDaily, DecliningPageItem, DecliningPriority, PageResearchBreakdown, CategoryRule } from '../types';
 import { storage } from './storage';
 
 export interface DecliningPagesFilterOptions {
@@ -82,15 +82,40 @@ export function evaluateRuleMatch(
 /**
  * Evaluates the website's per-property Category Rules to classify any URL path
  */
+/**
+ * The project's active rules in priority order, worked out once per rules list (the stored list keeps its identity
+ * until it is saved), plus a cache of answers: screens classify the same pages thousands of times per render.
+ */
+let ruleSets: { version: string; src: object; bySite: Map<string, { active: CategoryRule[]; answers: Map<string, string> }> } | null = null;
+function activeRulesFor(websiteId: string): { active: CategoryRule[]; answers: Map<string, string> } {
+  const all = storage.getCategoryRules();
+  const version = storage.dataVersion('sitelift_category_rules');
+  if (!ruleSets || ruleSets.version !== version || ruleSets.src !== all) ruleSets = { version, src: all, bySite: new Map() };
+  const bySite = ruleSets.bySite;
+  let set = bySite.get(websiteId);
+  if (!set) {
+    const active = all.filter(r => r.websiteId === websiteId && r.isActive !== false).sort((a, b) => a.priority - b.priority);
+    bySite.set(websiteId, (set = { active, answers: new Map() }));
+  }
+  return set;
+}
+
 export function resolvePageCategory(
   cleanPath: string,
   fullUrl: string,
   websiteId: string,
   fallbackCategory: string = 'General'
 ): string {
-  const rules = storage.getCategoryRules(websiteId);
-  const activeRules = rules.filter(r => r.isActive !== false).sort((a, b) => a.priority - b.priority);
+  const { active: activeRules, answers } = activeRulesFor(websiteId);
+  const memoKey = 'u\u0000' + cleanPath + '\u0000' + fullUrl + '\u0000' + fallbackCategory;
+  const known = answers.get(memoKey);
+  if (known !== undefined) return known;
+  const answer = matchPageCategory(activeRules, cleanPath, fullUrl, fallbackCategory);
+  if (answers.size < 200000) answers.set(memoKey, answer);
+  return answer;
+}
 
+function matchPageCategory(activeRules: CategoryRule[], cleanPath: string, fullUrl: string, fallbackCategory: string): string {
   for (const r of activeRules) {
     if (r.targetType !== 'url') continue;
     const targetVal = r.pattern.startsWith('http') || r.matchType === 'query_param' ? fullUrl : cleanPath;
@@ -110,17 +135,20 @@ export function resolveKeywordCategory(
   websiteId: string,
   fallbackCategory: string = 'General'
 ): string {
-  const rules = storage.getCategoryRules(websiteId);
-  const activeRules = rules.filter(r => r.isActive !== false).sort((a, b) => a.priority - b.priority);
-
+  const { active: activeRules, answers } = activeRulesFor(websiteId);
+  const memoKey = 'k\u0000' + keywordOrQuery + '\u0000' + fallbackCategory;
+  const known = answers.get(memoKey);
+  if (known !== undefined) return known;
+  let answer = fallbackCategory;
   for (const r of activeRules) {
     if (r.targetType !== 'keyword' && r.targetType !== 'query') continue;
     if (evaluateRuleMatch(keywordOrQuery, r.pattern, r.matchType)) {
-      return r.category || fallbackCategory;
+      answer = r.category || fallbackCategory;
+      break;
     }
   }
-
-  return fallbackCategory;
+  if (answers.size < 200000) answers.set(memoKey, answer);
+  return answer;
 }
 
 /* ------------------------------------------------------------------ */
@@ -641,7 +669,35 @@ function resolveWindows(options: DecliningPagesFilterOptions, maxDateStr: string
   return { curStart, curEnd, prevStart: compStart, prevEnd: compEnd };
 }
 
-export function computeDecliningPages(
+type DecliningResult = ReturnType<typeof computeDecliningPagesNow>;
+const declineCache = new Map<string, DecliningResult>();
+
+/**
+ * Declining pages for a project. The same answer is asked for by several screens (dashboard, declining pages,
+ * insights, activities): results are kept until the GA4, Search Console or category data changes.
+ * Callers must not modify the returned items.
+ */
+const declineKey = (websiteId: string, options: DecliningPagesFilterOptions) =>
+  [websiteId, storage.dataVersion('sitelift_page_metrics'), storage.dataVersion('sitelift_gsc_metrics'), storage.dataVersion('sitelift_category_rules'), JSON.stringify(options)].join('|');
+
+/** The cached result when there is one (nothing is computed). */
+export const peekDecliningPages = (websiteId: string, options: DecliningPagesFilterOptions): DecliningResult | undefined => declineCache.get(declineKey(websiteId, options));
+
+export function computeDecliningPages(websiteId: string, options: DecliningPagesFilterOptions): DecliningResult {
+  const key = declineKey(websiteId, options);
+  const hit = declineCache.get(key);
+  if (hit) {
+    declineCache.delete(key);
+    declineCache.set(key, hit); // most recently used last
+    return hit;
+  }
+  const out = computeDecliningPagesNow(websiteId, options);
+  declineCache.set(key, out);
+  if (declineCache.size > 16) declineCache.delete(declineCache.keys().next().value as string);
+  return out;
+}
+
+function computeDecliningPagesNow(
   websiteId: string,
   options: DecliningPagesFilterOptions
 ): {
@@ -697,6 +753,24 @@ export function computeDecliningPages(
     addPageRow(pageMap[m.pagePath], m, w);
   });
 
+  const minPrev = options.minPrevSessions ?? 50;
+  const minLoss = options.minSessionLoss ?? 20;
+  const minDropPct = options.minDropPct ?? 10;
+
+  const items: DecliningPageItem[] = [];
+
+  // Pages that lost enough GA4 sessions; only these need their Search Console rows aggregated (most pages
+  // are not declining, so this skips most of the work).
+  const declining = Object.values(pageMap).filter(p => {
+    if (p.prevSessions < minPrev) return false;
+    const sessionChange = p.curSessions - p.prevSessions;
+    if (sessionChange >= 0) return false; // not declining
+    const absoluteLoss = Math.abs(sessionChange);
+    const dropPct = Number(((absoluteLoss / p.prevSessions) * 100).toFixed(1));
+    return !(absoluteLoss < minLoss || dropPct < minDropPct);
+  });
+  const wanted = new Set(declining.map(p => p.pagePath));
+
   // Aggregate GSC query metrics by page and query with brand/non-brand tracking
   const gscPageMap: Record<string, GscAgg> = {};
 
@@ -708,27 +782,12 @@ export function computeDecliningPages(
     if (options.device && options.device !== 'all' && g.device !== options.device) return;
 
     const path = g.cleanPath;
+    if (!wanted.has(path)) return;
     if (!gscPageMap[path]) gscPageMap[path] = emptyGscAgg();
     addGscRow(gscPageMap[path], g, w);
   });
 
-  const minPrev = options.minPrevSessions ?? 50;
-  const minLoss = options.minSessionLoss ?? 20;
-  const minDropPct = options.minDropPct ?? 10;
-
-  const items: DecliningPageItem[] = [];
-
-  Object.values(pageMap).forEach(p => {
-    if (p.prevSessions < minPrev) return;
-
-    const sessionChange = p.curSessions - p.prevSessions;
-    if (sessionChange >= 0) return; // not declining
-
-    const absoluteLoss = Math.abs(sessionChange);
-    const dropPct = Number(((absoluteLoss / p.prevSessions) * 100).toFixed(1));
-
-    if (absoluteLoss < minLoss || dropPct < minDropPct) return;
-
+  declining.forEach(p => {
     items.push(buildPageItem(p, gscPageMap[p.pagePath] || emptyGscAgg(), { dateRangeLabel, comparisonPeriodLabel }, 'losing'));
   });
 

@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   TrendingUp,
   TrendingDown,
@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { Website, DecliningPageItem } from '../types';
 import { storage } from '../services/storage';
-import { computeDecliningPages } from '../services/decliningPagesEngine';
+import { computeDecliningPages, peekDecliningPages } from '../services/decliningPagesEngine';
 import { getEffectiveTimezone } from '../data/geoConstants';
 import { dataEndDate, rollingWindow } from '../utils/dates';
 import { fmt, signed, StackCell, th, td } from './ui/metrics';
@@ -58,17 +58,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const allPageMetricsRef = storage.getPageMetrics();
   const allGscMetricsRef = storage.getGscMetrics();
   const declineSiteIds = Array.from(new Set([...(website ? [website.id] : []), ...allWebsites.map(w => w.id)])).join('|');
+  // The open project is worked out now; the other projects (portfolio table) right after the screen is shown,
+  // one per idle slot, so the dashboard appears without waiting for every project. Results are cached.
+  const [declineTick, setDeclineTick] = useState(0);
   const declineBySite = useMemo(() => {
-    const map: Record<string, ReturnType<typeof computeDecliningPages>['summary']> = {};
+    const map: Record<string, ReturnType<typeof computeDecliningPages>['summary'] | undefined> = {};
     declineSiteIds
       .split('|')
       .filter(Boolean)
       .forEach(id => {
-        map[id] = computeDecliningPages(id, { period: '28d' }).summary;
+        map[id] = id === website?.id ? computeDecliningPages(id, { period: '28d' }).summary : peekDecliningPages(id, { period: '28d' })?.summary;
       });
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [declineSiteIds, allPageMetricsRef, allPageMetricsRef.length, allGscMetricsRef, allGscMetricsRef.length]);
+  }, [declineSiteIds, website?.id, declineTick, allPageMetricsRef, allPageMetricsRef.length, allGscMetricsRef, allGscMetricsRef.length]);
+  useEffect(() => {
+    const todo = declineSiteIds.split('|').filter(id => id && !declineBySite[id]);
+    if (!todo.length) return;
+    let stop = false;
+    const idle = (fn: () => void) => ((window as any).requestIdleCallback ? (window as any).requestIdleCallback(fn, { timeout: 500 }) : setTimeout(fn, 16));
+    const next = () => {
+      if (stop) return;
+      const id = todo.shift();
+      if (!id) return setDeclineTick(t => t + 1);
+      computeDecliningPages(id, { period: '28d' });
+      idle(next);
+    };
+    idle(next);
+    return () => {
+      stop = true;
+    };
+  }, [declineBySite, declineSiteIds]);
 
   if (!website) {
     return (
@@ -130,7 +150,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const sitePageMetrics = storage.getPageMetrics(site.id);
     const siteGscMetrics = storage.getGscMetrics(site.id);
     const siteKeywords = storage.getKeywords(site.id);
-    const siteDecline = { summary: declineBySite[site.id] || computeDecliningPages(site.id, { period: '28d' }).summary };
+    const siteSummary = declineBySite[site.id];
 
     const sw = rollingWindow(28, dataEndDate(sitePageMetrics.map(m => m.date)));
     const cw = rollingWindow(28, dataEndDate(siteGscMetrics.map(m => m.date)));
@@ -148,8 +168,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       totalKeywords: siteKeywords.length,
       top3: siteTop3,
       top10: siteTop10,
-      decliningCount: siteDecline.summary.totalDecliningPages,
-      trafficLoss: siteDecline.summary.totalTrafficLoss,
+      decliningCount: siteSummary ? siteSummary.totalDecliningPages : null,
+      trafficLoss: siteSummary ? siteSummary.totalTrafficLoss : null,
       effectiveTimezone: effTz,
       gaStatus: gaConnections[site.id]?.propertyId ? gaConnections[site.id]?.status || 'connected' : 'disconnected',
       gscStatus: gscConnections[site.id]?.siteUrl ? gscConnections[site.id]?.status || 'connected' : 'disconnected'
@@ -379,7 +399,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <td className={td + ' hidden sm:table-cell'}><StackCell main={fmt(item.clicks)} /></td>
                     <td className={td + ' hidden md:table-cell'}><StackCell main={fmt(item.totalKeywords)} sub={item.totalKeywords ? `${item.top3} in top 3` : undefined} /></td>
                     <td className={td + ' text-right whitespace-nowrap'}>
-                      {item.decliningCount > 0 ? (
+                      {item.decliningCount === null ? (
+                        <span className="text-[12px] text-slate-400" aria-label="Working out">...</span>
+                      ) : item.decliningCount > 0 ? (
                         <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200 text-[12px] font-bold">
                           <AlertTriangle className="w-3 h-3 text-rose-600" />{item.decliningCount}
                         </span>

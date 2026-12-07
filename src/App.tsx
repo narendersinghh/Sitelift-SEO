@@ -13,26 +13,73 @@ import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { NewVersionBanner } from './components/ui/NewVersionBanner';
 import { CheckCircle2, AlertCircle, Globe, Loader2, PowerOff } from 'lucide-react';
 // Screens load on demand so the first page opens faster.
-const OptimizationPipelineView = lazy(() => import('./components/OptimizationPipelineView').then(m => ({ default: m.OptimizationPipelineView })));
-const DecliningPagesView = lazy(() => import('./components/DecliningPagesView').then(m => ({ default: m.DecliningPagesView })));
-const AllPagesView = lazy(() => import('./components/AllPagesView').then(m => ({ default: m.AllPagesView })));
-const KeywordsView = lazy(() => import('./components/KeywordsView').then(m => ({ default: m.KeywordsView })));
-const AiVisibilityView = lazy(() => import('./components/AiVisibilityView').then(m => ({ default: m.AiVisibilityView })));
-const InsightsView = lazy(() => import('./components/InsightsView').then(m => ({ default: m.InsightsView })));
-const ActivitiesView = lazy(() => import('./components/ActivitiesView').then(m => ({ default: m.ActivitiesView })));
-const ReportsView = lazy(() => import('./components/ReportsView').then(m => ({ default: m.ReportsView })));
-const ConnectionsView = lazy(() => import('./components/ConnectionsView').then(m => ({ default: m.ConnectionsView })));
-const WebsitesView = lazy(() => import('./components/WebsitesView').then(m => ({ default: m.WebsitesView })));
-const CategoryRulesView = lazy(() => import('./components/CategoryRulesView').then(m => ({ default: m.CategoryRulesView })));
-const LogsView = lazy(() => import('./components/logs/LogsView').then(m => ({ default: m.LogsView })));
-const UsersView = lazy(() => import('./components/UsersView').then(m => ({ default: m.UsersView })));
-const SettingsView = lazy(() => import('./components/SettingsView').then(m => ({ default: m.SettingsView })));
-const UpdatesView = lazy(() => import('./components/UpdatesView').then(m => ({ default: m.UpdatesView })));
-const AuditView = lazy(() => import('./components/audit/AuditView').then(m => ({ default: m.AuditView })));
-const CompetitorsView = lazy(() => import('./components/competitors/CompetitorsView').then(m => ({ default: m.CompetitorsView })));
-const MarketView = lazy(() => import('./components/market/MarketView').then(m => ({ default: m.MarketView })));
-const ResearchScope = lazy(() => import('./components/research/ResearchScope').then(m => ({ default: m.ResearchScope })));
-const PageDetailModal = lazy(() => import('./components/PageDetailModal').then(m => ({ default: m.PageDetailModal })));
+/** Code of each screen, loaded when first opened, or ahead of time once the app is idle (see prefetchScreens). */
+const screenLoaders = {
+  OptimizationPipelineView: () => import('./components/OptimizationPipelineView'),
+  DecliningPagesView: () => import('./components/DecliningPagesView'),
+  AllPagesView: () => import('./components/AllPagesView'),
+  KeywordsView: () => import('./components/KeywordsView'),
+  AiVisibilityView: () => import('./components/AiVisibilityView'),
+  InsightsView: () => import('./components/InsightsView'),
+  ActivitiesView: () => import('./components/ActivitiesView'),
+  ReportsView: () => import('./components/ReportsView'),
+  ConnectionsView: () => import('./components/ConnectionsView'),
+  WebsitesView: () => import('./components/WebsitesView'),
+  CategoryRulesView: () => import('./components/CategoryRulesView'),
+  LogsView: () => import('./components/logs/LogsView'),
+  UsersView: () => import('./components/UsersView'),
+  SettingsView: () => import('./components/SettingsView'),
+  UpdatesView: () => import('./components/UpdatesView'),
+  AuditView: () => import('./components/audit/AuditView'),
+  CompetitorsView: () => import('./components/competitors/CompetitorsView'),
+  MarketView: () => import('./components/market/MarketView'),
+  ResearchScope: () => import('./components/research/ResearchScope'),
+  PageDetailModal: () => import('./components/PageDetailModal'),
+};
+
+/**
+ * Download the other screens' code in the background once the app is idle after sign-in, one at a time, so
+ * opening a screen does not wait for the network. Skipped when the browser asks to save data or the connection is slow.
+ */
+function prefetchScreens(): () => void {
+  const c = (navigator as any).connection;
+  if (c?.saveData || /2g/.test(c?.effectiveType || '')) return () => {};
+  const todo = Object.values(screenLoaders);
+  let stop = false;
+  const idle = (fn: () => void) => ((window as any).requestIdleCallback ? (window as any).requestIdleCallback(fn, { timeout: 4000 }) : setTimeout(fn, 300));
+  const next = () => {
+    if (stop) return;
+    const load = todo.shift();
+    if (!load) return;
+    load().catch(() => {}).finally(() => idle(next));
+  };
+  const t = setTimeout(() => idle(next), 2500);
+  return () => {
+    stop = true;
+    clearTimeout(t);
+  };
+}
+
+const OptimizationPipelineView = lazy(() => screenLoaders.OptimizationPipelineView().then(m => ({ default: m.OptimizationPipelineView })));
+const DecliningPagesView = lazy(() => screenLoaders.DecliningPagesView().then(m => ({ default: m.DecliningPagesView })));
+const AllPagesView = lazy(() => screenLoaders.AllPagesView().then(m => ({ default: m.AllPagesView })));
+const KeywordsView = lazy(() => screenLoaders.KeywordsView().then(m => ({ default: m.KeywordsView })));
+const AiVisibilityView = lazy(() => screenLoaders.AiVisibilityView().then(m => ({ default: m.AiVisibilityView })));
+const InsightsView = lazy(() => screenLoaders.InsightsView().then(m => ({ default: m.InsightsView })));
+const ActivitiesView = lazy(() => screenLoaders.ActivitiesView().then(m => ({ default: m.ActivitiesView })));
+const ReportsView = lazy(() => screenLoaders.ReportsView().then(m => ({ default: m.ReportsView })));
+const ConnectionsView = lazy(() => screenLoaders.ConnectionsView().then(m => ({ default: m.ConnectionsView })));
+const WebsitesView = lazy(() => screenLoaders.WebsitesView().then(m => ({ default: m.WebsitesView })));
+const CategoryRulesView = lazy(() => screenLoaders.CategoryRulesView().then(m => ({ default: m.CategoryRulesView })));
+const LogsView = lazy(() => screenLoaders.LogsView().then(m => ({ default: m.LogsView })));
+const UsersView = lazy(() => screenLoaders.UsersView().then(m => ({ default: m.UsersView })));
+const SettingsView = lazy(() => screenLoaders.SettingsView().then(m => ({ default: m.SettingsView })));
+const UpdatesView = lazy(() => screenLoaders.UpdatesView().then(m => ({ default: m.UpdatesView })));
+const AuditView = lazy(() => screenLoaders.AuditView().then(m => ({ default: m.AuditView })));
+const CompetitorsView = lazy(() => screenLoaders.CompetitorsView().then(m => ({ default: m.CompetitorsView })));
+const MarketView = lazy(() => screenLoaders.MarketView().then(m => ({ default: m.MarketView })));
+const ResearchScope = lazy(() => screenLoaders.ResearchScope().then(m => ({ default: m.ResearchScope })));
+const PageDetailModal = lazy(() => screenLoaders.PageDetailModal().then(m => ({ default: m.PageDetailModal })));
 
 
 export function App({ onLogout }: { onLogout: () => void }) {
@@ -108,6 +155,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
   // Re-render when a module is switched on or off in Settings.
   const [, setModulesVersion] = useState(0);
   useEffect(() => { const f = () => setModulesVersion(v => v + 1); window.addEventListener('sitelift:modules', f); return () => window.removeEventListener('sitelift:modules', f) }, []);
+  useEffect(() => prefetchScreens(), []);
 
   // Self-running background automation runner (Zero configuration needed)
   useEffect(() => {
