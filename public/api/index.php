@@ -689,6 +689,13 @@ switch ($r0) {
         module_route($r0, $r1, $r2, $r3, $method);
         break;
 
+    /* ------------- All Pages: the project's sitemap URLs (see pages_sitemap.php) ------------- */
+    case 'pages':
+        $me = require_user();
+        require_once __DIR__ . '/lib/pages_sitemap.php';
+        pages_route($me, $r1, $method);
+        break;
+
     /* --------------- Research websites ("Any website" targets, see targets.php) --------------- */
     case 'targets':
         targets_route(require_user(), $r1, $method);
