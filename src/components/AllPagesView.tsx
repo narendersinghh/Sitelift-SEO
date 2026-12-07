@@ -580,7 +580,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                 <th className={th + ' text-right'} title="Search Console clicks, with click-through rate">Clicks</th>
                 <th className={th + ' text-right hidden md:table-cell'} title="Search Console impressions">Impressions</th>
                 <th className={th + ' text-right hidden md:table-cell'} title="Average Google position (lower is better)">Position</th>
-                <th className={th + ' text-right hidden sm:table-cell'} title="GA4 sessions">Sessions</th>
+                <th className={th + ' text-right hidden sm:table-cell'} title="GA4 sessions from all channels (search, direct, social, referral and others)">Sessions</th>
                 <th className={th + ' w-20'}><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
@@ -595,7 +595,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                         </div>
                         <p className="text-sm font-bold text-slate-900">No pages yet for {website.name}</p>
                         <p className="text-xs text-slate-500 leading-relaxed">
-                          Pages are populated automatically when you connect Google Search Console and GA4, or when XML sitemaps are imported for <span className="font-mono text-slate-700 font-semibold">{website.domain}</span>.
+                          Pages appear after the first Search Console sync: every page of <span className="font-mono text-slate-700 font-semibold">{website.domain}</span> that was shown in Google search in the period, with its GA4 sessions added.
                         </p>
                         <div className="flex items-center justify-center gap-2 pt-2">
                           {onNavigateToConnections && can('connections') && (
@@ -781,9 +781,9 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
               {/* Metrics Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                  <div className="text-[11px] text-slate-500 font-bold uppercase">GA4 Organic Sessions</div>
+                  <div className="text-[11px] text-slate-500 font-bold uppercase">GA4 Sessions</div>
                   <div className="text-2xl font-bold text-slate-900 mt-1">{selectedPageForModal.totalSessions.toLocaleString()}</div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">Recorded user visits</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">All channels, not only search</div>
                 </div>
 
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
