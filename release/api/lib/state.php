@@ -515,6 +515,26 @@ function state_collect_parts(string $key, array $me): ?string
     return $all;
 }
 
+/** Keep one compressed workspace body (see state_route); older copies are removed. */
+function state_cache_store(string $file, string $gz): void
+{
+    $dir = dirname($file);
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0700, true);
+    }
+    foreach (glob($dir . '/state-*.json.gz') ?: [] as $old) {
+        if ($old !== $file) {
+            @unlink($old);
+        }
+    }
+    $tmp = $file . '.' . bin2hex(random_bytes(4)) . '.tmp';
+    if (@file_put_contents($tmp, $gz) !== false && @rename($tmp, $file)) {
+        @chmod($file, 0600);
+    } else {
+        @unlink($tmp);
+    }
+}
+
 function state_route(string $r1, string $method): void
 {
     $me = require_user();
@@ -522,8 +542,26 @@ function state_route(string $r1, string $method): void
     $dir = data_dir() . '/state';
     if ($r1 === '' && $method === 'GET') {
         $siteIds = $scope === null ? [] : state_site_ids();
+        $files = glob($dir . '/*.json') ?: [];
+        // Users with every project get the same body until a state file changes: keep it compressed on disk, so a
+        // sign-in reads one small file instead of reading, checking and compressing every collection again.
+        $cacheFile = '';
+        if ($scope === null && gzip_accepted()) {
+            $sig = [SITELIFT_VERSION];
+            foreach ($files as $f) {
+                $st = @stat($f);
+                $sig[] = basename($f) . ':' . ($st ? $st['ino'] . ':' . $st['mtime'] . ':' . $st['size'] : '-');
+            }
+            $cacheFile = data_dir() . '/cache/state-' . substr(hash('sha256', implode("\n", $sig)), 0, 32) . '.json.gz';
+            if (is_file($cacheFile)) {
+                if (function_exists('logs_flush_deferred')) {
+                    logs_flush_deferred(200, []);
+                }
+                json_send_gzip($cacheFile, true);
+            }
+        }
         $out = [];
-        foreach (glob($dir . '/*.json') ?: [] as $f) {
+        foreach ($files as $f) {
             $key = basename($f, '.json');
             $raw = (string) file_get_contents($f);
             // Users with every project get the stored JSON as it is (no decode + re-encode of large collections).
@@ -538,7 +576,17 @@ function state_route(string $r1, string $method): void
         if (function_exists('logs_flush_deferred')) {
             logs_flush_deferred(200, []);
         }
-        json_send('{"state":{' . implode(',', $out) . '}}');
+        $body = '{"state":{' . implode(',', $out) . '}}';
+        unset($out);
+        if ($cacheFile !== '' && strlen($body) > 65536) {
+            $gz = gzencode($body, 5);
+            if ($gz !== false) {
+                unset($body);
+                state_cache_store($cacheFile, $gz);
+                json_send_gzip($gz);
+            }
+        }
+        json_send($body);
     }
     if ($r1 === 'reset' && $method === 'POST') {
         require_full_admin();

@@ -108,6 +108,33 @@ function json_send(string $json, int $status = 200): void
     exit;
 }
 
+/** Whether the client accepts a gzip body and PHP is not compressing output itself. */
+function gzip_accepted(): bool
+{
+    return function_exists('gzencode') && !ini_get('zlib.output_compression')
+        && (bool) preg_match('/(^|[\s,])gzip($|[\s,;])/i', (string) ($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''));
+}
+
+/** Send an already gzip-compressed JSON body (same headers as json_send) and stop. $gz is a body or a file path. */
+function json_send_gzip(string $gz, bool $isFile = false): void
+{
+    http_response_code(200);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    header('X-Content-Type-Options: nosniff');
+    header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'");
+    header('Referrer-Policy: no-referrer');
+    header('Content-Encoding: gzip');
+    header('Vary: Accept-Encoding');
+    header('Content-Length: ' . ($isFile ? (int) filesize($gz) : strlen($gz)));
+    if ($isFile) {
+        readfile($gz);
+    } else {
+        echo $gz;
+    }
+    exit;
+}
+
 function json_error(int $status, string $code, string $message, array $extra = []): void
 {
     // Server-side failures go to Logs → Errors (the exception handler logs its own, richer entry first).
