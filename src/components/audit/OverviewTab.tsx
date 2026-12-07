@@ -386,9 +386,10 @@ export const OverviewTab: React.FC<{
                           {m.gz && <Badge className="bg-slate-50 text-slate-600 border-slate-200">gzip</Badge>}
                         </div>
                         {m.errors.length > 0 && <div className="text-rose-700 mt-0.5">{m.errors.slice(0, 3).join('; ')}</div>}
+                        {!!m.warnings?.length && <div className="text-amber-800 mt-0.5">{m.warnings.slice(0, 3).join('; ')}</div>}
                       </td>
                       <td className="px-1 py-1">{m.status || 'failed'}</td>
-                      <td className="px-1 py-1 text-right">{m.kind === 'index' ? `${fmtN(m.sitemaps)} maps` : fmtN(m.urls)}</td>
+                      <td className="px-1 py-1 text-right">{m.kind === 'index' ? `${fmtN(m.sitemaps)} maps` : m.kind === 'redirect' ? NA : fmtN(m.urls)}</td>
                       <td className="px-1 py-1 text-right whitespace-nowrap">{fmtBytes(m.bytes)}</td>
                     </tr>
                   ))}

@@ -150,6 +150,10 @@ export interface AuditSitemapInfo {
   sitemaps: number;
   gz: boolean;
   errors: string[];
+  /** Problems that do not stop the sitemap from being read (a declared sitemap URL that redirects). */
+  warnings?: string[];
+  /** Final URL after redirects. */
+  final?: string | null;
   bytes: number;
 }
 
@@ -232,6 +236,19 @@ export interface AuditLostSummary {
   error: string | null;
   source: string | null;
   fetchedAt: string | null;
+  /** The Wayback Machine did not answer: the check can be retried on its own (POST lost/retry). */
+  retryable?: boolean;
+  /** The check was retried on its own after the audit. */
+  retried?: boolean;
+}
+
+export interface AuditLostRetryResponse {
+  /** Another step of this website (an audit or a retry) is working right now: try again shortly. */
+  busy: boolean;
+  /** false while archived URLs are still being checked: call again. */
+  done: boolean;
+  note?: string | null;
+  lost?: AuditLostSummary;
 }
 
 export interface AuditDomainHealthSummary {

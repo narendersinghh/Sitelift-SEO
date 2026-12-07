@@ -426,7 +426,7 @@ function audit_phase_finalize(array &$state): void
     $top = array_map(fn($i) => ['id' => $i['id'], 'title' => $i['title'], 'sev' => $i['sev'], 'cat' => $i['cat'], 'count' => $i['count'], 'status' => $i['status'], 'prevCount' => $i['prevCount']], $top);
 
     $summary = [
-        'runId' => $state['id'], 'siteId' => $siteId, 'startedAt' => $state['startedAt'], 'finishedAt' => gmdate('c'), 'trigger' => $state['trigger'], 'partial' => !empty($state['partial']),
+        'runId' => $state['id'], 'siteId' => $siteId, 'startedAt' => $state['startedAt'], 'finishedAt' => !empty($state['finishedAt']) ? $state['finishedAt'] : gmdate('c'), 'trigger' => $state['trigger'], 'partial' => !empty($state['partial']),
         'home' => $state['home'] ?? null, 'https' => $state['https'] ?? null,
         'score' => $score['score'], 'scoreDetail' => $score, 'prevScore' => $prev['score'] ?? null, 'prevRunId' => $prev['id'] ?? null, 'prevFinishedAt' => $prev['finishedAt'] ?? null,
         'pages' => $n, 'counts' => $sevCounts, 'types' => $sevTypes, 'categories' => $cats, 'top' => $top,
@@ -435,7 +435,7 @@ function audit_phase_finalize(array &$state): void
         'stats' => $state['stats'] ?? [],
         'crawl' => ['fetched' => $state['crawl']['fetched'] ?? 0, 'limitHit' => !empty($state['crawl']['limitHit']), 'notCrawled' => $state['crawl']['notCrawled'] ?? 0, 'abort' => $state['crawl']['abort'] ?? null, 'delay' => $state['crawl']['delay'] ?? 0, 'slow' => !empty($state['crawl']['slow'])],
         'robots' => audit_robots_public($state),
-        'sitemaps' => array_map(fn($f) => ['url' => $f['url'], 'source' => $f['source'], 'kind' => $f['kind'], 'status' => $f['status'], 'urls' => $f['urls'], 'sitemaps' => $f['sitemaps'], 'gz' => $f['gz'], 'errors' => $f['errors'], 'bytes' => $f['bytes']], $state['sitemaps']['files'] ?? []),
+        'sitemaps' => array_map(fn($f) => ['url' => $f['url'], 'source' => $f['source'], 'kind' => $f['kind'], 'status' => $f['status'], 'urls' => $f['urls'], 'sitemaps' => $f['sitemaps'], 'gz' => $f['gz'], 'errors' => $f['errors'], 'warnings' => $f['warnings'] ?? [], 'final' => $f['final'] ?? null, 'bytes' => $f['bytes']], $state['sitemaps']['files'] ?? []),
         'variants' => $state['variants'] ?? [], 'probe404' => isset($state['probe404']) ? ['url' => $state['probe404']['url'], 'status' => $state['probe404']['status'], 'final' => $state['probe404']['final']] : null,
         'gsc' => $state['gsc'] ?? ['connected' => false],
         'cwv' => audit_cwv_summary($dir),
@@ -749,6 +749,12 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
     if ($r2 === 'summary' && $method === 'GET') {
         $d = audit_pick_run($siteId);
         json_out(['summary' => $d ? audit_read_file($d . '/summary.json', null) : null]);
+    }
+    if ($r2 === 'lost' && $r3 === 'retry' && $method === 'POST') {
+        // Retry only the Lost URLs check (Wayback Machine) of the latest audit; the browser calls it until done.
+        $needSync();
+        throttle('audit-lost-retry:' . $siteId, 30, 3600);
+        json_out(audit_lost_retry($site, 38.0));
     }
     if ($method !== 'GET') {
         return;

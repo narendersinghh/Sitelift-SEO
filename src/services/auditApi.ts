@@ -1,7 +1,7 @@
 import { api, API_BASE, ApiError } from './api';
 import type {
   AuditStatus, AuditSettings, AuditIssuesResponse, AuditIssueDetailResponse, AuditPagesQuery, AuditPagesResponse,
-  AuditPageDetail, AuditSpeedResponse, AuditIndexingResponse, AuditSummary, AuditRunListItem, AuditDomainResponse, AuditLostRow, AuditLostSummary
+  AuditPageDetail, AuditSpeedResponse, AuditIndexingResponse, AuditSummary, AuditRunListItem, AuditDomainResponse, AuditLostRow, AuditLostSummary, AuditLostRetryResponse
 } from '../types/audit';
 
 const base = (siteId: string) => `audit/${encodeURIComponent(siteId)}`;
@@ -40,6 +40,8 @@ export const auditApi = {
   domain: (siteId: string, run?: string) => api<AuditDomainResponse>(`${base(siteId)}/domain${qs({ run })}`),
   /** Lost URLs (archived pages that now return 404) with suggested redirect targets. */
   lost: (siteId: string, run?: string) => api<{ rows: AuditLostRow[]; summary: AuditLostSummary | null }>(`${base(siteId)}/lost${qs({ run })}`),
+  /** Retry only the Lost URLs check of the latest audit (about 40 s of work per call; call again until done). */
+  lostRetry: (siteId: string) => api<AuditLostRetryResponse>(`${base(siteId)}/lost/retry`, { method: 'POST', body: {}, noReport: true }),
 
   /** Download a CSV (issues, one issue's URLs, or pages) as a file. */
   async download(siteId: string, type: 'issues' | 'pages', o: { issue?: string; run?: string } = {}): Promise<void> {

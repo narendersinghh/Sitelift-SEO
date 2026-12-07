@@ -210,7 +210,11 @@ What the component does:
 - Extra phases for every audit:
   - `history`: lost URLs. Up to 500 archived HTML URLs are read from the Wayback Machine, and up to 200 that the
     crawl did not find are checked live. Pages that now return 404 or 410 are listed with a suggested redirect.
-    Settings: `lostUrls`, on by default.
+    Settings: `lostUrls`, on by default. The CDX query is filtered and collapsed on the archive's side
+    (statuscode 200, text/html, one row per URL key). archive.org is often slow: each try gets its own request
+    step (up to 45 s), a timeout or 5xx answer is retried once with a lighter query (150 rows), and when that
+    also fails the check is skipped without affecting the rest of the audit. It can then be retried on its own
+    from the Domain tab (`POST /api/audit/<id>/lost/retry`, called until `done`; latest finished run only).
   - `domain`: domain health through `domain_facts`.
 - New issues:
   - `lost_urls` (warning, redirects).

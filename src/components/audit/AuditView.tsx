@@ -334,7 +334,17 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
       )}
       {hasData && curTab === 'speed' && <SpeedTab siteId={website.id} run={runParam} version={a.dataVersion} hasApiKey={st.hasApiKey} />}
       {hasData && curTab === 'indexing' && <IndexingTab siteId={website.id} run={runParam} version={a.dataVersion} gscConnected={st.gsc.connected} home={summary?.home} external={external} />}
-      {hasData && curTab === 'domain' && <DomainTab siteId={website.id} run={runParam} version={a.dataVersion} home={summary?.home} lostEnabled={st.settings.lostUrls !== false} />}
+      {hasData && curTab === 'domain' && (
+        <DomainTab
+          siteId={website.id}
+          run={runParam}
+          version={a.dataVersion}
+          home={summary?.home}
+          lostEnabled={st.settings.lostUrls !== false}
+          canRetryLost={st.canRun && !viewingOld && !running}
+          onLostRetried={a.reload}
+        />
+      )}
       {(curTab === 'settings' || !hasData) && <SettingsTab siteId={website.id} status={st} onSaved={s => a.setStatus({ ...st, settings: s })} />}
 
       {pageId !== null && <PageDetailModal siteId={website.id} run={runParam} pageId={pageId} onClose={() => setPageId(null)} onOpenPage={setPageId} />}

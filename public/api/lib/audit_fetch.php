@@ -184,6 +184,68 @@ function audit_url_norm(string $u): ?string
     return $p['scheme'] . '://' . $p['host'] . ($p['port'] !== null ? ':' . $p['port'] : '') . $path . $q;
 }
 
+/**
+ * Query parameters that only carry campaign or click tracking (they never select different content), so a
+ * URL with them is the same page as the URL without them. utm_* is matched by prefix.
+ */
+const AUDIT_TRACKING_PARAMS = ['gclid', 'gbraid', 'wbraid', 'gclsrc', 'dclid', 'fbclid', 'msclkid', 'yclid', 'mc_cid', 'mc_eid', '_ga', '_gl', 'srsltid', 'igshid', 'ref_src', '_hsenc', '_hsmi'];
+
+function audit_is_tracking_param(string $name): bool
+{
+    $n = strtolower(rawurldecode($name));
+    return str_starts_with($n, 'utm_') || in_array($n, AUDIT_TRACKING_PARAMS, true);
+}
+
+/**
+ * The URL without tracking parameters (see AUDIT_TRACKING_PARAMS) and without a fragment. Other query
+ * parameters are kept as they are, in their order. Works on any absolute URL; normalise it first.
+ */
+function audit_strip_tracking(string $url): string
+{
+    $hash = strpos($url, '#');
+    if ($hash !== false) {
+        $url = substr($url, 0, $hash);
+    }
+    $q = strpos($url, '?');
+    if ($q === false) {
+        return $url;
+    }
+    $keep = [];
+    foreach (explode('&', substr($url, $q + 1)) as $pair) {
+        if ($pair === '') {
+            continue;
+        }
+        if (!audit_is_tracking_param(explode('=', $pair, 2)[0])) {
+            $keep[] = $pair;
+        }
+    }
+    return substr($url, 0, $q) . ($keep ? '?' . implode('&', $keep) : '');
+}
+
+/**
+ * Cloudflare-internal URL (path under /cdn-cgi/): email address obfuscation (/cdn-cgi/l/email-protection),
+ * challenge, trace and RUM endpoints that Cloudflare injects into the served HTML. They are not part of
+ * the site's own content, so the audit neither crawls nor reports them.
+ */
+function audit_is_cf_internal(string $url): bool
+{
+    $p = audit_url_parts($url);
+    return $p !== null && stripos($p['path'], '/cdn-cgi/') === 0;
+}
+
+/**
+ * The form in which a discovered URL enters the crawl: normalised, without tracking parameters and
+ * fragment. Null for URLs the audit ignores (not http(s), Cloudflare-internal).
+ */
+function audit_crawl_url(string $url): ?string
+{
+    $n = audit_url_norm($url);
+    if ($n === null || audit_is_cf_internal($n)) {
+        return null;
+    }
+    return audit_strip_tracking($n);
+}
+
 /** "host[:port]" without a leading www. (the site key: www and non-www are the same site). */
 function audit_site_key(string $url): string
 {

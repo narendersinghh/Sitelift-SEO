@@ -274,18 +274,31 @@ function audit_phase_sitemaps(array &$state, float $deadline): void
     $alts = audit_read_file($dir . '/smalt.json', []);
     $cap = audit_url_cap($state['settings']);
     $sm = &$state['sitemaps'];
+    $sm += ['seen' => []]; // every sitemap URL already read, by requested and by final URL
     $first = true; // at least one sitemap per step, so short steps still make progress
     while ($sm['queue'] && ($first || microtime(true) < $deadline - 10)) {
         $first = false;
         $item = array_shift($sm['queue']);
+        if (isset($sm['seen'][$item['url']])) {
+            continue; // already read under this URL, or as the target of a redirect
+        }
         if (count($sm['files']) >= 500) {
             $sm['skippedFiles'] = ($sm['skippedFiles'] ?? 0) + 1;
             continue;
         }
         $file = audit_sitemap_read($state, $item, $urls, $queue, $alts, $cap);
+        $sm['seen'][$item['url']] = true;
+        $sm['seen'][$file['url']] = true;
+        if (!empty($file['final'])) {
+            $sm['seen'][$file['final']] = true;
+        }
+        if (!empty($file['drop'])) {
+            // A guessed location (/sitemap.xml) that only redirects to a sitemap that is read anyway: not listed.
+            continue;
+        }
         foreach ($file['children'] as $child) {
-            if (!in_array($child, array_column($sm['files'], 'url'), true) && !in_array($child, array_column($sm['queue'], 'url'), true)) {
-                $sm['queue'][] = ['url' => $child, 'source' => 'index', 'parent' => $item['url']];
+            if (!isset($sm['seen'][$child]) && !in_array($child, array_column($sm['queue'], 'url'), true)) {
+                $sm['queue'][] = ['url' => $child, 'source' => 'index', 'parent' => $file['url']];
             }
         }
         unset($file['children']);
@@ -316,7 +329,7 @@ function audit_sitemap_read(array &$state, array $item, array &$urls, array &$qu
 {
     $url = $item['url'];
     $file = ['url' => $url, 'source' => $item['source'], 'parent' => $item['parent'] ?? null, 'status' => 0, 'kind' => 'error', 'urls' => 0, 'sitemaps' => 0, 'bytes' => 0, 'gz' => false,
-        'errors' => [], 'lastmodBad' => 0, 'lastmodFuture' => 0, 'lastmodSamples' => [], 'foreign' => 0, 'foreignSamples' => [], 'children' => [], 'blocked' => false];
+        'errors' => [], 'warnings' => [], 'lastmodBad' => 0, 'lastmodFuture' => 0, 'lastmodSamples' => [], 'foreign' => 0, 'foreignSamples' => [], 'children' => [], 'blocked' => false];
     // Sitemaps on the site respect robots.txt like any other crawl request.
     if (audit_in_site($state, $url) && $state['settings']['respectRobots']) {
         [$ok] = audit_robots_check(audit_robots_get($state, audit_origin($url)), $url, 'self');
@@ -326,11 +339,22 @@ function audit_sitemap_read(array &$state, array $item, array &$urls, array &$qu
             return $file;
         }
     }
+    // Declared sitemaps (robots.txt, a sitemap index, Search Console) are the site's own statements; the
+    // "default" ones are locations the audit guesses. A guess that redirects is normal and not reported.
+    $declared = $item['source'] !== 'default';
+    $sm = $state['sitemaps'];
+    $known = fn(string $u) => isset($sm['seen'][$u]) || in_array($u, array_column($sm['queue'], 'url'), true);
     $tmp = tempnam(sys_get_temp_dir(), 'slsm');
     $fh = fopen($tmp, 'w+b');
     $res = ['status' => 0, 'error' => '', 'final' => $url];
     $cur = $url;
     for ($hop = 0; $hop <= 5; $hop++) {
+        if ($cur !== $url && $known($cur)) {
+            // Redirects to a sitemap that is (or will be) read on its own: do not download it twice.
+            $res['final'] = $cur;
+            $res['dup'] = true;
+            break;
+        }
         ftruncate($fh, 0);
         rewind($fh);
         $h = audit_curl($cur, ['accept' => 'xml', 'sink' => $fh, 'count' => 52428800 + 1, 'timeout' => 40]);
@@ -352,7 +376,18 @@ function audit_sitemap_read(array &$state, array $item, array &$urls, array &$qu
     fclose($fh);
     $file['status'] = $res['status'];
     $file['final'] = $res['final'];
+    $redirectNote = 'The sitemap URL redirects to ' . $res['final'] . '. List the final URL instead.';
     try {
+        if (!empty($res['dup'])) {
+            if (!$declared) {
+                $file['drop'] = true; // a guessed location that points at a sitemap read anyway: not listed at all
+            } else {
+                // Declared under a redirecting URL: report it once, count its URLs only under the final URL.
+                $file['kind'] = 'redirect';
+                $file['warnings'][] = $redirectNote;
+            }
+            return $file;
+        }
         if ($res['status'] !== 200 || $res['error'] !== '') {
             if (!($item['source'] === 'default' && $res['status'] === 404)) {
                 $file['errors'][] = $res['error'] !== '' ? $res['error'] : 'The sitemap answered HTTP ' . $res['status'] . '.';
@@ -362,7 +397,13 @@ function audit_sitemap_read(array &$state, array $item, array &$urls, array &$qu
             return $file;
         }
         if ($res['final'] !== $url) {
-            $file['errors'][] = 'The sitemap URL redirects to ' . $res['final'] . '. List the final URL instead.';
+            if ($declared) {
+                $file['warnings'][] = $redirectNote;
+            } else {
+                // Guessed location found at its final URL: list it under that URL, without a warning.
+                $file['url'] = $res['final'];
+                $file['guessed'] = $url;
+            }
         }
         $magic = (string) file_get_contents($tmp, false, null, 0, 2);
         $path = $tmp;
@@ -466,6 +507,11 @@ function audit_sitemap_read(array &$state, array $item, array &$urls, array &$qu
                     }
                 }
                 if (!audit_in_site($state, $norm)) {
+                    continue;
+                }
+                // Same form as crawled links: no tracking parameters, nothing under Cloudflare's /cdn-cgi/.
+                $norm = audit_crawl_url($norm);
+                if ($norm === null) {
                     continue;
                 }
                 $state['sitemaps']['urlCount']++;
@@ -800,9 +846,15 @@ function audit_record_finish(array &$state, array &$urls, array &$queue, array &
         $depth = $urls['list'][$tid][1];
         $ol = [];
         $ext = $nf = $ea = $httpl = $trk = $olx = 0;
-        foreach ($links as [$abs, $nofollow, $empty]) {
-            if (!audit_in_site($state, $abs)) {
+        foreach ($links as [$raw, $nofollow, $empty]) {
+            if (!audit_in_site($state, $raw)) {
                 $ext++;
+                continue;
+            }
+            // Cloudflare-internal links (/cdn-cgi/l/email-protection that Cloudflare writes in place of
+            // mailto: links, and similar) are not the site's pages: not crawled, checked or counted.
+            $abs = audit_crawl_url($raw);
+            if ($abs === null) {
                 continue;
             }
             if ($nofollow) {
@@ -814,7 +866,9 @@ function audit_record_finish(array &$state, array &$urls, array &$queue, array &
             if ($site['https'] && str_starts_with($abs, 'http://')) {
                 $httpl++;
             }
-            if (preg_match('/[?&](utm_[a-z]+|gclid|fbclid|msclkid|mc_cid|_hsenc)=/i', $abs)) {
+            if ($abs !== $raw) {
+                // Tracking parameters removed: counted for the "tracking parameters on internal links" notice;
+                // the crawl, the link graph and the page table use the clean URL.
                 $trk++;
             }
             $lid = $urls['map'][$abs] ?? null;
@@ -904,13 +958,7 @@ function audit_phase_images(array &$state, float $deadline): void
             }
         }
         if (!$active) {
-            $more = $queue['retry'] || $queue['q'] || $queue['qs'];
-            $wait = $interval - (microtime(true) - $lastStart);
-            if (!$stop && $more && $wait > 0 && $c['fetched'] < $maxPages && $deadline - microtime(true) > 3 + $wait) {
-                usleep((int) ($wait * 1e6) + 1000); // pacing between requests (crawl-delay or the default interval)
-                continue;
-            }
-            break;
+            break; // everything sampled, or no time left to start another request
         }
         curl_multi_exec($mh, $running);
         curl_multi_select($mh, 0.2);

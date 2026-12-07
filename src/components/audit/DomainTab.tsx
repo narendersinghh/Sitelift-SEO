@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { Archive, Check, Copy, Globe2, History, Loader2, Lock, Server, ShieldCheck, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Archive, Check, Copy, Globe2, History, Loader2, Lock, RefreshCw, Server, ShieldCheck, X } from 'lucide-react';
 import { auditApi } from '../../services/auditApi';
 import { errorMessage } from '../../services/api';
 import type { AuditDomainResponse, AuditLostRow, DomainFactPart } from '../../types/audit';
-import { Badge, NA, Note, Section, card, fmtDate, fmtN, shortUrl, tdCls, thCls } from './ui';
+import { Badge, NA, Note, Section, btnGhost, card, fmtDate, fmtN, shortUrl, tdCls, thCls } from './ui';
 
 type SourceKind = 'measured' | 'third_party';
 const SOURCE: Record<SourceKind, { label: string; cls: string; title: string }> = {
@@ -55,11 +55,62 @@ const PartCard: React.FC<{ icon: React.FC<{ className?: string }>; title: string
 );
 
 /** Domain health (registration, DNS, certificate, security headers) and Lost URLs of one audit run. */
-export const DomainTab: React.FC<{ siteId: string; run?: string; version: number; home?: string; lostEnabled: boolean }> = ({ siteId, run, version, home, lostEnabled }) => {
+export const DomainTab: React.FC<{
+  siteId: string;
+  run?: string;
+  version: number;
+  home?: string;
+  lostEnabled: boolean;
+  /** The Lost URLs check of this run may be retried (latest run, user may run audits, no audit running). */
+  canRetryLost?: boolean;
+  /** Called after a retry finished (the score and issues of the latest audit may have changed). */
+  onLostRetried?: () => void;
+}> = ({ siteId, run, version, home, lostEnabled, canRetryLost, onLostRetried }) => {
   const [d, setD] = useState<AuditDomainResponse | null>(null);
   const [rows, setRows] = useState<AuditLostRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retryNote, setRetryNote] = useState<string | null>(null);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const alive = useRef(true);
+  useEffect(
+    () => () => {
+      alive.current = false;
+    },
+    []
+  );
+
+  /** Retry only the Lost URLs check: each call works for about 40 s; call again until the server says done. */
+  const retryLost = async () => {
+    setRetrying(true);
+    setRetryError(null);
+    setRetryNote(null);
+    try {
+      for (let i = 0; i < 40 && alive.current; i++) {
+        const r = await auditApi.lostRetry(siteId);
+        if (!alive.current) return;
+        if (r.busy) {
+          setRetryNote('Waiting for another audit step of this website to finish.');
+          await new Promise(res => setTimeout(res, 4000));
+          continue;
+        }
+        setRetryNote(r.note || null);
+        if (r.done) break;
+      }
+      if (!alive.current) return;
+      setReloadKey(k => k + 1);
+      onLostRetried?.();
+    } catch (e) {
+      if (alive.current) setRetryError(errorMessage(e, 'The Lost URLs check could not be retried.'));
+    } finally {
+      if (alive.current) {
+        setRetrying(false);
+        setRetryNote(null);
+      }
+    }
+  };
 
   useEffect(() => {
     let off = false;
@@ -74,7 +125,7 @@ export const DomainTab: React.FC<{ siteId: string; run?: string; version: number
     return () => {
       off = true;
     };
-  }, [siteId, run, version]);
+  }, [siteId, run, version, reloadKey]);
 
   if (error) return <Note tone="error">{error}</Note>;
   if (!d || !rows)
@@ -233,8 +284,28 @@ export const DomainTab: React.FC<{ siteId: string; run?: string; version: number
           <Note>The Lost URLs check is turned off in the audit settings.</Note>
         ) : !lost ? (
           <Note>This audit has no Lost URLs data. It was made before the check existed; run the audit again.</Note>
+        ) : retrying ? (
+          <div className="flex items-start gap-2 text-xs text-slate-600" role="status">
+            <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[#101ec5]" />
+            <span>
+              Reading archived URLs from the Wayback Machine and checking them live. archive.org can be slow, so this may take a minute or two.
+              {retryNote ? ` ${retryNote}` : ''}
+            </span>
+          </div>
         ) : lost.skipped === 'unavailable' ? (
-          <Note tone="warn">The check was skipped: {lost.error || 'the Wayback Machine did not answer'}. It runs again with the next audit.</Note>
+          <div className="space-y-2">
+            <Note>
+              {(lost.error || 'The Wayback Machine (web.archive.org) did not answer.').replace(/\.?$/, '.')} {lost.retried ? 'A retry after the audit got no answer either. ' : ''}
+              archive.org is sometimes slow or busy; this does not affect the rest of the audit.{' '}
+              {canRetryLost ? 'You can retry this check now, without running the whole audit again.' : 'The check runs again with the next audit.'}
+            </Note>
+            {retryError && <Note tone="error">{retryError}</Note>}
+            {canRetryLost && (
+              <button type="button" onClick={retryLost} className={btnGhost}>
+                <RefreshCw className="w-3.5 h-3.5" /> Retry the Lost URLs check
+              </button>
+            )}
+          </div>
         ) : lost.skipped === 'stopped' ? (
           <Note>The audit was stopped early, so lost URLs were not checked.</Note>
         ) : lost.skipped === 'off' ? (

@@ -529,23 +529,41 @@ function wayback_first_capture(string $host): array
 /**
  * Historic HTML URLs of a host that answered 200 when archived (Wayback CDX, one row per URL, newest capture
  * date kept when the archive returns several). The CDX index ignores "www.", so www and bare hosts are both
- * included. Cached 30 days. Returns ['ok','urls' => [[url, lastTimestamp]], 'error','source','fetchedAt','cached'].
+ * included. Cached 30 days (a light result only 3 days, so the next audit tries the full list again).
+ *
+ * The CDX server does the filtering (statuscode:200, text/html), collapses captures to one per URL key and
+ * stops after $limit rows. archive.org is often slow, so the caller sets the timeout ($opts['timeout'],
+ * default 45 s) and can ask for a light query ($opts['light']: at most 150 rows, which the server reaches
+ * sooner) when a full one timed out.
+ * Returns ['ok','urls' => [[url, lastTimestamp]], 'error','detail','retryable','light','source','fetchedAt','cached'];
+ * retryable is true for a timeout, a network error or a 5xx answer (worth one more try), false for 429.
  */
-function wayback_history_urls(string $host, int $limit = 500): array
+function wayback_history_urls(string $host, int $limit = 500, array $opts = []): array
 {
     $bare = (string) preg_replace('/^www\./', '', strtolower(explode(':', $host)[0]));
     $key = 'hist:' . strtolower($host) . ':' . $limit;
     $c = domaininfo_cache_get('wayback', $key, WAYBACK_CACHE_DAYS);
-    if ($c) {
+    if ($c && (empty($c['light']) || strtotime((string) ($c['fetchedAt'] ?? '')) > time() - 3 * 86400)) {
         return ['cached' => true] + $c;
     }
-    $hostPart = strtolower($host);
-    $q = '?url=' . rawurlencode($hostPart . '/') . '&matchType=prefix&output=json&fl=original,statuscode,mimetype,timestamp'
-        . '&filter=statuscode:200&filter=mimetype:text/html&collapse=urlkey&limit=' . max(1, min(5000, $limit));
-    $r = domaininfo_get(domaininfo_endpoint('wayback_cdx') . $q, ['Accept: application/json'], 25, 4194304);
-    $out = ['ok' => false, 'source' => 'Wayback Machine CDX', 'fetchedAt' => gmdate('c'), 'error' => '', 'urls' => []];
+    $light = !empty($opts['light']);
+    $rows = $light ? min(150, $limit) : $limit;
+    $timeout = max(5, min(60, (int) ($opts['timeout'] ?? 45)));
+    $q = '?url=' . rawurlencode(strtolower($host) . '/') . '&matchType=prefix&output=json&fl=original,timestamp'
+        . '&filter=statuscode:200&filter=mimetype:text/html&collapse=urlkey&limit=' . max(1, min(5000, $rows));
+    $r = domaininfo_get(domaininfo_endpoint('wayback_cdx') . $q, ['Accept: application/json'], $timeout, 4194304);
+    $out = ['ok' => false, 'source' => 'Wayback Machine CDX', 'fetchedAt' => gmdate('c'), 'error' => '', 'detail' => '', 'retryable' => false, 'light' => $light, 'urls' => []];
+    if ($r['error'] === '' && trim($r['body']) !== '' && !is_array(json_decode($r['body'], true))) {
+        $r['error'] = 'Unreadable answer'; // e.g. an HTML error page with status 200
+    }
     if ($r['error'] !== '') {
-        return ['error' => $r['status'] === 429 ? 'The Wayback Machine asked us to slow down (HTTP 429). Try again later.' : 'The Wayback Machine did not answer (' . $r['error'] . ').'] + $out;
+        $st = (int) $r['status'];
+        $timedOut = str_starts_with($r['error'], 'Timed out');
+        $msg = $st === 429 ? 'The Wayback Machine (web.archive.org) asked us to slow down (HTTP 429).'
+            : ($timedOut ? 'The Wayback Machine (web.archive.org) took too long to answer.'
+            : ($st >= 500 ? 'The Wayback Machine (web.archive.org) is busy (HTTP ' . $st . ').'
+            : ($st === 0 ? 'The Wayback Machine (web.archive.org) could not be reached.' : 'The Wayback Machine (web.archive.org) answered ' . $r['error'] . '.')));
+        return ['error' => $msg, 'detail' => $r['error'], 'retryable' => $st !== 429 && ($st === 0 || $st >= 500 || $timedOut || $r['error'] === 'Unreadable answer')] + $out;
     }
     $seen = [];
     foreach (wayback_parse_cdx($r['body']) as $row) {
@@ -561,7 +579,7 @@ function wayback_history_urls(string $host, int $limit = 500): array
             continue;
         }
         $k = strtolower(preg_replace('~^https?://(www\.)?~i', '', $u));
-        if (!isset($seen[$k]) || strcmp((string) $row['timestamp'], (string) $seen[$k][1]) > 0) {
+        if (!isset($seen[$k]) || strcmp((string) ($row['timestamp'] ?? ''), (string) $seen[$k][1]) > 0) {
             $seen[$k] = [$u, (string) ($row['timestamp'] ?? '')];
         }
     }

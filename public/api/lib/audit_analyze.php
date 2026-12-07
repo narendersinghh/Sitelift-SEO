@@ -561,9 +561,11 @@ function audit_phase_analyze(array &$state, float $deadline): void
     $gsc = audit_read_file($dir . '/gsc_pages.json', null);
     $gscClicks = [];
     foreach ((array) ($gsc['rows'] ?? []) as $row) {
-        $nu = audit_url_norm((string) $row[0]);
+        // Search Console also reports tracking variants (?utm_source=chatgpt.com): fold them into the clean URL.
+        $nu = audit_crawl_url((string) $row[0]);
         if ($nu !== null && audit_in_site($state, $nu)) {
-            $gscClicks[$nu] = [(int) $row[1], (int) $row[2]];
+            $prev = $gscClicks[$nu] ?? [0, 0];
+            $gscClicks[$nu] = [$prev[0] + (int) $row[1], $prev[1] + (int) $row[2]];
         }
     }
     $complete = empty($state['crawl']['limitHit']) && empty($state['crawl']['abort']);
@@ -677,6 +679,9 @@ function audit_phase_analyze(array &$state, float $deadline): void
         }
         if ($f['foreign']) {
             $add('sitemap_foreign', -1, $f['url'], $f['foreign'] . ' URL(s), e.g. ' . ($f['foreignSamples'][0] ?? ''));
+        }
+        foreach ((array) ($f['warnings'] ?? []) as $w) {
+            $add('sitemap_redirect', -1, $f['url'], $w);
         }
     }
     foreach ((array) ($state['crawl']['qvHit'] ?? []) as $path => $n) {
@@ -799,7 +804,7 @@ function audit_phase_analyze(array &$state, float $deadline): void
 
     $state['stats'] = [
         'records' => count($P), 'known' => count($list), 'status' => $statusCounts, 'indexable' => $indexable, 'depth' => $depthHist,
-        'sitemapUrls' => (int) ($state['sitemaps']['urlCount'] ?? 0), 'sitemapNotChecked' => $smNotChecked + (int) ($state['sitemaps']['overCap'] ?? 0), 'sitemapFiles' => count($realFiles),
+        'sitemapUrls' => (int) ($state['sitemaps']['urlCount'] ?? 0), 'sitemapNotChecked' => $smNotChecked + (int) ($state['sitemaps']['overCap'] ?? 0), 'sitemapFiles' => count(array_filter($realFiles, fn($f) => $f['kind'] !== 'redirect')),
         'hreflangPages' => $hreflang['sets'], 'hreflangUnchecked' => $hreflang['unchecked'], 'images' => $imgStats, 'gscPages' => count($gscClicks),
         'avgTtfb' => ($tt = array_filter(array_map(fn($p) => $p['html'] && $p['st'] === 200 ? $p['ttfb'] : null, $P), fn($v) => $v !== null)) ? (int) round(array_sum($tt) / count($tt)) : null,
     ];
