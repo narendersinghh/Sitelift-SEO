@@ -140,6 +140,7 @@ const LOCAL_KEYS = new Set([STORAGE_KEYS.ACTIVE_WEBSITE_ID]);
 const MEMORY_KEYS = new Set([STORAGE_KEYS.AUTH_USER, STORAGE_KEYS.USERS]);
 
 import { Snapshot, snapshotOf } from './fingerprint';
+import { seoChannelSet } from './channels';
 
 /** Below this size the workspace load is fingerprinted on the main thread (a worker would not pay off). */
 const WORKER_MIN_BYTES = 1_500_000;
@@ -752,6 +753,20 @@ class StorageService {
   }
 
   // Page Metrics Daily
+  /** GA4 rows of the channels counted as SEO traffic (Settings > Data). What every sessions number shows. */
+  public getSeoPageMetrics(websiteId?: string): PageMetricDaily[] {
+    const all = this.getPageMetrics(websiteId);
+    const chans = seoChannelSet(this.getGlobalSettings().seoChannels);
+    const key = (websiteId || '*') + '|' + this.dataVersion(STORAGE_KEYS.PAGE_METRICS) + '|' + Array.from(chans).join(',');
+    const hit = this.seoRows.get(key);
+    if (hit && hit.src === all) return hit.rows;
+    const rows = all.filter(m => chans.has(m.channelGroup || 'Unassigned'));
+    if (this.seoRows.size > 40) this.seoRows.clear();
+    this.seoRows.set(key, { src: all, rows });
+    return rows;
+  }
+  private seoRows = new Map<string, { src: PageMetricDaily[]; rows: PageMetricDaily[] }>();
+
   public getPageMetrics(websiteId?: string): PageMetricDaily[] {
     const metrics = this.get<PageMetricDaily[]>(STORAGE_KEYS.PAGE_METRICS, []);
     if (websiteId) {
@@ -916,7 +931,7 @@ class StorageService {
       if (!urlMap[url]) {
         urlMap[url] = {
           pageUrl: url,
-          cleanPath: g.cleanPath,
+          cleanPath: g.cleanPath || url.replace(/^https?:\/\/[^/]+/, '').split(/[?#]/)[0] || '/',
           category: g.category || 'General',
           sessions: 0,
           clicks: 0,
@@ -978,7 +993,7 @@ class StorageService {
         .slice(0, 10);
 
       // Clean Title Generator
-      const pathSlug = entry.cleanPath.replace(/^\//, '').replace(/\//g, ' > ').replace(/-/g, ' ');
+      const pathSlug = (entry.cleanPath || '/').replace(/^\//, '').replace(/\//g, ' > ').replace(/-/g, ' ');
       const formattedTitle = pathSlug
         ? pathSlug.replace(/\b\w/g, l => l.toUpperCase())
         : 'Homepage • Main Portal';

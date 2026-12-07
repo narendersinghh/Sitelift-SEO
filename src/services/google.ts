@@ -1,7 +1,7 @@
 import { api } from './api';
 import { today } from '../utils/dates';
 import { storage } from './storage';
-import { Website, GaConnection, GscConnection, PageMetricDaily, GscQueryMetricDaily, SubmittedPageItem, SyncJob, SearchExtras, AiReferralRow, SearchDaily, ExtraSearchType, RankSegmentRow } from '../types';
+import { Website, GaConnection, GscConnection, PageMetricDaily, GscQueryMetricDaily, SubmittedPageItem, SyncJob, SearchExtras, AiReferralRow, SearchDaily, ExtraSearchType, RankSegmentRow, ChannelDailyRow } from '../types';
 
 export interface GoogleStatus {
   mode: 'service_account' | 'oauth';
@@ -485,6 +485,27 @@ export async function syncSearchExtras(website: Website, days = 90): Promise<{ o
       const rows: RankSegmentRow[] = (data.rankSegments.rows || []).map((r: any[]) => [String(r[0]), String(r[1]), String(r[2]), String(r[3]), Number(r[4]) || 0, Number(r[5]) || 0, Number(r[6]) || 0]);
       patch.rankSegments = { startDate: data.rankSegments.startDate, endDate: data.rankSegments.endDate, fetchedAt: new Date().toISOString(), rows };
       patch.rankSegmentsError = undefined;
+    }
+  }
+
+  // ---- Exact totals (used for headline numbers) ----
+  if (siteUrl && data.webDaily) {
+    if (data.webDaily.error) {
+      patch.webDailyError = data.webDaily.error.message || 'Search Console request failed.';
+      errors.push('Daily totals (Search Console): ' + patch.webDailyError);
+    } else {
+      patch.webDaily = mergeByDate(prev?.webDaily, dailyRows(data.webDaily.rows), from, to);
+      patch.webDailyError = undefined;
+    }
+  }
+  if (propertyId && data.channelDaily) {
+    if (data.channelDaily.error) {
+      patch.channelDailyError = data.channelDaily.error.message || 'GA4 request failed.';
+      errors.push('Daily totals (GA4): ' + patch.channelDailyError);
+    } else {
+      const fresh: ChannelDailyRow[] = (data.channelDaily.rows || []).map((r: any[]) => ({ date: String(r[0]), channel: String(r[1] || 'Unassigned'), sessions: Number(r[2]) || 0, users: Number(r[3]) || 0, engagedSessions: Number(r[4]) || 0, keyEvents: Number(r[5]) || 0 }));
+      patch.channelDaily = mergeByDate(prev?.channelDaily, fresh, from, to);
+      patch.channelDailyError = undefined;
     }
   }
 

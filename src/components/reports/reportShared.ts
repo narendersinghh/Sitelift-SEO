@@ -114,7 +114,7 @@ export const kpiCards = (report: MonthlyReport): KpiCard[] => {
     };
   };
   return [
-    count('sessions', 'Sessions', k.sessions, 'ga', 'pct'),
+    count('sessions', 'Organic sessions', k.organicSessions || k.sessions, 'ga', 'pct'),
     count('clicks', 'Organic clicks', k.clicks, 'gsc', 'pct'),
     count('impressions', 'Impressions', k.impressions, 'gsc', 'pct', true),
     ctr(),

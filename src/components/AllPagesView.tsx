@@ -34,6 +34,7 @@ import { joinPages, PageRow, PagesTab, readPagesTab, rowAsPage, writePagesTab } 
 import { useSitemap } from './pages/useSitemap';
 import { NotSeenBadge, SitemapEmpty, SitemapStatus, SourceBadges } from './pages/SitemapParts';
 import { can } from '../services/permissions';
+import { seoChannelLabel } from '../services/channels';
 
 /** "Add Task" from this page creates an on-page optimisation (title, meta, headings, internal links). */
 const ADD_TASK_TYPE: ActivityType = 'title_meta_improvement';
@@ -189,7 +190,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
   // ---- Data: recomputed only when the stored data changes (never per row or per keystroke) ----
   const gscConn = storage.getGscConnections()[website.id];
   const gaConn = storage.getGaConnections()[website.id];
-  const ga4All = storage.getPageMetrics();
+  const ga4All = storage.getSeoPageMetrics();
   const ga4Ref = ga4All.length ? ga4All : EMPTY_ROWS; // the stored array keeps its identity until a sync replaces it
   const hidden = storage.getHiddenPagePaths(website.id);
   const hiddenStamp = `${hidden.length}|${hidden[hidden.length - 1] || ''}`;
@@ -572,7 +573,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
               className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none"
             >
               <option value="clicks">Sort: GSC Clicks</option>
-              <option value="sessions">Sort: GA4 Sessions</option>
+              <option value="sessions">Sort: Organic sessions</option>
               <option value="impressions">Sort: Impressions</option>
               <option value="position">Sort: Avg Position</option>
               <option value="lastmod">Sort: Sitemap last modified</option>
@@ -653,7 +654,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                 <th className={th + ' text-right'} title="Search Console clicks, with click-through rate">Clicks</th>
                 <th className={th + ' text-right hidden md:table-cell'} title="Search Console impressions">Impressions</th>
                 <th className={th + ' text-right hidden md:table-cell'} title="Average Google position (lower is better)">Position</th>
-                <th className={th + ' text-right hidden sm:table-cell'} title="GA4 sessions from all channels (search, direct, social, referral and others)">Sessions</th>
+                <th className={th + ' text-right hidden sm:table-cell'} title={`GA4 organic sessions (${seoChannelLabel(storage.getSettings().seoChannels)}), counted on the landing page`}>Organic sessions</th>
                 <th className={th + ' w-20'}><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
@@ -876,9 +877,9 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
               {/* Metrics Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
-                  <div className="text-[11px] text-slate-500 font-bold uppercase">GA4 Sessions</div>
+                  <div className="text-[11px] text-slate-500 font-bold uppercase">Organic sessions</div>
                   <div className="text-2xl font-bold text-slate-900 mt-1">{selectedPageForModal.totalSessions.toLocaleString()}</div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">All channels, not only search</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">{seoChannelLabel(storage.getSettings().seoChannels)}</div>
                 </div>
 
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">

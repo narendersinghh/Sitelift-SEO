@@ -87,7 +87,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
 
   // Google Search Console rows and GA4 sessions, both over the same latest 28 days of data.
   const gscRows = storage.getGscQueries(website.id);
-  const allPageMetrics = storage.getPageMetrics(website.id);
+  const allPageMetrics = storage.getSeoPageMetrics(website.id);
   const windowEnd = dataEndDate(gscRows.length ? gscRows.map(r => r.date) : allPageMetrics.map(m => m.date));
   const windowStart = addDays(windowEnd, -27);
   const kwNorm = keyword.keyword.toLowerCase().trim();

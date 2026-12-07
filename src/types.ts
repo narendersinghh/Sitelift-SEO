@@ -1079,6 +1079,8 @@ export interface GlobalSettings {
   emailNotifications: boolean;
   notificationEmail: string;
   aiSettings?: AiSettings;
+  /** GA4 default channel groups counted as SEO (organic) sessions. Missing = DEFAULT_SEO_CHANNELS. */
+  seoChannels?: string[];
   /** Feature modules switched on or off in Settings > Modules (missing = on). */
   modules?: Partial<Record<string, boolean>>;
 }
@@ -1287,6 +1289,21 @@ export interface SearchExtras {
   /** Search Console rows for the tracked keywords split by country, device and page (28 days), for rank estimates. */
   rankSegments?: { startDate: string; endDate: string; fetchedAt: string; rows: RankSegmentRow[] };
   rankSegmentsError?: string;
+  /** Search Console web totals per day (property level, includes anonymised queries): matches the Search Console UI. */
+  webDaily?: SearchDaily[];
+  webDailyError?: string;
+  /** GA4 totals per day and default channel group (no page split): matches the GA4 UI. */
+  channelDaily?: ChannelDailyRow[];
+  channelDailyError?: string;
+}
+
+export interface ChannelDailyRow {
+  date: string;
+  channel: string;
+  sessions: number;
+  users: number;
+  engagedSessions: number;
+  keyEvents: number;
 }
 
 /** [query, country (ISO alpha-3, lower case), device (MOBILE | DESKTOP | TABLET), page, clicks, impressions, position] */
