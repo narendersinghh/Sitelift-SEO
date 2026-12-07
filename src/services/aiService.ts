@@ -260,7 +260,6 @@ Respond in strict JSON format:
           relatedKeyword: item.relatedKeyword,
           month: monthStr,
           status: 'suggested',
-          assignedUser: 'AI SEO Assistant',
           dueDate: `${monthStr}-25`,
           notes: 'Synthesized via AI Engine using real GA4/GSC drop metrics.',
           createdAt: new Date().toISOString()

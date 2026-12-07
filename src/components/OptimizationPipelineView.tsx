@@ -38,6 +38,8 @@ import { ChangeCell, PositionCell, fmt, signed, th, td } from './ui/metrics';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs } from './ui/CapsuleTabs';
 import { can } from '../services/permissions';
+import { assigneeName, type Assignee } from '../services/assignees';
+import { AssigneeSelect } from './ui/AssigneeSelect';
 
 /** Host without scheme, port, path or a leading "www.", lower-cased. */
 const bareHost = (s: string) =>
@@ -114,7 +116,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
   const [taskTitle, setTaskTitle] = useState('');
   const [taskType, setTaskType] = useState<ActivityType>('content_refresh');
   const [taskPriority, setTaskPriority] = useState<'low' | 'medium' | 'high' | 'critical'>('high');
-  const [taskAssignee, setTaskAssignee] = useState('SEO Specialist');
+  const [taskAssignee, setTaskAssignee] = useState<Assignee>({});
   const [taskDueDate, setTaskDueDate] = useState(() => addDays(today(), 14));
   const [taskPlannedDate, setTaskPlannedDate] = useState(() => today());
   const [taskNotes, setTaskNotes] = useState('');
@@ -181,7 +183,8 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
       relatedPageUrl: targetUrl,
       month: taskPlannedDate.slice(0, 7),
       status: 'approved' as const,
-      assignedUser: taskAssignee,
+      assignedUserId: taskAssignee.assignedUserId,
+      assignedUser: taskAssignee.assignedUser,
       dueDate: taskDueDate,
       plannedDate: taskPlannedDate,
       notes: taskNotes,
@@ -710,7 +713,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                       <div className="flex items-center gap-3 text-[12px] text-slate-500 flex-wrap">
                         <span className="flex items-center gap-1">
                           <User className="w-3 h-3 text-slate-400" />
-                          {event.assignedUser || 'SEO Team'}
+                          {assigneeName(event) || 'Unassigned'}
                         </span>
                         <span>•</span>
                         <span>Planned: <strong className="text-slate-800 font-mono">{event.plannedDate}</strong></span>
@@ -875,11 +878,12 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Assignee</label>
-                  <input
-                    type="text"
+                  <label htmlFor="pipeline-task-assignee" className="block text-xs font-semibold text-slate-700 mb-1">Assignee</label>
+                  <AssigneeSelect
+                    id="pipeline-task-assignee"
                     value={taskAssignee}
-                    onChange={e => setTaskAssignee(e.target.value)}
+                    websiteId={website.id}
+                    onChange={setTaskAssignee}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-500"
                   />
                 </div>

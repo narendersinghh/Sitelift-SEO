@@ -101,6 +101,7 @@ export function computeOptimizationPipeline(
         startedDate: act.startedDate || (act.status === 'in_progress' || act.status === 'completed' ? pDate : undefined),
         completedDate: act.completedDate || (act.status === 'completed' ? act.dueDate || pDate : undefined),
         assignedUser: act.assignedUser,
+        assignedUserId: act.assignedUserId,
         effort: act.effort,
         impact: act.impact,
         notes: act.notes
