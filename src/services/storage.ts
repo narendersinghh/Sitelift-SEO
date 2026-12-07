@@ -725,6 +725,19 @@ class StorageService {
     return new Set(this.get<Record<string, string[]>>(STORAGE_KEYS.HIDDEN_PAGES, {})[websiteId] || []);
   }
 
+  /** Paths removed from All Pages (also used to hide sitemap and GA4 pages there). */
+  public getHiddenPagePaths(websiteId: string): string[] {
+    return this.get<Record<string, string[]>>(STORAGE_KEYS.HIDDEN_PAGES, {})[websiteId] || [];
+  }
+
+  /** Hide paths from All Pages without touching stored metrics (pages that are only in the sitemap or GA4). */
+  public hidePagePaths(websiteId: string, paths: string[]): void {
+    if (!paths.length) return;
+    const hidden = this.get<Record<string, string[]>>(STORAGE_KEYS.HIDDEN_PAGES, {});
+    hidden[websiteId] = Array.from(new Set([...(hidden[websiteId] || []), ...paths])).slice(-5000);
+    this.set(STORAGE_KEYS.HIDDEN_PAGES, hidden);
+  }
+
   public deleteSubmittedPage(websiteId: string, pageIdOrUrl: string): void {
     this.bulkDeleteSubmittedPages(websiteId, [pageIdOrUrl]);
   }

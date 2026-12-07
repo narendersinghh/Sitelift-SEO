@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { urlPath } from '../utils/keywordUrl';
 import {
   FileText,
@@ -21,14 +21,18 @@ import {
   Zap,
   X,
   Check,
-  Trash2
+  Trash2,
+  Map as MapIcon
 } from 'lucide-react';
-import { Website, SubmittedPageItem, Activity, ActivityType } from '../types';
+import { Website, SubmittedPageItem, Activity, ActivityType, PageMetricDaily } from '../types';
 import { storage } from '../services/storage';
 import { addDays, currentMonth, dataEndDate, today } from '../utils/dates';
 import { fmt, compact, StackCell, PositionCell, th, td } from './ui/metrics';
 import { Modal } from './ui/Modal';
-import { CapsuleTabs } from './ui/CapsuleTabs';
+import { CapsuleTabs, capsuleTabPanelProps } from './ui/CapsuleTabs';
+import { joinPages, PageRow, PagesTab, readPagesTab, rowAsPage, writePagesTab } from '../services/sitemapPages';
+import { useSitemap } from './pages/useSitemap';
+import { NotSeenBadge, SitemapEmpty, SitemapStatus, SourceBadges } from './pages/SitemapParts';
 import { can } from '../services/permissions';
 
 /** "Add Task" from this page creates an on-page optimisation (title, meta, headings, internal links). */
@@ -84,59 +88,203 @@ interface AllPagesViewProps {
   onNavigateToKeywords?: () => void;
 }
 
+type PageFilter =
+  | 'all'
+  | 'indexed'
+  | 'not_seen'
+  | 'not_indexed'
+  | 'zero_traffic'
+  | 'top_performers'
+  | 'sitemap_not_search'
+  | 'search_not_sitemap'
+  | 'ga4_only';
+
+type SortKey = 'clicks' | 'sessions' | 'impressions' | 'position' | 'lastmod';
+
+const EMPTY_ROWS: PageMetricDaily[] = [];
+const PAGE_SIZE = 50;
+
+const isNotIndexed = (r: PageRow) => !!r.page && NOT_INDEXED_STATUSES.includes(r.page.indexStatus);
+
+const matchesFilter = (r: PageRow, f: PageFilter): boolean => {
+  switch (f) {
+    case 'indexed':
+      return r.impressions > 0;
+    case 'not_seen':
+      return !(r.impressions > 0);
+    case 'not_indexed':
+      return isNotIndexed(r);
+    case 'zero_traffic':
+      return r.clicks === 0 && r.sessions === 0;
+    case 'top_performers':
+      return r.clicks > 50;
+    case 'sitemap_not_search':
+      return r.inSitemap && !(r.impressions > 0);
+    case 'search_not_sitemap':
+      return r.inSearch && !r.inSitemap;
+    case 'ga4_only':
+      return r.inGa4 && !r.inSearch && !r.inSitemap;
+    default:
+      return true;
+  }
+};
+
+const FILTERS: PageFilter[] = ['all', 'indexed', 'not_seen', 'not_indexed', 'zero_traffic', 'top_performers', 'sitemap_not_search', 'search_not_sitemap', 'ga4_only'];
+
+/** One pass over the rows: how many match each filter. */
+const countFilters = (rows: PageRow[]): Record<PageFilter, number> => {
+  const c = Object.fromEntries(FILTERS.map(f => [f, 0])) as Record<PageFilter, number>;
+  for (const r of rows) for (const f of FILTERS) if (matchesFilter(r, f)) c[f]++;
+  return c;
+};
+
 export const AllPagesView: React.FC<AllPagesViewProps> = ({
   website,
   onOpenActivityPlanner,
   onNavigateToConnections,
   onNavigateToKeywords
 }) => {
-  const [activeTab, setActiveTab] = useState<
-    'all' | 'indexed' | 'not_indexed' | 'zero_traffic' | 'zero_impressions' | 'top_performers'
-  >('all');
+  const [tab, setTabState] = useState<PagesTab>(() => readPagesTab());
+  const [filter, setFilter] = useState<PageFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [selectedStatus, setSelectedStatus] = useState('all');
-  const [sortBy, setSortBy] = useState<'clicks' | 'sessions' | 'impressions' | 'position' | 'crawled'>('clicks');
+  const [sortBy, setSortBy] = useState<SortKey>('clicks');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
   const [currentPage, setCurrentPage] = useState(1);
-  const PAGE_SIZE = 50;
 
-  // Selection & Bulk deletion state
-  const [selectedPageIds, setSelectedPageIds] = useState<Set<string>>(new Set());
+  // Selection & Bulk deletion state (row keys)
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [dataVersion, setDataVersion] = useState(0);
   const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
-  
+
   // Research & Plan Modal State
   const [selectedPageForModal, setSelectedPageForModal] = useState<SubmittedPageItem | null>(null);
+  const [selectedRow, setSelectedRow] = useState<PageRow | null>(null);
   const [planTaskTitle, setPlanTaskTitle] = useState('');
   const [planTaskPriority, setPlanTaskPriority] = useState<'critical' | 'high' | 'medium' | 'low'>('high');
   const [taskAddedToast, setTaskAddedToast] = useState(false);
   const modalTitleId = useId();
 
   const canEdit = can('keywords');
+  const sitemap = useSitemap(website.id);
 
-  // Fetch submitted pages from storage
-  const submittedPages = storage.getSubmittedPages(website.id);
+  // Follow the tab in the URL (back/forward, links), and write it there when it changes.
+  useEffect(() => {
+    const f = () => setTabState(readPagesTab());
+    window.addEventListener('hashchange', f);
+    return () => window.removeEventListener('hashchange', f);
+  }, []);
+  const setTab = (t: PagesTab) => {
+    setTabState(t);
+    writePagesTab(t);
+    setCurrentPage(1);
+    setFilter('all');
+  };
+  useEffect(() => {
+    setSelectedKeys(new Set());
+    setCurrentPage(1);
+  }, [website.id]);
 
-  const handleToggleSelectPage = (id: string) => {
-    setSelectedPageIds(prev => {
+  // ---- Data: recomputed only when the stored data changes (never per row or per keystroke) ----
+  const gscConn = storage.getGscConnections()[website.id];
+  const gaConn = storage.getGaConnections()[website.id];
+  const ga4All = storage.getPageMetrics();
+  const ga4Ref = ga4All.length ? ga4All : EMPTY_ROWS; // the stored array keeps its identity until a sync replaces it
+  const hidden = storage.getHiddenPagePaths(website.id);
+  const hiddenStamp = `${hidden.length}|${hidden[hidden.length - 1] || ''}`;
+  const syncStamp = `${gscConn?.lastSyncedAt || ''}|${gaConn?.lastSyncedAt || ''}`;
+
+  const searchPages = useMemo(
+    () => storage.getSubmittedPages(website.id),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [website.id, syncStamp, hiddenStamp, dataVersion]
+  );
+  const joined = useMemo(
+    () =>
+      joinPages({
+        websiteId: website.id,
+        domain: website.domain,
+        searchPages,
+        ga4Rows: ga4Ref,
+        sitemapUrls: sitemap.data?.urls || [],
+        hiddenPaths: storage.getHiddenPagePaths(website.id)
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [website.id, website.domain, searchPages, ga4Ref, sitemap.data, hiddenStamp]
+  );
+
+  const baseRows = tab === 'sitemap' ? joined.sitemap : joined.all;
+  const counts = useMemo(() => countFilters(baseRows), [baseRows]);
+  const categories = useMemo(() => Array.from(new Set(baseRows.map(r => r.category))).filter(Boolean), [baseRows]);
+
+  const hasSearchData = searchPages.length > 0 || !!gscConn?.siteUrl;
+  const anyGa = useMemo(() => joined.all.some(r => r.inGa4), [joined]);
+  const hasGaData = anyGa || !!gaConn?.propertyId;
+  const sitemapRead = !!sitemap.data?.fetchedAt;
+  const indexStatusKnown = counts.not_indexed > 0;
+
+  const filteredRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const out = baseRows.filter(r => {
+      if (filter !== 'all' && !matchesFilter(r, filter)) return false;
+      if (selectedCategory !== 'all' && r.category !== selectedCategory) return false;
+      if (selectedStatus !== 'all' && r.page?.indexStatus !== selectedStatus) return false;
+      if (q && !r.haystack.includes(q)) return false;
+      return true;
+    });
+    const dir = sortDirection === 'asc' ? 1 : -1;
+    const val = (r: PageRow): number => {
+      switch (sortBy) {
+        case 'sessions':
+          return r.sessions;
+        case 'impressions':
+          return r.impressions;
+        case 'position':
+          return r.position || 999;
+        case 'lastmod': {
+          const t = r.lastmod ? Date.parse(r.lastmod) : NaN;
+          return Number.isFinite(t) ? t : -1;
+        }
+        default:
+          return r.clicks;
+      }
+    };
+    return out.sort((a, b) => (val(a) - val(b)) * dir);
+  }, [baseRows, filter, selectedCategory, selectedStatus, searchQuery, sortBy, sortDirection]);
+
+  const totalCount = baseRows.length;
+  const totalPages = Math.ceil(filteredRows.length / PAGE_SIZE) || 1;
+  const page = Math.min(currentPage, totalPages);
+  const paginatedRows = filteredRows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  const handleToggleSelect = (key: string) => {
+    setSelectedKeys(prev => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   };
 
-  /** Removes pages: hides them from the list (also after later syncs) and deletes their stored GA4 / GSC rows. */
-  const removePages = (ids: string[]) => storage.bulkDeleteSubmittedPages(website.id, ids);
+  /**
+   * Removes pages: hides them from the list (also after later syncs and sitemap reads) and deletes their
+   * stored GA4 / GSC rows when Search Console listed them.
+   */
+  const removeRows = (keys: string[]) => {
+    const rows = keys.map(k => joined.byKey.get(k)).filter((r): r is PageRow => !!r);
+    const ids = rows.flatMap(r => r.pages.map(p => p.id));
+    if (ids.length) storage.bulkDeleteSubmittedPages(website.id, ids);
+    storage.hidePagePaths(website.id, rows.map(r => r.path));
+  };
 
-  const handleDeleteSingle = (id: string, e: React.MouseEvent) => {
+  const handleDeleteSingle = (key: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!window.confirm('Are you sure you want to remove this page?')) return;
-    removePages([id]);
-    setSelectedPageIds(prev => {
+    removeRows([key]);
+    setSelectedKeys(prev => {
       const next = new Set(prev);
-      next.delete(id);
+      next.delete(key);
       return next;
     });
     setDataVersion(v => v + 1);
@@ -145,85 +293,25 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
   };
 
   const handleBulkDelete = () => {
-    const ids: string[] = Array.from(selectedPageIds);
-    if (ids.length === 0) return;
-    if (!window.confirm(`Are you sure you want to delete ${ids.length} selected pages?`)) return;
-    removePages(ids);
-    setSelectedPageIds(new Set());
+    const keys: string[] = Array.from(selectedKeys);
+    if (keys.length === 0) return;
+    if (!window.confirm(`Are you sure you want to delete ${keys.length} selected pages?`)) return;
+    removeRows(keys);
+    setSelectedKeys(new Set());
     setDataVersion(v => v + 1);
-    setFeedbackToast(`Successfully deleted ${ids.length} pages`);
+    setFeedbackToast(`Successfully deleted ${keys.length} pages`);
     setTimeout(() => setFeedbackToast(null), 3000);
   };
 
-  // Filter based on active tab and search filters
-  const filteredPages = submittedPages.filter(page => {
-    // Tab filter
-    // "Seen in search" = had impressions in Search Console (proof it was indexed in that period).
-    if (activeTab === 'indexed' && !(page.totalImpressions > 0)) return false;
-    if (activeTab === 'not_indexed' && !NOT_INDEXED_STATUSES.includes(page.indexStatus)) return false;
-    if (activeTab === 'zero_traffic' && !page.isZeroTraffic) return false;
-    if (activeTab === 'zero_impressions' && !page.isZeroImpressions) return false;
-    if (activeTab === 'top_performers' && !page.isTopPerformer) return false;
+  const openRow = (r: PageRow) => {
+    setSelectedRow(r);
+    setSelectedPageForModal(rowAsPage(r, website.id));
+  };
 
-    // Category filter
-    if (selectedCategory !== 'all' && page.category !== selectedCategory) return false;
-
-    // Status filter
-    if (selectedStatus !== 'all' && page.indexStatus !== selectedStatus) return false;
-
-    // Search query
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      const matchUrl = page.cleanPath.toLowerCase().includes(q) || page.pageUrl.toLowerCase().includes(q);
-      const matchTitle = page.title.toLowerCase().includes(q);
-      const matchQuery = page.topQueries.some(tq => tq.query.toLowerCase().includes(q));
-      if (!matchUrl && !matchTitle && !matchQuery) return false;
-    }
-
-    return true;
-  });
-
-  // Sort
-  filteredPages.sort((a, b) => {
-    let valA = 0;
-    let valB = 0;
-
-    if (sortBy === 'clicks') {
-      valA = a.totalClicks;
-      valB = b.totalClicks;
-    } else if (sortBy === 'sessions') {
-      valA = a.totalSessions;
-      valB = b.totalSessions;
-    } else if (sortBy === 'impressions') {
-      valA = a.totalImpressions;
-      valB = b.totalImpressions;
-    } else if (sortBy === 'position') {
-      valA = a.avgPosition || 999;
-      valB = b.avgPosition || 999;
-      // for position, lower is better by default in asc
-      return sortDirection === 'asc' ? valA - valB : valB - valA;
-    } else if (sortBy === 'crawled') {
-      valA = new Date(a.lastCrawledAt).getTime();
-      valB = new Date(b.lastCrawledAt).getTime();
-    }
-
-    return sortDirection === 'asc' ? valA - valB : valB - valA;
-  });
-
-  // KPI Metrics
-  const totalCount = submittedPages.length;
-  // Index status is not checked (no URL Inspection). Only pages with impressions are known to be in Google's index,
-  // and "not indexed" is only counted for pages with an explicit not-indexed status.
-  const indexedCount = submittedPages.filter(p => p.totalImpressions > 0).length;
-  const notIndexedCount = submittedPages.filter(p => NOT_INDEXED_STATUSES.includes(p.indexStatus)).length;
-  const indexStatusKnown = notIndexedCount > 0;
-  const zeroTrafficCount = submittedPages.filter(p => p.isZeroTraffic).length;
-  const zeroImpCount = submittedPages.filter(p => p.isZeroImpressions).length;
-
-  const categories = Array.from(new Set(submittedPages.map(p => p.category))).filter(Boolean);
-
-  const totalPages = Math.ceil(filteredPages.length / PAGE_SIZE) || 1;
-  const paginatedPages = filteredPages.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const pickFilter = (f: PageFilter) => {
+    setFilter(f);
+    setCurrentPage(1);
+  };
 
   const getStatusBadge = (status: SubmittedPageItem['indexStatus'], label: string) => {
     switch (status) {
@@ -301,20 +389,74 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
     }, 3000);
   };
 
+  const na = <span className="text-slate-400 font-mono">n/a</span>;
+  const colCount = (canEdit ? 1 : 0) + (tab === 'all' ? 7 : 6);
+
+  // KPI cards: shortcuts to the filters of the current tab.
+  const cards: { f: PageFilter; label: string; value: React.ReactNode; sub: string; tone: string; ring: string; disabled?: boolean; title?: string }[] =
+    tab === 'sitemap'
+      ? [
+          { f: 'all', label: 'Sitemap URLs', value: sitemapRead ? totalCount : 'n/a', sub: 'Listed in the sitemap', tone: 'bg-blue-50/60 border-blue-200 text-blue-900', ring: 'ring-blue-400 border-blue-400 bg-blue-100/70' },
+          { f: 'indexed', label: 'Seen in Search', value: counts.indexed, sub: 'Had impressions (GSC)', tone: 'bg-emerald-50/60 border-emerald-200 text-emerald-900', ring: 'ring-emerald-400 border-emerald-500 bg-emerald-100/80' },
+          { f: 'not_seen', label: 'Not seen in search', value: hasSearchData ? counts.not_seen : 'n/a', sub: hasSearchData ? 'No impressions in the period' : 'Search Console not synced', tone: 'bg-slate-50 border-slate-200 text-slate-900', ring: 'ring-slate-400 border-slate-500 bg-slate-100', disabled: !hasSearchData },
+          { f: 'zero_traffic', label: 'Zero Traffic', value: counts.zero_traffic, sub: '0 clicks and 0 sessions', tone: 'bg-rose-50/60 border-rose-200 text-rose-900', ring: 'ring-rose-400 border-rose-500 bg-rose-100/80' },
+          { f: 'top_performers', label: 'Top Performers', value: counts.top_performers, sub: 'More than 50 clicks', tone: 'bg-purple-50/60 border-purple-200 text-purple-900', ring: 'ring-purple-400 border-purple-500 bg-purple-100/80' }
+        ]
+      : [
+          { f: 'all', label: 'Total URLs', value: totalCount, sub: 'Sitemap, Search and GA4', tone: 'bg-blue-50/60 border-blue-200 text-blue-900', ring: 'ring-blue-400 border-blue-400 bg-blue-100/70' },
+          { f: 'sitemap_not_search', label: 'Never in search', value: sitemapRead ? counts.sitemap_not_search : 'n/a', sub: 'In sitemap, no impressions', tone: 'bg-slate-50 border-slate-200 text-slate-900', ring: 'ring-slate-400 border-slate-500 bg-slate-100', disabled: !sitemapRead },
+          { f: 'search_not_sitemap', label: 'Missing from sitemap', value: sitemapRead ? counts.search_not_sitemap : 'n/a', sub: 'Getting search traffic', tone: 'bg-amber-50/60 border-amber-200 text-amber-900', ring: 'ring-amber-400 border-amber-500 bg-amber-100/80', disabled: !sitemapRead },
+          { f: 'ga4_only', label: 'GA4 only', value: counts.ga4_only, sub: 'Not in sitemap or search', tone: 'bg-yellow-50 border-yellow-200 text-yellow-900', ring: 'ring-yellow-400 border-yellow-500 bg-yellow-100' },
+          { f: 'zero_traffic', label: 'Zero Traffic', value: counts.zero_traffic, sub: '0 clicks and 0 sessions', tone: 'bg-rose-50/60 border-rose-200 text-rose-900', ring: 'ring-rose-400 border-rose-500 bg-rose-100/80' }
+        ];
+
+  const noSitemapTitle = 'Read the sitemap first (Submitted pages tab, Refresh sitemap)';
+  const filterTabs =
+    tab === 'sitemap'
+      ? [
+          { id: 'all' as PageFilter, label: 'All sitemap URLs', count: totalCount },
+          { id: 'indexed' as PageFilter, label: 'Seen in search', dotClassName: 'bg-emerald-500', count: counts.indexed },
+          { id: 'not_seen' as PageFilter, label: 'Not seen in search', dotClassName: 'bg-slate-400', count: counts.not_seen, disabled: !hasSearchData },
+          ...(indexStatusKnown ? [{ id: 'not_indexed' as PageFilter, label: 'Not Indexed', dotClassName: 'bg-amber-500', count: counts.not_indexed }] : []),
+          { id: 'zero_traffic' as PageFilter, label: 'Zero Traffic', dotClassName: 'bg-rose-500', count: counts.zero_traffic },
+          { id: 'top_performers' as PageFilter, label: 'Top Performers', dotClassName: 'bg-purple-500', count: counts.top_performers }
+        ]
+      : [
+          { id: 'all' as PageFilter, label: 'All URLs', count: totalCount },
+          { id: 'sitemap_not_search' as PageFilter, label: 'In sitemap but never shown in search', dotClassName: 'bg-slate-400', count: sitemapRead ? counts.sitemap_not_search : 'n/a', disabled: !sitemapRead, title: sitemapRead ? 'Listed in the sitemap, with no impressions in the synced Search Console period' : noSitemapTitle },
+          { id: 'search_not_sitemap' as PageFilter, label: 'Getting search traffic but missing from sitemap', dotClassName: 'bg-amber-500', count: sitemapRead ? counts.search_not_sitemap : 'n/a', disabled: !sitemapRead, title: sitemapRead ? 'Shown in Google search (Search Console), but no sitemap lists it' : noSitemapTitle },
+          { id: 'ga4_only' as PageFilter, label: 'GA4 only', dotClassName: 'bg-[#f5d708]', count: counts.ga4_only, title: 'Pages with GA4 sessions that are neither in the sitemap nor in Search Console' },
+          { id: 'indexed' as PageFilter, label: 'Seen in search', dotClassName: 'bg-emerald-500', count: counts.indexed },
+          ...(indexStatusKnown ? [{ id: 'not_indexed' as PageFilter, label: 'Not Indexed', dotClassName: 'bg-amber-500', count: counts.not_indexed }] : []),
+          { id: 'zero_traffic' as PageFilter, label: 'Zero Traffic', dotClassName: 'bg-rose-500', count: counts.zero_traffic },
+          { id: 'top_performers' as PageFilter, label: 'Top Performers', dotClassName: 'bg-purple-500', count: counts.top_performers }
+        ];
+
   return (
     <div className="space-y-6">
-      
+
       {/* View Header */}
       <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
         <div className="w-full">
           <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
-            <Layers className="w-5 h-5 text-blue-600" />
+            <Layers className="w-5 h-5 text-[#101ec5]" />
             All Pages
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Every URL that appears in this site's Search Console or GA4 data. Index status is not checked; use URL Inspection in Search Console for that.
+            Submitted pages are the URLs in this site's sitemaps, with Search Console and GA4 data added. All also lists the pages Search Console or GA4 saw that no sitemap lists. Index status is not checked; use URL Inspection in Search Console for that.
           </p>
         </div>
+
+        <CapsuleTabs
+          ariaLabel="Page list"
+          idBase="allpages"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { id: 'sitemap', label: 'Submitted pages (Sitemap)', icon: MapIcon, count: sitemapRead ? joined.sitemap.length : undefined },
+            { id: 'all', label: 'All', icon: Layers, count: joined.all.length }
+          ]}
+        />
 
         <div className="flex items-center gap-2.5 flex-wrap pt-2 border-t border-slate-100">
           <div
@@ -322,7 +464,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
             title="Pages with impressions are in Google's index. For other pages the index status is unknown."
           >
             <Clock className="w-4 h-4 text-slate-500" />
-            <span>Index status not checked · {indexedCount}/{totalCount} URLs had search impressions</span>
+            <span>Index status not checked · {counts.indexed}/{totalCount} URLs had search impressions</span>
           </div>
           {onOpenActivityPlanner && (
             <button
@@ -336,112 +478,49 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
         </div>
       </div>
 
+      <div {...capsuleTabPanelProps('allpages', tab)} className="space-y-6">
+      {tab === 'sitemap' && (
+        <SitemapStatus
+          data={sitemap.data}
+          loading={sitemap.loading}
+          refreshing={sitemap.refreshing}
+          error={sitemap.error}
+          onRefresh={sitemap.refresh}
+          shownCount={joined.sitemap.length}
+        />
+      )}
+
       {/* KPI Cards Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-        <div
-          onClick={() => setActiveTab('all')}
-          className={`p-4 rounded-2xl border transition-all cursor-pointer shadow-xs ${
-            activeTab === 'all'
-              ? 'bg-blue-100/70 border-blue-400 ring-2 ring-blue-400'
-              : 'bg-blue-50/60 border-blue-200 hover:bg-blue-100/50'
-          }`}
-        >
-          <div className="text-xs font-bold text-blue-800 uppercase tracking-wider">Total URLs</div>
-          <div className="text-2xl font-extrabold text-blue-950 mt-1">{totalCount}</div>
-          <div className="text-xs text-blue-700/80 mt-0.5 font-medium">In GSC / GA4 data</div>
-        </div>
-
-        <div
-          onClick={() => setActiveTab('indexed')}
-          className={`p-4 rounded-2xl border transition-all cursor-pointer shadow-xs ${
-            activeTab === 'indexed'
-              ? 'bg-emerald-100/80 border-emerald-500 ring-2 ring-emerald-400'
-              : 'bg-emerald-50/60 border-emerald-200 hover:bg-emerald-100/50'
-          }`}
-        >
-          <div className="text-xs font-bold text-emerald-800 uppercase tracking-wider">Seen in Search</div>
-          <div className="text-2xl font-extrabold text-emerald-900 mt-1">{indexedCount}</div>
-          <div className="text-xs text-emerald-700 font-semibold mt-0.5">Had impressions (GSC)</div>
-        </div>
-
-        {indexStatusKnown ? (
-          <div
-            onClick={() => setActiveTab('not_indexed')}
-            className={`p-4 rounded-2xl border transition-all cursor-pointer shadow-xs ${
-              activeTab === 'not_indexed'
-                ? 'bg-amber-100/80 border-amber-500 ring-2 ring-amber-400'
-                : 'bg-amber-50/60 border-amber-200 hover:bg-amber-100/50'
-            }`}
+        {cards.map(c => (
+          <button
+            key={c.f}
+            type="button"
+            onClick={() => pickFilter(c.f)}
+            disabled={c.disabled}
+            aria-pressed={filter === c.f}
+            title={c.title}
+            className={`text-left p-4 rounded-2xl border transition-all shadow-xs disabled:cursor-not-allowed ${filter === c.f ? 'ring-2 ' + c.ring : c.tone + ' hover:brightness-[0.98]'} ${c.tone.split(' ').filter(x => x.startsWith('text-')).join(' ')}`}
           >
-            <div className="text-xs font-bold text-amber-800 uppercase tracking-wider">Not Indexed</div>
-            <div className="text-2xl font-extrabold text-amber-900 mt-1">{notIndexedCount}</div>
-            <div className="text-xs text-amber-700 font-semibold mt-0.5">Excluded / Crawled</div>
-          </div>
-        ) : (
-          <div className="p-4 rounded-2xl border shadow-xs bg-slate-50 border-slate-200" title="The app does not query Google's URL Inspection API, so it cannot tell which pages are not indexed.">
-            <div className="text-xs font-bold text-slate-600 uppercase tracking-wider">Not Indexed</div>
-            <div className="text-2xl font-extrabold text-slate-400 mt-1">n/a</div>
-            <div className="text-xs text-slate-500 font-semibold mt-0.5">Index status not checked</div>
-          </div>
-        )}
-
-        <div
-          onClick={() => setActiveTab('zero_traffic')}
-          className={`p-4 rounded-2xl border transition-all cursor-pointer shadow-xs ${
-            activeTab === 'zero_traffic'
-              ? 'bg-rose-100/80 border-rose-500 ring-2 ring-rose-400'
-              : 'bg-rose-50/60 border-rose-200 hover:bg-rose-100/50'
-          }`}
-        >
-          <div className="text-xs font-bold text-rose-800 uppercase tracking-wider">Zero Traffic</div>
-          <div className="text-2xl font-extrabold text-rose-900 mt-1">{zeroTrafficCount}</div>
-          <div className="text-xs text-rose-700 font-semibold mt-0.5">0 Sessions</div>
-        </div>
-
-        <div
-          onClick={() => setActiveTab('zero_impressions')}
-          className={`p-4 rounded-2xl border transition-all cursor-pointer shadow-xs ${
-            activeTab === 'zero_impressions'
-              ? 'bg-purple-100/80 border-purple-500 ring-2 ring-purple-400'
-              : 'bg-purple-50/60 border-purple-200 hover:bg-purple-100/50'
-          }`}
-        >
-          <div className="text-xs font-bold text-purple-800 uppercase tracking-wider">Zero Impressions</div>
-          <div className="text-2xl font-extrabold text-purple-900 mt-1">{zeroImpCount}</div>
-          <div className="text-xs text-purple-700 font-semibold mt-0.5">Invisible in Search</div>
-        </div>
+            <div className="text-xs font-bold uppercase tracking-wider opacity-90">{c.label}</div>
+            <div className={`text-2xl font-extrabold mt-1 ${c.value === 'n/a' ? 'text-slate-400' : ''}`}>{typeof c.value === 'number' ? c.value.toLocaleString() : c.value}</div>
+            <div className="text-xs font-semibold mt-0.5 opacity-80">{c.sub}</div>
+          </button>
+        ))}
       </div>
 
-      {/* Tabs & Filters Bar */}
+      {/* Filters Bar */}
       <div className="space-y-3">
-        {/* Navigation Multi-Colored Filter Tabs */}
-        <CapsuleTabs
-          ariaLabel="Filter pages"
-          value={activeTab}
-          onChange={id => {
-            setActiveTab(id);
-            setCurrentPage(1);
-          }}
-          tabs={[
-            { id: 'all', label: 'All URLs', count: totalCount },
-            { id: 'indexed', label: 'Seen in Search', dotClassName: 'bg-emerald-500', count: indexedCount },
-            ...(indexStatusKnown
-              ? [{ id: 'not_indexed' as const, label: 'Not Indexed', dotClassName: 'bg-amber-500', count: notIndexedCount }]
-              : []),
-            { id: 'zero_traffic', label: 'Zero Traffic', dotClassName: 'bg-rose-500', count: zeroTrafficCount },
-            { id: 'zero_impressions', label: 'Zero Impressions', dotClassName: 'bg-purple-500', count: zeroImpCount },
-            { id: 'top_performers', label: 'Top Performers', dotClassName: 'bg-blue-500', count: submittedPages.filter(p => p.isTopPerformer).length }
-          ]}
-        />
+        <CapsuleTabs ariaLabel="Filter pages" value={filter} onChange={pickFilter} tabs={filterTabs} />
 
         {/* Search & Selectors Toolbar */}
         <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-          {/* Search */}
           <div className="relative flex-1">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Search submitted URL path, title, or ranking query..."
+              placeholder="Search URL path, title, or ranking query..."
+              aria-label="Search pages"
               value={searchQuery}
               onChange={e => {
                 setSearchQuery(e.target.value);
@@ -451,9 +530,9 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
             />
           </div>
 
-          {/* Category Filter */}
           <select
             value={selectedCategory}
+            aria-label="Category"
             onChange={e => {
               setSelectedCategory(e.target.value);
               setCurrentPage(1);
@@ -466,37 +545,38 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
             ))}
           </select>
 
-          {/* Status Filter (only when index statuses are actually known) */}
           {indexStatusKnown && (
-          <select
-            value={selectedStatus}
-            onChange={e => {
-              setSelectedStatus(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none"
-          >
-            <option value="all">All Index Statuses</option>
-            <option value="indexed">Indexed</option>
-            <option value="crawled_not_indexed">Crawled – currently not indexed</option>
-            <option value="discovered_not_indexed">Discovered – currently not indexed</option>
-            <option value="excluded_noindex">Excluded by 'noindex' tag</option>
-            <option value="duplicate_no_canonical">Duplicate without canonical</option>
-            <option value="not_found_404">Not found (404 Error)</option>
-          </select>
+            <select
+              value={selectedStatus}
+              aria-label="Index status"
+              onChange={e => {
+                setSelectedStatus(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none"
+            >
+              <option value="all">All Index Statuses</option>
+              <option value="indexed">Indexed</option>
+              <option value="crawled_not_indexed">Crawled, currently not indexed</option>
+              <option value="discovered_not_indexed">Discovered, currently not indexed</option>
+              <option value="excluded_noindex">Excluded by 'noindex' tag</option>
+              <option value="duplicate_no_canonical">Duplicate without canonical</option>
+              <option value="not_found_404">Not found (404 Error)</option>
+            </select>
           )}
 
-          {/* Sort */}
           <div className="flex items-center gap-1.5">
             <select
               value={sortBy}
-              onChange={e => setSortBy(e.target.value as any)}
+              aria-label="Sort by"
+              onChange={e => setSortBy(e.target.value as SortKey)}
               className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none"
             >
               <option value="clicks">Sort: GSC Clicks</option>
               <option value="sessions">Sort: GA4 Sessions</option>
               <option value="impressions">Sort: Impressions</option>
               <option value="position">Sort: Avg Position</option>
+              <option value="lastmod">Sort: Sitemap last modified</option>
             </select>
             <button
               onClick={() => setSortDirection(sortDirection === 'asc' ? 'desc' : 'asc')}
@@ -519,17 +599,17 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
       )}
 
       {/* Bulk Action Toolbar */}
-      {canEdit && selectedPageIds.size > 0 && (
+      {canEdit && selectedKeys.size > 0 && (
         <div className="flex items-center justify-between p-3.5 bg-blue-50 border border-blue-200 rounded-2xl shadow-xs text-xs">
           <div className="flex items-center gap-2 text-blue-900 font-bold">
-            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-md bg-blue-600 text-white font-mono text-[12px]">
-              {selectedPageIds.size}
+            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-md bg-[#101ec5] text-white font-mono text-[12px]">
+              {selectedKeys.size}
             </span>
-            <span>page{selectedPageIds.size > 1 ? 's' : ''} selected</span>
+            <span>page{selectedKeys.size > 1 ? 's' : ''} selected</span>
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setSelectedPageIds(new Set())}
+              onClick={() => setSelectedKeys(new Set())}
               className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-300 rounded-xl text-slate-700 font-semibold transition-colors"
             >
               Clear Selection
@@ -539,7 +619,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
               className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold flex items-center gap-1.5 shadow-xs transition-all"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              <span>Delete Selected ({selectedPageIds.size})</span>
+              <span>Delete Selected ({selectedKeys.size})</span>
             </button>
           </div>
         </div>
@@ -552,31 +632,25 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
                 {canEdit && (
-                <th className="w-10 px-3 py-3 text-center">
-                  <input
-                    type="checkbox"
-                    checked={paginatedPages.length > 0 && paginatedPages.every(p => selectedPageIds.has(p.id))}
-                    onChange={() => {
-                      if (paginatedPages.every(p => selectedPageIds.has(p.id))) {
-                        setSelectedPageIds(prev => {
+                  <th className="w-10 px-3 py-3 text-center">
+                    <input
+                      type="checkbox"
+                      checked={paginatedRows.length > 0 && paginatedRows.every(r => selectedKeys.has(r.key))}
+                      onChange={() => {
+                        const all = paginatedRows.every(r => selectedKeys.has(r.key));
+                        setSelectedKeys(prev => {
                           const next = new Set(prev);
-                          paginatedPages.forEach(p => next.delete(p.id));
+                          paginatedRows.forEach(r => (all ? next.delete(r.key) : next.add(r.key)));
                           return next;
                         });
-                      } else {
-                        setSelectedPageIds(prev => {
-                          const next = new Set(prev);
-                          paginatedPages.forEach(p => next.add(p.id));
-                          return next;
-                        });
-                      }
-                    }}
-                    className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                    aria-label="Select all pages on this page of results"
-                  />
-                </th>
+                      }}
+                      className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                      aria-label="Select all pages on this page of results"
+                    />
+                  </th>
                 )}
                 <th className={th}>Page</th>
+                {tab === 'all' && <th className={th + ' hidden sm:table-cell'} title="Where this page was found">Source</th>}
                 <th className={th + ' text-right'} title="Search Console clicks, with click-through rate">Clicks</th>
                 <th className={th + ' text-right hidden md:table-cell'} title="Search Console impressions">Impressions</th>
                 <th className={th + ' text-right hidden md:table-cell'} title="Average Google position (lower is better)">Position</th>
@@ -585,23 +659,32 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-sans bg-white">
-              {paginatedPages.length === 0 ? (
+              {paginatedRows.length === 0 ? (
                 <tr>
-                  <td colSpan={canEdit ? 7 : 6} className="px-6 py-14 text-center text-slate-500">
-                    {totalCount === 0 ? (
+                  <td colSpan={colCount} className="px-6 py-14 text-center text-slate-500">
+                    {totalCount === 0 && tab === 'sitemap' ? (
+                      <SitemapEmpty
+                        data={sitemap.data}
+                        loading={sitemap.loading}
+                        refreshing={sitemap.refreshing}
+                        domain={website.domain}
+                        onRefresh={sitemap.refresh}
+                        onShowAll={() => setTab('all')}
+                      />
+                    ) : totalCount === 0 ? (
                       <div className="max-w-md mx-auto space-y-3">
-                        <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto border border-blue-200 shadow-xs">
+                        <div className="w-12 h-12 rounded-2xl bg-blue-50 text-[#101ec5] flex items-center justify-center mx-auto border border-blue-200 shadow-xs">
                           <Layers className="w-6 h-6" />
                         </div>
                         <p className="text-sm font-bold text-slate-900">No pages yet for {website.name}</p>
                         <p className="text-xs text-slate-500 leading-relaxed">
-                          Pages appear after the first Search Console sync: every page of <span className="font-mono text-slate-700 font-semibold">{website.domain}</span> that was shown in Google search in the period, with its GA4 sessions added.
+                          Pages appear once the sitemap of <span className="font-mono text-slate-700 font-semibold">{website.domain}</span> is read, and after the first Search Console and GA4 sync: every page shown in Google search in the period and every page with GA4 sessions.
                         </p>
                         <div className="flex items-center justify-center gap-2 pt-2">
                           {onNavigateToConnections && can('connections') && (
                             <button
                               onClick={onNavigateToConnections}
-                              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition-all flex items-center gap-1.5"
+                              className="px-3.5 py-1.5 bg-[#101ec5] hover:bg-blue-800 text-white rounded-xl text-xs font-bold shadow-xs transition-all flex items-center gap-1.5"
                             >
                               <ExternalLink className="w-3 h-3" />
                               <span>Connect Search Console & GA4</span>
@@ -622,109 +705,121 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                         <FileText className="w-8 h-8 text-slate-400 mx-auto mb-2 opacity-50" />
                         <p className="text-sm font-bold text-slate-800">No Matching URLs Found</p>
                         <p className="text-xs text-slate-500 mt-1">
-                          Try adjusting your search query, status filters, or category dropdown above.
+                          Try adjusting your search query, filters, or category dropdown above.
                         </p>
                       </div>
                     )}
                   </td>
                 </tr>
               ) : (
-                paginatedPages.map(page => (
-                  <tr key={page.id} onClick={() => setSelectedPageForModal(page)} className={`hover:bg-blue-50/40 transition-colors group cursor-pointer ${selectedPageIds.has(page.id) ? 'bg-blue-50/60' : ''}`}>
-                    {canEdit && (
-                    <td className="w-10 px-3 py-2.5 text-center" onClick={e => e.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        checked={selectedPageIds.has(page.id)}
-                        onChange={() => handleToggleSelectPage(page.id)}
-                        className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                        aria-label={`Select ${page.cleanPath}`}
-                      />
-                    </td>
-                    )}
-                    <td className={td + ' max-w-0 w-full'}>
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span className="font-semibold text-slate-900 truncate" title={page.cleanPath}>{page.cleanPath}</span>
-                        <a href={page.pageUrl} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="shrink-0 text-slate-300 hover:text-blue-600" aria-label="Open page">
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                      </div>
-                      <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[11px]">
-                        <span className="font-semibold text-indigo-700 bg-indigo-50 px-1.5 rounded border border-indigo-100 shrink-0">{page.category}</span>
-                        {NOT_INDEXED_STATUSES.includes(page.indexStatus) ? (
-                          <span className="shrink-0">{getStatusBadge(page.indexStatus, page.indexStatusLabel)}</span>
-                        ) : page.totalImpressions === 0 ? (
-                          <span className="text-slate-400 shrink-0">No impressions · index status not checked</span>
-                        ) : null}
-                        {page.topQueries[0] && <span className="text-slate-500 truncate font-mono" title={page.topQueries[0].query}>↳ {page.topQueries[0].query}</span>}
-                      </div>
-                    </td>
-                    <td className={td}>
-                      <StackCell main={fmt(page.totalClicks)} sub={page.totalImpressions > 0 ? `${fmt(page.ctr, 1)}% CTR` : undefined} />
-                    </td>
-                    <td className={td + ' hidden md:table-cell'}>
-                      <StackCell main={compact(page.totalImpressions)} />
-                    </td>
-                    <td className={td + ' hidden md:table-cell'}>
-                      <PositionCell cur={page.avgPosition} />
-                    </td>
-                    <td className={td + ' hidden sm:table-cell'}>
-                      <StackCell main={fmt(page.totalSessions)} />
-                    </td>
-                    <td className={td + ' text-right whitespace-nowrap'} onClick={e => e.stopPropagation()}>
-                      <button
-                        onClick={() => setSelectedPageForModal(page)}
-                        className="p-1.5 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white transition"
-                        title="Page details & plan"
-                        aria-label="Page details and plan"
-                      >
-                        <BarChart3 className="w-4 h-4" />
-                      </button>
+                paginatedRows.map(r => {
+                  const topQuery = r.page?.topQueries?.[0]?.query;
+                  return (
+                    <tr key={r.key} onClick={() => openRow(r)} className={`hover:bg-blue-50/40 transition-colors group cursor-pointer ${selectedKeys.has(r.key) ? 'bg-blue-50/60' : ''}`}>
                       {canEdit && (
-                      <button
-                        onClick={e => handleDeleteSingle(page.id, e)}
-                        className="p-1.5 ml-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
-                        title="Remove this page"
-                        aria-label="Remove this page"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                        <td className="w-10 px-3 py-2.5 text-center" onClick={e => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedKeys.has(r.key)}
+                            onChange={() => handleToggleSelect(r.key)}
+                            className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                            aria-label={`Select ${r.path}`}
+                          />
+                        </td>
                       )}
-                    </td>
-                  </tr>
-                ))
+                      <td className={td + ' max-w-0 w-full'}>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="font-semibold text-slate-900 truncate" title={r.url}>{r.path}</span>
+                          <a href={r.url} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()} className="shrink-0 text-slate-300 hover:text-[#101ec5]" aria-label="Open page">
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                        <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[11px]">
+                          <span className="font-semibold text-indigo-700 bg-indigo-50 px-1.5 rounded border border-indigo-100 shrink-0">{r.category}</span>
+                          {isNotIndexed(r) && r.page ? (
+                            <span className="shrink-0">{getStatusBadge(r.page.indexStatus, r.page.indexStatusLabel)}</span>
+                          ) : hasSearchData && !(r.impressions > 0) ? (
+                            <NotSeenBadge />
+                          ) : null}
+                          {tab === 'sitemap' && r.lastmod && <span className="text-slate-500 whitespace-nowrap shrink-0" title="lastmod in the sitemap">Updated {r.lastmod.slice(0, 10)}</span>}
+                          {topQuery && <span className="text-slate-500 truncate font-mono" title={topQuery}>↳ {topQuery}</span>}
+                        </div>
+                        {tab === 'all' && (
+                          <div className="sm:hidden mt-1">
+                            <SourceBadges row={r} />
+                          </div>
+                        )}
+                      </td>
+                      {tab === 'all' && (
+                        <td className={td + ' hidden sm:table-cell whitespace-nowrap'}>
+                          <SourceBadges row={r} nowrap />
+                        </td>
+                      )}
+                      <td className={td}>
+                        {hasSearchData ? <StackCell main={fmt(r.clicks)} sub={r.impressions > 0 ? `${fmt(r.ctr, 1)}% CTR` : undefined} /> : <div className="text-right">{na}</div>}
+                      </td>
+                      <td className={td + ' hidden md:table-cell'}>
+                        {hasSearchData ? <StackCell main={compact(r.impressions)} /> : <div className="text-right">{na}</div>}
+                      </td>
+                      <td className={td + ' hidden md:table-cell'}>
+                        <PositionCell cur={r.position} />
+                      </td>
+                      <td className={td + ' hidden sm:table-cell'}>
+                        {hasGaData ? <StackCell main={fmt(r.sessions)} /> : <div className="text-right">{na}</div>}
+                      </td>
+                      <td className={td + ' text-right whitespace-nowrap'} onClick={e => e.stopPropagation()}>
+                        <button
+                          onClick={() => openRow(r)}
+                          className="p-1.5 rounded-lg text-[#101ec5] bg-blue-50 hover:bg-[#101ec5] hover:text-white transition"
+                          title="Page details & plan"
+                          aria-label="Page details and plan"
+                        >
+                          <BarChart3 className="w-4 h-4" />
+                        </button>
+                        {canEdit && (
+                          <button
+                            onClick={e => handleDeleteSingle(r.key, e)}
+                            className="p-1.5 ml-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                            title="Remove this page"
+                            aria-label="Remove this page"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
 
         {/* Pagination Footer */}
-        {filteredPages.length > PAGE_SIZE && (
+        {filteredRows.length > PAGE_SIZE && (
           <div className="p-4 border-t border-slate-200 bg-slate-50 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
             <div className="text-slate-500">
-              Showing <span className="font-bold text-slate-800">{(currentPage - 1) * PAGE_SIZE + 1}</span> to{' '}
-              <span className="font-bold text-slate-800">
-                {Math.min(currentPage * PAGE_SIZE, filteredPages.length)}
-              </span>{' '}
-              of <span className="font-bold text-slate-800">{filteredPages.length}</span> submitted URLs
+              Showing <span className="font-bold text-slate-800">{((page - 1) * PAGE_SIZE + 1).toLocaleString()}</span> to{' '}
+              <span className="font-bold text-slate-800">{Math.min(page * PAGE_SIZE, filteredRows.length).toLocaleString()}</span>{' '}
+              of <span className="font-bold text-slate-800">{filteredRows.length.toLocaleString()}</span> {tab === 'sitemap' ? 'sitemap URLs' : 'URLs'}
             </div>
 
             <div className="flex items-center gap-2">
               <button
-                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                disabled={currentPage === 1}
+                onClick={() => setCurrentPage(Math.max(1, page - 1))}
+                disabled={page === 1}
                 className="px-3 py-1.5 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none border border-slate-300 rounded-xl text-slate-700 font-semibold transition-all shadow-xs"
               >
                 Previous
               </button>
 
-              <span className="inline-flex items-center whitespace-nowrap shrink-0 px-3 py-1 bg-white border border-slate-300 rounded-lg text-blue-700 font-mono font-bold shadow-xs">
-                Page {currentPage} of {totalPages}
+              <span className="inline-flex items-center whitespace-nowrap shrink-0 px-3 py-1 bg-white border border-slate-300 rounded-lg text-[#101ec5] font-mono font-bold shadow-xs">
+                Page {page.toLocaleString()} of {totalPages.toLocaleString()}
               </span>
 
               <button
-                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                disabled={currentPage === totalPages}
+                onClick={() => setCurrentPage(Math.min(totalPages, page + 1))}
+                disabled={page === totalPages}
                 className="px-3 py-1.5 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none border border-slate-300 rounded-xl text-slate-700 font-semibold transition-all shadow-xs"
               >
                 Next
@@ -733,11 +828,11 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
           </div>
         )}
       </div>
-
+      </div>
       {/* Research & Plan Detail Modal for Submitted Pages */}
       {selectedPageForModal && (
         <Modal
-          onClose={() => setSelectedPageForModal(null)}
+          onClose={() => { setSelectedPageForModal(null); setSelectedRow(null); }}
           labelledBy={modalTitleId}
           layout="custom"
           className="bg-white border border-slate-200 rounded-2xl max-w-4xl shadow-2xl"
@@ -760,7 +855,8 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                       ? getStatusBadge(selectedPageForModal.indexStatus, selectedPageForModal.indexStatusLabel)
                       : selectedPageForModal.totalImpressions > 0
                         ? getStatusBadge('indexed', 'Seen in search (has impressions)')
-                        : getStatusBadge('unknown' as SubmittedPageItem['indexStatus'], 'Index status not checked')}
+                        : getStatusBadge('unknown' as SubmittedPageItem['indexStatus'], selectedRow?.inSearch === false ? 'Not seen in search' : 'Index status not checked')}
+                    {selectedRow && <SourceBadges row={selectedRow} />}
                   </div>
                   <a
                     href={selectedPageForModal.pageUrl}
@@ -989,7 +1085,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                 URL Status: <strong className="text-slate-900">{selectedPageForModal.totalImpressions > 0 ? 'Seen in search (has impressions)' : 'Index status not checked'}</strong>
               </span>
               <button
-                onClick={() => setSelectedPageForModal(null)}
+                onClick={() => { setSelectedPageForModal(null); setSelectedRow(null); }}
                 className="px-4 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-800 rounded-xl text-xs font-bold transition-colors"
               >
                 Close
