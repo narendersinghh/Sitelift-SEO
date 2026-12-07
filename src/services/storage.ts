@@ -139,18 +139,12 @@ const STORAGE_KEYS = {
 const LOCAL_KEYS = new Set([STORAGE_KEYS.ACTIVE_WEBSITE_ID]);
 const MEMORY_KEYS = new Set([STORAGE_KEYS.AUTH_USER, STORAGE_KEYS.USERS]);
 
-type Snapshot = { kind: 'list' | 'map'; h: Map<string, number> };
-const shapeOf = (v: any): Snapshot['kind'] | null => Array.isArray(v) ? (v.every(x => x && typeof x === 'object' && 'id' in x) ? 'list' : null) : v && typeof v === 'object' ? 'map' : null;
-/** 53-bit fingerprint (two 32-bit FNV-1a variants) of a record's JSON. */
-const fingerprint = (s: string): number => {
-  let a = 0x811c9dc5, b = 0x9747b28c;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    a = Math.imul(a ^ c, 16777619);
-    b = Math.imul(b ^ c, 2246822507);
-  }
-  return (a >>> 0) * 2097152 + ((b >>> 0) & 2097151);
-};
+import { Snapshot, snapshotOf } from './fingerprint';
+
+/** Below this size the workspace load is fingerprinted on the main thread (a worker would not pay off). */
+const WORKER_MIN_BYTES = 1_500_000;
+/** Lists at least this long come back from the worker as plain numbers (much cheaper to hand over than a Map). */
+const PACKED_MIN_ROWS = 2000;
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 type SaveListener = (status: SaveStatus, message?: string) => void;
@@ -174,13 +168,46 @@ class StorageService {
     this.writeGuard = fn;
   }
 
+  // Fingerprints of the last workspace load, computed in a worker; saves wait for them (see load).
+  private snapsReady: Promise<void> | null = null;
+  // Per-collection change counters and memoized per-project views of the large collections (see bySite).
+  private gens = new Map<string, number>();
+  private epoch = 0;
+  private siteViews = new Map<string, { epoch: number; gen: number; src: any[]; groups: Map<string, any[]> }>();
+  private defaults = new Map<string, { fb: unknown; epoch: number; gen: number; v: any }>();
+
   private snapshot(v: any): Snapshot | null {
-    const kind = shapeOf(v);
-    if (!kind) return null;
-    const h = new Map<string, number>();
-    if (kind === 'list') for (const x of v) h.set(String(x.id), fingerprint(JSON.stringify(x)));
-    else for (const k of Object.keys(v)) h.set(k, fingerprint(JSON.stringify(v[k]) ?? 'u'));
-    return { kind, h };
+    return snapshotOf(v);
+  }
+
+  /** Changes whenever the collection is replaced, saved or reloaded: a cheap cache key for derived data. */
+  public dataVersion(key: string): string {
+    return this.epoch + ':' + (this.gens.get(key) || 0);
+  }
+
+  private touch(key: string) {
+    this.gens.set(key, (this.gens.get(key) || 0) + 1);
+  }
+
+  /**
+   * The records of one project from a large collection, filtered once and reused until the collection changes
+   * (screens ask for the same project's rows many times per render). Callers must not modify the returned array.
+   */
+  private bySite<T extends { websiteId?: string }>(key: string, list: T[], websiteId: string): T[] {
+    const gen = this.gens.get(key) || 0;
+    let hit = this.siteViews.get(key);
+    if (!hit || hit.src !== list || hit.gen !== gen || hit.epoch !== this.epoch) {
+      // one pass groups every project's rows (the dashboard asks for each project in turn)
+      const groups = new Map<string, T[]>();
+      for (const r of list) {
+        const g = groups.get(r.websiteId as string);
+        if (g) g.push(r);
+        else groups.set(r.websiteId as string, [r]);
+      }
+      hit = { epoch: this.epoch, gen, src: list, groups };
+      this.siteViews.set(key, hit);
+    }
+    return (hit.groups.get(websiteId) as T[]) || [];
   }
 
   private envelope(key: string): { body: string; snap: Snapshot | null } {
@@ -257,6 +284,7 @@ class StorageService {
         const res = await this.put(key, localStorage.getItem(lk) || 'null');
         const value = res && 'value' in res ? res.value : (await api<{ value: any }>('state/' + key)).value;
         this.cache[key] = value;
+        this.touch(key);
         this.synced.set(key, this.snapshot(value));
         localStorage.removeItem(lk);
         n++;
@@ -289,8 +317,14 @@ class StorageService {
       v = this.cache[key] = {};
     }
     if (v !== null && v !== undefined) return v;
-    // never hand out (and later mutate) the shared default objects
-    return fallback && typeof fallback === 'object' ? structuredClone(fallback) : fallback;
+    // never hand out (and later mutate) the shared default objects; one copy per collection is reused until
+    // the collection is saved or the workspace reloads (some screens read the same default thousands of times)
+    if (!fallback || typeof fallback !== 'object') return fallback;
+    const d = this.defaults.get(key);
+    if (d && d.fb === fallback && d.epoch === this.epoch && d.gen === (this.gens.get(key) || 0)) return d.v;
+    const copy = structuredClone(fallback);
+    this.defaults.set(key, { fb: fallback, epoch: this.epoch, gen: this.gens.get(key) || 0, v: copy });
+    return copy;
   }
 
   private set<T>(key: string, value: T): void {
@@ -303,6 +337,7 @@ class StorageService {
       return;
     }
     this.cache[key] = value;
+    this.touch(key);
     if (MEMORY_KEYS.has(key)) return;
     // Collections this user's access level may not change stay local (the API would refuse them).
     if (this.writeGuard && !this.writeGuard(key)) return;
@@ -320,6 +355,7 @@ class StorageService {
   private async flushKey(key: string) {
     this.pending.delete(key);
     this.inflight++;
+    if (this.snapsReady) await this.snapsReady;
     const { body, snap } = this.envelope(key);
     const version = this.versions.get(key) || 0;
     try {
@@ -327,7 +363,10 @@ class StorageService {
       // Adopt the merged result (it includes records saved meanwhile from other tabs or people),
       // unless the user changed this collection again while the save was in flight.
       const adopt = !!res && 'value' in res;
-      if (adopt && (this.versions.get(key) || 0) === version && !this.pending.has(key)) this.cache[key] = res.value;
+      if (adopt && (this.versions.get(key) || 0) === version && !this.pending.has(key)) {
+        this.cache[key] = res.value;
+        this.touch(key);
+      }
       this.synced.set(key, adopt ? this.snapshot(res.value) : snap);
       this.failed.delete(key);
       try { localStorage.removeItem(this.unsavedKey(key)); } catch { /* ignore */ }
@@ -379,16 +418,70 @@ class StorageService {
 
   /** Load the full workspace state from the server. */
   public async load(): Promise<void> {
-    const res = await api<{ state: Record<string, any> }>('state');
+    let bytes: ArrayBuffer | null = null;
+    const res = await api<{ state: Record<string, any> }>('state', { onBody: b => (bytes = b) });
     this.cache = { ...(res.state || {}), [STORAGE_KEYS.AUTH_USER]: this.cache[STORAGE_KEYS.AUTH_USER], [STORAGE_KEYS.USERS]: this.cache[STORAGE_KEYS.USERS] };
+    this.epoch++;
+    this.siteViews.clear();
     this.synced.clear();
-    Object.entries(res.state || {}).forEach(([k, v]) => this.synced.set(k, this.snapshot(v)));
+    this.snapsReady = null;
+    // Saves send only changed records, so each collection is fingerprinted as loaded. For a large workspace that
+    // takes long enough to hold up the first screen: a worker does it on its own copy of the answer while the app
+    // renders, and saves wait for it.
+    const state = res.state || {};
+    const useWorker = !!bytes && (bytes as ArrayBuffer).byteLength >= WORKER_MIN_BYTES && typeof Worker !== 'undefined';
+    // ids of the long lists in load order, read now (before anything can change them): the worker sends back
+    // only their fingerprints, in the same order
+    const ids: Record<string, string[]> = {};
+    if (useWorker) for (const k of Object.keys(state)) {
+      const v = state[k];
+      if (Array.isArray(v) && v.length >= PACKED_MIN_ROWS && v.every(x => x && typeof x === 'object' && 'id' in x)) ids[k] = v.map(x => String(x.id));
+    }
+    const worker = useWorker ? this.startSnapshotWorker(bytes as unknown as ArrayBuffer, Object.keys(ids)) : null;
+    if (worker) this.snapsReady = worker.then(({ out, packed }) => {
+      for (const k of Object.keys(packed)) {
+        const fps = packed[k];
+        const list = ids[k];
+        if (!list || list.length !== fps.length) continue; // should not happen; fall back below
+        const h = new Map<string, number>();
+        for (let i = 0; i < list.length; i++) h.set(list[i], fps[i]);
+        out[k] = { kind: 'list', h };
+      }
+      Object.keys(state).forEach(k => { if (!this.synced.has(k)) this.synced.set(k, k in out ? out[k] : this.snapshot(state[k])); });
+    }, () => {
+      // no worker (old browser or blocked): fingerprint here, from the values as loaded where still possible
+      Object.keys(state).forEach(k => { if (!this.synced.has(k)) this.synced.set(k, this.snapshot(state[k])); });
+    }).finally(() => { this.snapsReady = null; });
+    else Object.entries(state).forEach(([k, v]) => this.synced.set(k, this.snapshot(v)));
     this.failed.clear();
     await this.replayUnsaved();
     if (!this.cache[STORAGE_KEYS.GLOBAL_SETTINGS]) {
       this.set(STORAGE_KEYS.GLOBAL_SETTINGS, { ...initialGlobalSettings, cronSecretToken: 'sl_' + randomToken() });
     }
     this.init();
+  }
+
+  private startSnapshotWorker(bytes: ArrayBuffer, packedKeys: string[]): Promise<{ out: Record<string, Snapshot | null>; packed: Record<string, Float64Array> }> {
+    return new Promise((resolve, reject) => {
+      let w: Worker;
+      try {
+        w = new Worker(new URL('./snapshotWorker.ts', import.meta.url), { type: 'module' });
+      } catch (e) {
+        reject(e);
+        return;
+      }
+      w.onmessage = (e: MessageEvent<{ ok: boolean; out?: Record<string, Snapshot | null>; packed?: Record<string, Float64Array>; error?: string }>) => {
+        w.terminate();
+        if (e.data?.ok && e.data.out) resolve({ out: e.data.out, packed: e.data.packed || {} });
+        else reject(new Error(e.data?.error || 'snapshot worker failed'));
+      };
+      w.onerror = e => {
+        w.terminate();
+        reject(e);
+      };
+      const copy = bytes.slice(0); // the worker takes its own copy; the page keeps the original
+      w.postMessage({ bytes: copy, packedKeys }, [copy]);
+    });
   }
 
   public init(): void {
@@ -404,6 +497,7 @@ class StorageService {
     const auth = this.cache[STORAGE_KEYS.AUTH_USER];
     const users = this.cache[STORAGE_KEYS.USERS];
     this.cache = { [STORAGE_KEYS.AUTH_USER]: auth, [STORAGE_KEYS.USERS]: users };
+    this.epoch++;
     this.set(STORAGE_KEYS.GLOBAL_SETTINGS, { ...initialGlobalSettings, cronSecretToken: 'sl_' + randomToken() });
     this.setActiveWebsiteId('');
   }
@@ -632,7 +726,7 @@ class StorageService {
   public getRankSnapshots(websiteId?: string): KeywordRankSnapshot[] {
     const snapshots = this.get<KeywordRankSnapshot[]>(STORAGE_KEYS.RANK_SNAPSHOTS, initialRankSnapshots);
     if (websiteId) {
-      return snapshots.filter(s => s.websiteId === websiteId);
+      return this.bySite(STORAGE_KEYS.RANK_SNAPSHOTS, snapshots, websiteId);
     }
     return snapshots;
   }
@@ -661,7 +755,7 @@ class StorageService {
   public getPageMetrics(websiteId?: string): PageMetricDaily[] {
     const metrics = this.get<PageMetricDaily[]>(STORAGE_KEYS.PAGE_METRICS, []);
     if (websiteId) {
-      return metrics.filter(m => m.websiteId === websiteId);
+      return this.bySite(STORAGE_KEYS.PAGE_METRICS, metrics, websiteId);
     }
     return metrics;
   }
@@ -680,7 +774,7 @@ class StorageService {
   public getGscMetrics(websiteId?: string): GscQueryMetricDaily[] {
     const metrics = this.get<GscQueryMetricDaily[]>(STORAGE_KEYS.GSC_METRICS, []);
     if (websiteId) {
-      return metrics.filter(m => m.websiteId === websiteId);
+      return this.bySite(STORAGE_KEYS.GSC_METRICS, metrics, websiteId);
     }
     return metrics;
   }
@@ -1148,6 +1242,7 @@ class StorageService {
       /* ignore */
     }
     this.cache = {};
+    this.epoch++;
   }
 
   // User Management (stored securely on the server)
