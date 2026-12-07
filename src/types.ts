@@ -497,6 +497,8 @@ export interface Activity {
   month: string; // YYYY-MM
   status: ActivityStatus;
   assignedUser?: string;
+  /** App user the task is assigned to; assignedUser keeps their name for display and exports. */
+  assignedUserId?: string;
   dueDate?: string;
   notes?: string;
   plannedDate?: string;
@@ -518,6 +520,7 @@ export interface OptimizationTimelineEvent {
   startedDate?: string;
   completedDate?: string;
   assignedUser?: string;
+  assignedUserId?: string;
   effort?: EffortLevel;
   impact?: ImpactLevel;
   notes?: string;

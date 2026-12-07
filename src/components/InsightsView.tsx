@@ -66,7 +66,6 @@ export const InsightsView: React.FC<InsightsViewProps> = ({ website, onNavigateT
       relatedKeyword: insight.relatedKeyword,
       month: currentMonth(),
       status: 'approved' as const,
-      assignedUser: 'SEO Strategist',
       dueDate: addDays(today(), 7),
       sourceInsightId: insight.id,
       createdAt: new Date().toISOString()

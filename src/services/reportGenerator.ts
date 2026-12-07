@@ -39,6 +39,7 @@ import { isModuleEnabled, type ModuleId } from './modules';
 import type { AuditReportData } from '../types/audit';
 import type { CompetitorsReportData } from '../types/competitors';
 import type { MarketReportData } from '../types/market';
+import { assigneeName } from './assignees';
 
 /* ------------------------------------------------------------------ */
 /* Section metadata (shared by the generator, viewer and exports)      */
@@ -420,7 +421,7 @@ const activityRow = (a: Activity, date?: string, carryOver = false): ReportActiv
   date: date ? date.slice(0, 10) : undefined,
   page: a.relatedPageUrl ? pathOf(a.relatedPageUrl) : undefined,
   keyword: a.relatedKeyword || undefined,
-  assignee: a.assignedUser || undefined,
+  assignee: assigneeName(a) || undefined,
   carryOver: carryOver || undefined
 });
 

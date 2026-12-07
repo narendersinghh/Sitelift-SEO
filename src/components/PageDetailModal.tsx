@@ -48,7 +48,6 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
   });
   const [taskType, setTaskType] = useState<ActivityType>('content_refresh');
   const [taskPriority, setTaskPriority] = useState<'low' | 'medium' | 'high' | 'critical'>('high');
-  const [taskAssigned, setTaskAssigned] = useState('Content & SEO Team');
   const [taskDueDate, setTaskDueDate] = useState(() => addDays(today(), 14));
   const [taskNotes, setTaskNotes] = useState(
     item && item.topLosingQueries.length ? `Focus on search queries: ${item.topLosingQueries.map(q => q.query).slice(0, 3).join(', ')}.` : ''
@@ -113,7 +112,6 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
       relatedKeyword: item.topLosingQueries[0]?.query,
       month,
       status: 'approved' as const,
-      assignedUser: taskAssigned,
       dueDate: taskDueDate,
       notes: taskNotes,
       createdAt: new Date().toISOString()
@@ -151,7 +149,6 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
       relatedKeyword: item.topLosingQueries[0]?.query,
       month,
       status: 'approved' as const,
-      assignedUser: 'SEO Growth Lead',
       dueDate: addDays(today(), 14),
       notes: `Root cause: ${research?.primaryFactorLabel || 'Traffic decline'}`,
       createdAt: new Date().toISOString()

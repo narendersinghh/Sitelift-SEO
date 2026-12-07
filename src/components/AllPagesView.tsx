@@ -373,7 +373,6 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
       status: 'approved',
       effort: 'medium',
       impact: selectedPageForModal.isZeroTraffic ? 'high' : 'medium',
-      assignedUser: 'SEO Specialist',
       dueDate: addDays(today(), 7),
       month: currentMonth(),
       relatedPageUrl: selectedPageForModal.pageUrl,

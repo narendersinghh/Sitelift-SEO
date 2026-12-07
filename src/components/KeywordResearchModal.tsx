@@ -241,7 +241,6 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
       relatedKeyword: keyword.keyword,
       month,
       status: 'approved' as const,
-      assignedUser: 'SEO Specialist',
       dueDate: addDays(today(), 14),
       notes: `Generated from keyword research data for "${keyword.keyword}" (Rank ${rankLabel}).`,
       createdAt: new Date().toISOString()
@@ -274,7 +273,6 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
       relatedKeyword: keyword.keyword,
       month,
       status: 'approved' as const,
-      assignedUser: 'SEO Growth Lead',
       dueDate: customTaskDueDate,
       notes: `Custom plan for keyword "${keyword.keyword}".`,
       createdAt: new Date().toISOString()

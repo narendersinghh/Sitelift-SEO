@@ -154,7 +154,6 @@ export async function generateMonthlyActivities(
         relatedKeyword: ins.relatedKeyword,
         month: monthStr,
         status: 'suggested',
-        assignedUser: 'SEO Lead',
         dueDate: `${monthStr}-28`,
         sourceInsightId: ins.id,
         createdAt: nowStr
@@ -179,7 +178,6 @@ export async function generateMonthlyActivities(
         relatedKeyword: dp.topLosingQueries[0]?.query,
         month: monthStr,
         status: 'suggested',
-        assignedUser: 'Technical SEO',
         dueDate: `${monthStr}-25`,
         createdAt: nowStr
       });

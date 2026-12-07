@@ -32,6 +32,8 @@ import { th, td } from './ui/metrics';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs } from './ui/CapsuleTabs';
 import { can } from '../services/permissions';
+import { assignableUsers, assigneeName, isMine, type Assignee } from '../services/assignees';
+import { AssigneeSelect } from './ui/AssigneeSelect';
 
 interface ActivitiesViewProps {
   website: Website;
@@ -90,7 +92,8 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
   const [priority, setPriority] = useState<'low' | 'medium' | 'high' | 'critical'>('high');
   const [effort, setEffort] = useState<EffortLevel>('medium');
   const [impact, setImpact] = useState<ImpactLevel>('high');
-  const [assignedUser, setAssignedUser] = useState('SEO Strategist');
+  const [assignee, setAssignee] = useState<Assignee>({});
+  const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
   const [dueDate, setDueDate] = useState(() => addDays(today(), 7));
   const [relatedUrl, setRelatedUrl] = useState(`https://${website.domain}/`);
   const [relatedKeyword, setRelatedKeyword] = useState('');
@@ -182,7 +185,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
     setPriority(act.priority);
     setEffort(act.effort);
     setImpact(act.impact);
-    setAssignedUser(act.assignedUser || '');
+    setAssignee({ assignedUserId: act.assignedUserId, assignedUser: act.assignedUser });
     setDueDate(act.dueDate || '');
     setRelatedUrl(act.relatedPageUrl || '');
     setRelatedKeyword(act.relatedKeyword || '');
@@ -197,7 +200,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
     setPriority('high');
     setEffort('medium');
     setImpact('high');
-    setAssignedUser('SEO Strategist');
+    setAssignee({});
     setDueDate(startDate.slice(0, 7) + '-28');
     setRelatedUrl(`https://${website.domain}/`);
     setRelatedKeyword('');
@@ -206,6 +209,12 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
 
   const refreshList = () => {
     setActivities(storage.getActivities(website.id));
+  };
+
+  /** Assign straight from a card or row, saved at once. */
+  const assignTask = (act: Activity, v: Assignee) => {
+    storage.saveActivity({ ...act, assignedUserId: v.assignedUserId, assignedUser: v.assignedUser });
+    refreshList();
   };
 
   const aiSettings = storage.getSettings().aiSettings;
@@ -299,7 +308,8 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
           impact,
           relatedPageUrl: relatedUrl.trim() || undefined,
           relatedKeyword: relatedKeyword.trim() || undefined,
-          assignedUser,
+          assignedUserId: assignee.assignedUserId,
+          assignedUser: assignee.assignedUser,
           dueDate,
           // Keep the planning month in sync with the due date.
           month: dueDate ? dueDate.slice(0, 7) : act.month
@@ -320,7 +330,8 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
         relatedKeyword: relatedKeyword.trim() || undefined,
         month: dueDate ? dueDate.slice(0, 7) : startDate.slice(0, 7),
         status: 'approved',
-        assignedUser,
+        assignedUserId: assignee.assignedUserId,
+        assignedUser: assignee.assignedUser,
         dueDate,
         createdAt: new Date().toISOString()
       };
@@ -367,13 +378,20 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
     // Type filter
     if (typeFilter !== 'all' && a.type !== typeFilter) return false;
 
+    // Assignee filter
+    if (assigneeFilter !== 'all') {
+      if (assigneeFilter === 'me') { if (!isMine(a)) return false; }
+      else if (assigneeFilter === 'none') { if (assigneeName(a)) return false; }
+      else if (a.assignedUserId !== assigneeFilter) return false;
+    }
+
     // Search query filter
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       const matchTitle = a.title.toLowerCase().includes(q);
       const matchDesc = a.description.toLowerCase().includes(q);
       const matchUrl = a.relatedPageUrl?.toLowerCase().includes(q);
-      const matchAssignee = a.assignedUser?.toLowerCase().includes(q);
+      const matchAssignee = assigneeName(a).toLowerCase().includes(q);
       if (!matchTitle && !matchDesc && !matchUrl && !matchAssignee) return false;
     }
 
@@ -600,6 +618,22 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 <option value="ctr_optimization">CTR Optimization</option>
                 <option value="technical_review">Technical Review</option>
                 <option value="cannibalization_fix">Cannibalization Fix</option>
+              </select>
+            </div>
+
+            {/* Assignee Filter */}
+            <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200 ml-1">
+              <span className="text-xs font-bold text-slate-700">Assigned:</span>
+              <select
+                value={assigneeFilter}
+                onChange={e => setAssigneeFilter(e.target.value)}
+                aria-label="Filter by assigned person"
+                className="px-2.5 py-1 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-500"
+              >
+                <option value="all">Everyone</option>
+                <option value="me">Assigned to me</option>
+                <option value="none">Unassigned</option>
+                {assignableUsers(website.id).map(u => <option key={u.id} value={u.id}>{u.name || u.email}</option>)}
               </select>
             </div>
           </div>
@@ -1004,9 +1038,13 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                         )}
 
                         <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-[11px] text-slate-500">
-                          <div className="flex items-center gap-1">
-                            <User className="w-3 h-3 text-slate-400" />
-                            <span>{act.assignedUser || 'SEO Team'}</span>
+                          <div className="flex items-center gap-1 min-w-0">
+                            <User className="w-3 h-3 text-slate-400 shrink-0" />
+                            {canEdit ? (
+                              <AssigneeSelect value={act} websiteId={website.id} onChange={v => assignTask(act, v)} ariaLabel={`Assign ${act.title}`} className="min-w-0 max-w-[140px] truncate bg-transparent border border-transparent hover:border-slate-300 focus:border-blue-500 rounded-md px-1 py-0.5 text-[11px] text-slate-600 cursor-pointer focus:outline-none" />
+                            ) : (
+                              <span className="truncate">{assigneeName(act) || 'Unassigned'}</span>
+                            )}
                           </div>
 
                           <div className="flex items-center gap-1 font-mono">
@@ -1104,7 +1142,11 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                     )}
                   </td>
                   <td className={td + ' hidden md:table-cell whitespace-nowrap'}>
-                    <div className="font-semibold text-slate-700">{act.assignedUser || 'Unassigned'}</div>
+                    {canEdit ? (
+                      <AssigneeSelect value={act} websiteId={website.id} onChange={v => assignTask(act, v)} ariaLabel={`Assign ${act.title}`} className="max-w-[170px] bg-slate-50 border border-slate-300 rounded-lg px-1.5 py-0.5 text-[12px] font-semibold text-slate-700 focus:outline-none focus:border-blue-500" />
+                    ) : (
+                      <div className="font-semibold text-slate-700">{assigneeName(act) || 'Unassigned'}</div>
+                    )}
                     <div className="text-[11px] text-slate-500">{act.dueDate || 'No due date'}</div>
                   </td>
                   {canEdit && (
@@ -1230,11 +1272,11 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="activity-field-7" className="block text-slate-700 font-bold mb-1">Assigned Person</label>
-                  <input
+                  <AssigneeSelect
                     id="activity-field-7"
-                    type="text"
-                    value={assignedUser}
-                    onChange={e => setAssignedUser(e.target.value)}
+                    value={assignee}
+                    websiteId={website.id}
+                    onChange={setAssignee}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900"
                   />
                 </div>
