@@ -39,8 +39,8 @@ function upd_cfg(): array
     if (trim((string) $c['repo']) === '') {
         $c['repo'] = UPD_DEFAULT_REPO;
     }
-    // Earlier defaults: a "build" branch made by a GitHub Action (no longer needed) and the development branch, now merged into main.
-    if ($c['mode'] === 'commit' && in_array((string) $c['branch'], ['', 'build', 'claude/affectionate-gauss-397ep9'], true) && $c['repo'] === UPD_DEFAULT_REPO) {
+    // The default repository only has a main branch: any other saved branch (an earlier default) is read as main.
+    if ($c['mode'] === 'commit' && (string) $c['branch'] !== UPD_DEFAULT_BRANCH && $c['repo'] === UPD_DEFAULT_REPO) {
         $c['branch'] = UPD_DEFAULT_BRANCH;
     }
     return $c;

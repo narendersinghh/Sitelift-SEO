@@ -604,11 +604,63 @@ function ga4_report_url(string $propertyId): string
 }
 
 /**
+ * Drop tracking parameters (utm_*, click ids) and the fragment, so /page/?utm_source=chatgpt.com counts as /page/.
+ * Other query parameters are kept: they can be real, different pages.
+ */
+function strip_tracking_params(string $url): string
+{
+    $url = preg_replace('/#.*$/s', '', $url);
+    $q = strpos($url, '?');
+    if ($q === false) {
+        return $url;
+    }
+    $keep = [];
+    foreach (explode('&', substr($url, $q + 1)) as $part) {
+        if ($part === '') {
+            continue;
+        }
+        $name = strtolower(urldecode(explode('=', $part, 2)[0]));
+        if (preg_match('/^(utm_[a-z0-9_]*|gclid|gclsrc|gbraid|wbraid|fbclid|msclkid|dclid|yclid|twclid|ttclid|li_fat_id|mc_cid|mc_eid|_ga|_gl|_hsenc|_hsmi|srsltid|igshid|ref_src|si)$/', $name)) {
+            continue;
+        }
+        $keep[] = $part;
+    }
+    return substr($url, 0, $q) . ($keep ? '?' . implode('&', $keep) : '');
+}
+
+/**
+ * Merge Search Console rows whose page differs only by tracking parameters.
+ * $keyCols: leading key columns (page column already cleaned); then clicks, impressions, ctr, position.
+ */
+function gsc_merge_rows(array $rows, int $keyCols): array
+{
+    $acc = [];
+    foreach ($rows as $r) {
+        $k = implode("\x1f", array_slice($r, 0, $keyCols));
+        [$c, $i, , $p] = array_slice($r, $keyCols, 4);
+        if (!isset($acc[$k])) {
+            $acc[$k] = [array_slice($r, 0, $keyCols), 0, 0, 0.0, 0];
+        }
+        $a = &$acc[$k];
+        $a[1] += $c;
+        $a[2] += $i;
+        $a[3] += $p * max(1, $i);
+        $a[4] += max(1, $i);
+        unset($a);
+    }
+    $out = [];
+    foreach ($acc as [$keys, $c, $i, $pw, $pi]) {
+        $out[] = array_merge($keys, [$c, $i, $i > 0 ? round($c / $i, 4) : 0, $pi > 0 ? round($pw / $pi, 1) : 0]);
+    }
+    return $out;
+}
+
+/**
  * Fetch GSC + GA4 data for one website and return compact rows.
  * Returns the response array, or ['__error' => [status, code, message]] when the request cannot run.
  * GSC rows: [date, query, page, clicks, impressions, ctr, position]
  * GSC pages: [page, clicks, impressions, ctr, position]
- * GA4 rows: [date, pagePath, channelGroup, sessions, users, engagedSessions, engagementRate, keyEvents]
+ * GA4 rows: [date, landingPage, channelGroup, sessions, users, engagedSessions, engagementRate, keyEvents]
  */
 function google_fetch_data(array $b): array
 {
@@ -637,7 +689,7 @@ function google_fetch_data(array $b): array
                 break;
             }
             foreach (($json['rows'] ?? []) as $r) {
-                $rows[] = [$r['keys'][0], $r['keys'][1], $r['keys'][2], (int) $r['clicks'], (int) $r['impressions'], round((float) $r['ctr'], 4), round((float) $r['position'], 1)];
+                $rows[] = [$r['keys'][0], $r['keys'][1], strip_tracking_params((string) $r['keys'][2]), (int) $r['clicks'], (int) $r['impressions'], round((float) $r['ctr'], 4), round((float) $r['position'], 1)];
             }
             if (count($json['rows'] ?? []) < 25000) {
                 break;
@@ -648,11 +700,11 @@ function google_fetch_data(array $b): array
             [$status, $json] = gsc_query($site, ['startDate' => $start, 'endDate' => $end, 'dimensions' => ['page'], 'rowLimit' => 25000, 'dataState' => 'all']);
             if ($status === 200) {
                 foreach (($json['rows'] ?? []) as $r) {
-                    $pages[] = [$r['keys'][0], (int) $r['clicks'], (int) $r['impressions'], round((float) $r['ctr'], 4), round((float) $r['position'], 1)];
+                    $pages[] = [strip_tracking_params((string) $r['keys'][0]), (int) $r['clicks'], (int) $r['impressions'], round((float) $r['ctr'], 4), round((float) $r['position'], 1)];
                 }
             }
         }
-        $out['gsc'] = $err ? ['error' => $err] : ['rows' => $rows, 'pages' => $pages];
+        $out['gsc'] = $err ? ['error' => $err] : ['rows' => gsc_merge_rows($rows, 3), 'pages' => gsc_merge_rows($pages, 1)];
     }
 
     $pid = clean_property_id((string) ($b['propertyId'] ?? ''));
@@ -666,7 +718,9 @@ function google_fetch_data(array $b): array
             for ($offset = 0; $offset < 100000; $offset += 50000) {
                 [$status, $json] = ga4_run_report($pid, [
                     'dateRanges' => [['startDate' => $start, 'endDate' => $end]],
-                    'dimensions' => [['name' => 'date'], ['name' => 'pagePath'], ['name' => 'sessionDefaultChannelGroup']],
+                    // Landing page, not pagePath: with pagePath GA4 counts a session once for every page it viewed,
+                    // so the sum is far above the real session count. Landing page sessions add up to the property total.
+                    'dimensions' => [['name' => 'date'], ['name' => 'landingPage'], ['name' => 'sessionDefaultChannelGroup']],
                     'metrics' => array_map(fn($m) => ['name' => $m], $metrics),
                     'limit' => 50000, 'offset' => $offset,
                 ]);
@@ -736,6 +790,8 @@ function google_extras_data(array $b): array
         foreach ($types as $t) {
             $reqs['type:' . $t] = ['POST', $url, ['startDate' => $start, 'endDate' => $end, 'dimensions' => ['date'], 'type' => $t, 'dataState' => 'all', 'rowLimit' => 25000], 120];
         }
+        // Site totals per day (property aggregation, includes anonymised queries): the numbers Search Console shows.
+        $reqs['web'] = ['POST', $url, ['startDate' => $start, 'endDate' => $end, 'dimensions' => ['date'], 'type' => 'web', 'dataState' => 'all', 'rowLimit' => 25000], 120];
         $reqs['branded'] = ['POST', $url, ['startDate' => $start, 'endDate' => $end, 'dimensions' => ['date', 'brandedClassification'], 'type' => 'web', 'dataState' => 'all', 'rowLimit' => 25000], 120];
         // Rank estimates per country and device: the tracked keywords only, last 28 days, split by country/device/page.
         $segStart = gmdate('Y-m-d', strtotime($end . ' -27 days'));
@@ -772,8 +828,16 @@ function google_extras_data(array $b): array
             'limit' => 25000,
         ], 120];
     };
+    // GA4 totals per day and channel (no page dimension, so nothing is lost to row limits): the numbers GA4 shows.
+    $chReq = fn(int $set): array => ['POST', ga4_report_url($pid), [
+        'dateRanges' => [['startDate' => $start, 'endDate' => $end]],
+        'dimensions' => [['name' => 'date'], ['name' => 'sessionDefaultChannelGroup']],
+        'metrics' => array_map(fn($m) => ['name' => $m], [['sessions', 'totalUsers', 'engagedSessions', 'keyEvents'], ['sessions', 'totalUsers', 'engagedSessions', 'conversions']][$set]),
+        'limit' => 25000,
+    ], 120];
     if ($ga4Valid) {
         $reqs['ga4'] = $ga4Req();
+        $reqs['ga4ch'] = $chReq(0);
     }
 
     $res = google_api_multi($reqs);
@@ -818,7 +882,37 @@ function google_extras_data(array $b): array
         }
     }
 
+    if ($ga4Valid) {
+        [$status, $json] = $res['ga4ch'];
+        if ($status === 400 && stripos(json_encode($json) ?: '', 'keyEvents') !== false) {
+            [$m, $u, $body, $t] = $chReq(1);
+            [$status, $json] = google_api($m, $u, $body, $t);
+        }
+        if ($status !== 200) {
+            $out['channelDaily'] = ['error' => google_error($status, $json, 'Google Analytics Data API')];
+        } else {
+            $rows = [];
+            foreach (($json['rows'] ?? []) as $r) {
+                $d = $r['dimensionValues'];
+                $mv = $r['metricValues'];
+                $date = $d[0]['value'];
+                $rows[] = [substr($date, 0, 4) . '-' . substr($date, 4, 2) . '-' . substr($date, 6, 2), (string) ($d[1]['value'] ?: 'Unassigned'), (int) $mv[0]['value'], (int) $mv[1]['value'], (int) $mv[2]['value'], round((float) $mv[3]['value'], 2)];
+            }
+            $out['channelDaily'] = ['rows' => $rows];
+        }
+    }
+
     if ($site !== '') {
+        [$status, $json] = $res['web'];
+        if ($status !== 200) {
+            $out['webDaily'] = ['error' => google_error($status, $json, 'Google Search Console API')];
+        } else {
+            $list = [];
+            foreach (($json['rows'] ?? []) as $r) {
+                $list[] = [$r['keys'][0], (int) $r['clicks'], (int) $r['impressions'], isset($r['position']) ? round((float) $r['position'], 1) : null];
+            }
+            $out['webDaily'] = ['rows' => $list];
+        }
         $out['searchTypes'] = [];
         $typeErrors = [];
         foreach ($types as $t) {
