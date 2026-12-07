@@ -48,7 +48,7 @@ export function computeOptimizationPipeline(
   };
 } {
   const activities = storage.getActivities(websiteId);
-  const pageMetrics = storage.getPageMetrics(websiteId);
+  const pageMetrics = storage.getSeoPageMetrics(websiteId);
   const gscMetrics = storage.getGscMetrics(websiteId);
   const keywords = storage.getKeywords(websiteId);
   const website = storage.getWebsites().find(w => w.id === websiteId);

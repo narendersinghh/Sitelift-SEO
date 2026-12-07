@@ -258,7 +258,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
           {websites.map(site => {
             const kwCount = storage.getKeywords(site.id).length;
             const isActive = activeWebsite?.id === site.id;
-            const pageMetrics = storage.getPageMetrics(site.id);
+            const pageMetrics = storage.getSeoPageMetrics(site.id);
             const gscMetrics = storage.getGscMetrics(site.id);
             const sessions = pageMetrics.reduce((acc, m) => acc + m.sessions, 0);
             const clicks = gscMetrics.reduce((acc, m) => acc + m.clicks, 0);

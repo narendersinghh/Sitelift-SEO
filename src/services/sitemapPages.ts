@@ -205,7 +205,7 @@ export function joinPages(input: JoinInput): JoinedPages {
   }
   posAcc.forEach((a, r) => (r.position = Number((a.w / a.i).toFixed(1))));
 
-  // GA4 sessions by page (all channels) over the stored GA4 rows.
+  // GA4 organic sessions by landing page over the stored GA4 rows (the caller passes the SEO channel rows).
   let hasGa = false;
   for (const m of input.ga4Rows) {
     if (m.websiteId !== input.websiteId) continue;

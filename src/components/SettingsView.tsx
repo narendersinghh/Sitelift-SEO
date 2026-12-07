@@ -1,3 +1,4 @@
+import { SeoChannelsSettings } from './settings/SeoChannelsSettings';
 import React, { useState, useEffect } from 'react';
 import { Modal } from './ui/Modal';
 import { ModulesSettings } from './settings/ModulesSettings';
@@ -372,6 +373,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
         <div className="space-y-6">
           
           <GoogleConnectionPanel onChange={onRefresh} />
+
+          <SeoChannelsSettings canEdit={canSettings} onSaved={next => { setSettings(next); setSavedMessage('Organic channels saved.'); setTimeout(() => setSavedMessage(''), 3500); onRefresh(); }} />
 
           <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3 shadow-xs">
             <div className="flex items-center justify-between flex-wrap gap-2">

@@ -707,6 +707,33 @@ function cron_extras_store(array $site, array $data): array
             }
         }
 
+        // ---- Exact totals (used for headline numbers) ----
+        if (cg_truthy($siteUrl) && cg_truthy($data['webDaily'] ?? null)) {
+            $wd = $data['webDaily'];
+            if (cg_truthy($wd['error'] ?? null)) {
+                $patch['webDailyError'] = cg_or($wd['error']['message'] ?? null, 'Search Console request failed.');
+                $errors[] = 'Daily totals (Search Console): ' . cg_str($patch['webDailyError']);
+            } else {
+                $patch['webDaily'] = cg_merge_by_date($prev['webDaily'] ?? null, cg_daily_rows((array) ($wd['rows'] ?? [])), $from, $to);
+                $patch['webDailyError'] = CG_UNDEF;
+            }
+        }
+        if (cg_truthy($propertyId) && cg_truthy($data['channelDaily'] ?? null)) {
+            $cd = $data['channelDaily'];
+            if (cg_truthy($cd['error'] ?? null)) {
+                $patch['channelDailyError'] = cg_or($cd['error']['message'] ?? null, 'GA4 request failed.');
+                $errors[] = 'Daily totals (GA4): ' . cg_str($patch['channelDailyError']);
+            } else {
+                $fresh = [];
+                foreach ((array) ($cd['rows'] ?? []) as $r) {
+                    $r = array_values((array) $r);
+                    $fresh[] = ['date' => cg_str($r[0] ?? null), 'channel' => cg_str(cg_or($r[1] ?? null, 'Unassigned')), 'sessions' => cg_number_or_zero($r[2] ?? null), 'users' => cg_number_or_zero($r[3] ?? null), 'engagedSessions' => cg_number_or_zero($r[4] ?? null), 'keyEvents' => cg_number_or_zero($r[5] ?? null)];
+                }
+                $patch['channelDaily'] = cg_merge_by_date($prev['channelDaily'] ?? null, $fresh, $from, $to);
+                $patch['channelDailyError'] = CG_UNDEF;
+            }
+        }
+
         // Coverage: earliest kept row, latest fetched day.
         $pick = fn(string $k) => array_key_exists($k, $patch) && $patch[$k] !== null ? $patch[$k] : ($prev[$k] ?? null);
         $typesNow = $pick('searchTypes');

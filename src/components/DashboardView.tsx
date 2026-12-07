@@ -16,11 +16,11 @@ import { Website, DecliningPageItem } from '../types';
 import { storage } from '../services/storage';
 import { computeDecliningPages, peekDecliningPages } from '../services/decliningPagesEngine';
 import { getEffectiveTimezone } from '../data/geoConstants';
-import { dataEndDate, rollingWindow } from '../utils/dates';
 import { fmt, signed, StackCell, th, td } from './ui/metrics';
 import { can } from '../services/permissions';
-
-const sumWindow = <T extends { date: string },>(rows: T[], pick: (r: T) => number, from: string, to: string) => rows.reduce((s, r) => (r.date >= from && r.date <= to ? s + pick(r) : s), 0);
+import { gaTotals, gscTotals, lastDataDate } from '../services/siteTotals';
+import { COMPARE_PRESETS, CompareSetting, declineOptions, loadCompare, resolvePeriod, saveCompare } from '../services/comparePeriod';
+import { seoChannelLabel } from '../services/channels';
 const pctChange = (cur: number, prev: number) => (prev > 0 ? ((cur - prev) / prev) * 100 : null);
 const compact = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(n));
 
@@ -52,6 +52,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const globalSettings = storage.getGlobalSettings();
   const allWebsites = websites.length > 0 ? websites : storage.getWebsites();
 
+  // Comparison period: last full month vs the month before unless the user picked another one (kept per browser).
+  const [cmp, setCmpState] = useState<CompareSetting>(loadCompare);
+  const setCmp = (v: CompareSetting) => { setCmpState(v); saveCompare(v); };
+  const lastData = website ? lastDataDate(website.id) : { ga: '', gsc: '' };
+  const latest = [lastData.ga, lastData.gsc].filter(Boolean).sort().pop() || '';
+  const period = resolvePeriod(cmp, latest);
+  const dOpts = declineOptions(period);
+  const dKey = JSON.stringify(dOpts);
+
   // computeDecliningPages is expensive (all GA4 + GSC rows per site), so compute it once per site and
   // only again when the site list or the stored metrics change. The stored arrays are replaced or grown
   // on every sync, so their identity + length act as the data revision.
@@ -67,11 +76,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       .split('|')
       .filter(Boolean)
       .forEach(id => {
-        map[id] = id === website?.id ? computeDecliningPages(id, { period: '28d' }).summary : peekDecliningPages(id, { period: '28d' })?.summary;
+        map[id] = id === website?.id ? computeDecliningPages(id, dOpts).summary : peekDecliningPages(id, dOpts)?.summary;
       });
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [declineSiteIds, website?.id, declineTick, allPageMetricsRef, allPageMetricsRef.length, allGscMetricsRef, allGscMetricsRef.length]);
+  }, [declineSiteIds, website?.id, declineTick, dKey, allPageMetricsRef, allPageMetricsRef.length, allGscMetricsRef, allGscMetricsRef.length]);
   useEffect(() => {
     const todo = declineSiteIds.split('|').filter(id => id && !declineBySite[id]);
     if (!todo.length) return;
@@ -81,7 +90,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       if (stop) return;
       const id = todo.shift();
       if (!id) return setDeclineTick(t => t + 1);
-      computeDecliningPages(id, { period: '28d' });
+      computeDecliningPages(id, dOpts);
       idle(next);
     };
     idle(next);
@@ -119,22 +128,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const gaConnections = storage.getGaConnections();
   const gscConnections = storage.getGscConnections();
 
-  const pageMetrics = storage.getPageMetrics(website.id);
-  const gscMetrics = storage.getGscMetrics(website.id);
   const keywords = storage.getKeywords(website.id);
   const gaConn = gaConnections[website.id];
   const gscConn = gscConnections[website.id];
 
-  const declineSummary = declineBySite[website.id] || computeDecliningPages(website.id, { period: '28d' }).summary;
+  const declineSummary = declineBySite[website.id] || computeDecliningPages(website.id, dOpts).summary;
 
-  // Calculate totals for active website
-  const gaWin = rollingWindow(28, dataEndDate(pageMetrics.map(m => m.date)));
-  const gscWin = rollingWindow(28, dataEndDate(gscMetrics.map(m => m.date)));
-  const totalSessions = sumWindow(pageMetrics, m => m.sessions, gaWin[0], gaWin[1]);
-  const sessionsChange = pctChange(totalSessions, sumWindow(pageMetrics, m => m.sessions, gaWin[2], gaWin[3]));
-  const totalClicks = sumWindow(gscMetrics, g => g.clicks, gscWin[0], gscWin[1]);
-  const clicksChange = pctChange(totalClicks, sumWindow(gscMetrics, g => g.clicks, gscWin[2], gscWin[3]));
-  const totalImpressions = sumWindow(gscMetrics, g => g.impressions, gscWin[0], gscWin[1]);
+  // Totals for the open project over the chosen period (organic sessions only; exact Google totals once synced).
+  const gaCur = gaTotals(website.id, period.from, period.to);
+  const gaPrev = gaTotals(website.id, period.prevFrom, period.prevTo);
+  const scCur = gscTotals(website.id, period.from, period.to);
+  const scPrev = gscTotals(website.id, period.prevFrom, period.prevTo);
+  const totalSessions = gaCur.sessions;
+  const sessionsChange = gaPrev.has ? pctChange(totalSessions, gaPrev.sessions) : null;
+  const totalClicks = scCur.clicks;
+  const clicksChange = scPrev.has ? pctChange(totalClicks, scPrev.clicks) : null;
+  const totalImpressions = scCur.impressions;
+  const seoLabel = seoChannelLabel(globalSettings.seoChannels);
+  // The period runs past the latest synced day (Google lags 2 to 3 days, or the last sync is older).
+  const partial = !!latest && latest < period.to && period.from <= latest;
   const hasGa = !!gaConn?.propertyId;
   const hasGsc = !!gscConn?.siteUrl;
   const syncLabel = hasGa && hasGsc ? 'GA4 & Search Console linked' : hasGa ? 'GA4 linked · Search Console not linked' : hasGsc ? 'Search Console linked · GA4 not linked' : 'Google not linked yet';
@@ -147,15 +159,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // Compute summary metrics across all projects for the portfolio overview
   const allProjectsSummary = allWebsites.map(site => {
-    const sitePageMetrics = storage.getPageMetrics(site.id);
-    const siteGscMetrics = storage.getGscMetrics(site.id);
     const siteKeywords = storage.getKeywords(site.id);
     const siteSummary = declineBySite[site.id];
-
-    const sw = rollingWindow(28, dataEndDate(sitePageMetrics.map(m => m.date)));
-    const cw = rollingWindow(28, dataEndDate(siteGscMetrics.map(m => m.date)));
-    const siteSessions = sumWindow(sitePageMetrics, m => m.sessions, sw[0], sw[1]);
-    const siteClicks = sumWindow(siteGscMetrics, g => g.clicks, cw[0], cw[1]);
+    const sGa = gaTotals(site.id, period.from, period.to);
+    const sGaPrev = gaTotals(site.id, period.prevFrom, period.prevTo);
+    const sSc = gscTotals(site.id, period.from, period.to);
+    const sScPrev = gscTotals(site.id, period.prevFrom, period.prevTo);
     const siteTop3 = siteKeywords.filter(k => k.currentRank && k.currentRank <= 3).length;
     const siteTop10 = siteKeywords.filter(k => k.currentRank && k.currentRank <= 10).length;
 
@@ -163,8 +172,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     return {
       site,
-      sessions: siteSessions,
-      clicks: siteClicks,
+      sessions: sGa.sessions,
+      sessionsChange: sGaPrev.has ? pctChange(sGa.sessions, sGaPrev.sessions) : null,
+      clicks: sSc.clicks,
+      clicksChange: sScPrev.has ? pctChange(sSc.clicks, sScPrev.clicks) : null,
       totalKeywords: siteKeywords.length,
       top3: siteTop3,
       top10: siteTop10,
@@ -229,25 +240,63 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
+      {/* Comparison period */}
+      <div className="p-3 bg-white border border-slate-200 rounded-2xl shadow-xs flex items-center gap-x-3 gap-y-2 flex-wrap text-xs">
+        <label htmlFor="dash-compare" className="font-bold text-slate-700">Compare</label>
+        <select
+          id="dash-compare"
+          value={cmp.preset}
+          onChange={e => setCmp({ ...cmp, preset: e.target.value as CompareSetting['preset'], from: cmp.from || period.from, to: cmp.to || period.to })}
+          className="px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg font-semibold text-slate-800 focus:outline-none focus:border-blue-500"
+        >
+          {COMPARE_PRESETS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+        </select>
+        {cmp.preset === 'custom' && (
+          <div className="flex items-center gap-2 flex-wrap">
+            <input type="date" aria-label="Period start" value={cmp.from || period.from} max={cmp.to || undefined} onChange={e => e.target.value && setCmp({ ...cmp, from: e.target.value })} className="px-2 py-1 bg-slate-50 border border-slate-300 rounded-lg font-mono text-[12px]" />
+            <span className="text-slate-500">to</span>
+            <input type="date" aria-label="Period end" value={cmp.to || period.to} min={cmp.from || undefined} onChange={e => e.target.value && setCmp({ ...cmp, to: e.target.value })} className="px-2 py-1 bg-slate-50 border border-slate-300 rounded-lg font-mono text-[12px]" />
+            <span className="font-bold text-slate-700 pl-1">vs</span>
+            <select aria-label="Compare with" value={cmp.cmp || 'previous'} onChange={e => setCmp({ ...cmp, cmp: e.target.value as CompareSetting['cmp'], cmpFrom: cmp.cmpFrom || period.prevFrom, cmpTo: cmp.cmpTo || period.prevTo })} className="px-2 py-1 bg-slate-50 border border-slate-300 rounded-lg font-semibold text-slate-800">
+              <option value="previous">Previous period</option>
+              <option value="yoy">Same period last year</option>
+              <option value="custom">Custom dates</option>
+            </select>
+            {cmp.cmp === 'custom' && (
+              <>
+                <input type="date" aria-label="Comparison start" value={cmp.cmpFrom || period.prevFrom} onChange={e => e.target.value && setCmp({ ...cmp, cmpFrom: e.target.value })} className="px-2 py-1 bg-slate-50 border border-slate-300 rounded-lg font-mono text-[12px]" />
+                <span className="text-slate-500">to</span>
+                <input type="date" aria-label="Comparison end" value={cmp.cmpTo || period.prevTo} onChange={e => e.target.value && setCmp({ ...cmp, cmpTo: e.target.value })} className="px-2 py-1 bg-slate-50 border border-slate-300 rounded-lg font-mono text-[12px]" />
+              </>
+            )}
+          </div>
+        )}
+        <span className="text-slate-600 font-semibold" data-testid="dash-period">
+          <strong className="text-slate-900">{period.label}</strong> vs {period.prevLabel}
+        </span>
+        {partial && <span className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5 whitespace-nowrap shrink-0">Data until {latest}</span>}
+      </div>
+
       {/* Primary Multi-Color KPI Stats Grid (At Top) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         
         {/* GA4 Sessions (Blue Theme) */}
         <div className="p-5 bg-blue-50/60 border border-blue-200 hover:border-blue-300 rounded-2xl shadow-xs transition-all relative overflow-hidden">
           <div className="flex items-center justify-between text-blue-800 text-xs font-bold uppercase tracking-wider">
-            <span>Sessions (28d)</span>
+            <span title={`GA4 sessions from ${seoLabel}. Change the channels in Settings.`}>Organic Sessions</span>
             <div className="p-2 bg-blue-100 text-blue-700 rounded-xl">
               <Users className="w-4 h-4" />
             </div>
           </div>
           <div className="text-3xl font-extrabold text-slate-900 mt-2">{totalSessions.toLocaleString()}</div>
+          <div className="text-[11px] text-slate-500 font-semibold truncate" title={seoLabel}>{period.label} · {seoLabel}</div>
           <div className={`text-xs font-bold mt-1.5 flex items-center gap-1 ${sessionsChange === null ? 'text-slate-500' : sessionsChange >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
             {sessionsChange === null ? (
-              <span>{hasGa ? 'No earlier period to compare yet' : 'Link GA4 to see sessions'}</span>
+              <span>{hasGa ? `No data for ${period.prevLabel} to compare` : 'Link GA4 to see sessions'}</span>
             ) : (
               <>
                 {sessionsChange >= 0 ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
-                <span>{signed(sessionsChange,1,'%')} vs previous 28 days</span>
+                <span>{signed(sessionsChange,1,'%')} vs {period.prevLabel}</span>
               </>
             )}
           </div>
@@ -256,12 +305,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         {/* Organic Clicks (Purple Theme) */}
         <div className="p-5 bg-purple-50/60 border border-purple-200 hover:border-purple-300 rounded-2xl shadow-xs transition-all relative overflow-hidden">
           <div className="flex items-center justify-between text-purple-800 text-xs font-bold uppercase tracking-wider">
-            <span>Organic Clicks (28d)</span>
+            <span title="Search Console web search clicks">Organic Clicks</span>
             <div className="p-2 bg-purple-100 text-purple-700 rounded-xl">
               <Search className="w-4 h-4" />
             </div>
           </div>
           <div className="text-3xl font-extrabold text-slate-900 mt-2">{totalClicks.toLocaleString()}</div>
+          <div className="text-[11px] text-slate-500 font-semibold">{period.label} · Google Search</div>
           {!hasGsc && totalImpressions === 0 ? (
             <div className="text-xs font-bold mt-1.5 text-slate-500">Link Search Console to see clicks</div>
           ) : (
@@ -270,7 +320,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="whitespace-nowrap">Impr: <strong className="text-slate-900 font-bold">{compact(totalImpressions)}</strong></span>
             {clicksChange !== null && (
               <>
-                <span className={`whitespace-nowrap ${clicksChange >= 0 ? 'text-emerald-700' : 'text-rose-700'}`} title="Clicks compared with the previous 28 days">{signed(clicksChange,1,'%')} vs prev.</span>
+                <span className={`whitespace-nowrap ${clicksChange >= 0 ? 'text-emerald-700' : 'text-rose-700'}`} title={`Clicks compared with ${period.prevLabel}`}>{signed(clicksChange,1,'%')} vs prev.</span>
               </>
             )}
           </div>
@@ -330,7 +380,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span className="text-xs text-rose-800 font-bold">{declineSummary.totalDecliningPages === 1 ? 'page losing traffic' : 'pages losing traffic'}</span>
           </div>
           <div className="text-xs text-rose-800 mt-1 font-bold">
-            {declineSummary.totalTrafficLoss > 0 ? `−${declineSummary.totalTrafficLoss.toLocaleString()} sessions lost in last 28d` : 'No traffic losses detected'}
+            {declineSummary.totalTrafficLoss > 0 ? `−${declineSummary.totalTrafficLoss.toLocaleString()} organic sessions lost, ${period.label} vs ${period.prevLabel}` : 'No traffic losses detected'}
           </div>
         </div>
 
@@ -359,8 +409,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
                 <th className={th}>Project</th>
-                <th className={th + ' text-right'}>Sessions 28d</th>
-                <th className={th + ' text-right hidden sm:table-cell'}>Clicks 28d</th>
+                <th className={th + ' text-right'} title={`Organic sessions, ${period.label} (change vs ${period.prevLabel})`}>Organic sessions</th>
+                <th className={th + ' text-right hidden sm:table-cell'} title={`Search Console clicks, ${period.label} (change vs ${period.prevLabel})`}>Clicks</th>
                 <th className={th + ' text-right hidden md:table-cell'}>Keywords</th>
                 <th className={th + ' text-right'}>Declining</th>
               </tr>
@@ -395,8 +445,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </div>
                       </div>
                     </td>
-                    <td className={td}><StackCell main={fmt(item.sessions)} /></td>
-                    <td className={td + ' hidden sm:table-cell'}><StackCell main={fmt(item.clicks)} /></td>
+                    <td className={td}><StackCell main={fmt(item.sessions)} sub={item.sessionsChange !== null ? signed(item.sessionsChange, 1, '%') : undefined} /></td>
+                    <td className={td + ' hidden sm:table-cell'}><StackCell main={fmt(item.clicks)} sub={item.clicksChange !== null ? signed(item.clicksChange, 1, '%') : undefined} /></td>
                     <td className={td + ' hidden md:table-cell'}><StackCell main={fmt(item.totalKeywords)} sub={item.totalKeywords ? `${item.top3} in top 3` : undefined} /></td>
                     <td className={td + ' text-right whitespace-nowrap'}>
                       {item.decliningCount === null ? (

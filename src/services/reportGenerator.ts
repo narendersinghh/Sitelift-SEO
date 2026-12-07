@@ -40,6 +40,8 @@ import type { AuditReportData } from '../types/audit';
 import type { CompetitorsReportData } from '../types/competitors';
 import type { MarketReportData } from '../types/market';
 import { assigneeName } from './assignees';
+import { gaChannels, gaTotals, gscTotals, dailySeries } from './siteTotals';
+import { seoChannelSet } from './channels';
 
 /* ------------------------------------------------------------------ */
 /* Section metadata (shared by the generator, viewer and exports)      */
@@ -680,24 +682,32 @@ export async function generateReportSnapshot(
 
   /* ---------- KPIs ---------- */
   const pair = (hasC: boolean, c: number, hasP: boolean, p: number): ReportMetricPair => ({ cur: hasC ? c : null, prev: hasP ? p : null });
-  const isOrganic = (m: PageMetricDaily) => m.channelGroup === 'Organic Search';
-  const clicks = sum(gsc, g => g.clicks);
-  const prevClicks = sum(pgsc, g => g.clicks);
-  const impressions = sum(gsc, g => g.impressions);
-  const prevImpressions = sum(pgsc, g => g.impressions);
-  const wPos = (rows: GscQueryMetricDaily[]) => {
-    const imp = sum(rows, r => r.impressions);
-    return imp > 0 ? Number((sum(rows, r => r.position * r.impressions) / imp).toFixed(1)) : null;
-  };
+  // Organic = the GA4 channels counted as SEO traffic (Settings, Google). Totals come from the exact daily
+  // totals Google reports once a sync has stored them, else from the page rows.
+  const seoSet = seoChannelSet(storage.getSettings().seoChannels);
+  const isOrganic = (m: PageMetricDaily) => seoSet.has(m.channelGroup || 'Unassigned');
+  const scCur = gscTotals(siteId, from, to);
+  const scPrev = gscTotals(siteId, prevFrom, prevTo);
+  const gaAll = gaTotals(siteId, from, to, false);
+  const gaAllPrev = gaTotals(siteId, prevFrom, prevTo, false);
+  const gaOrg = gaTotals(siteId, from, to, true);
+  const gaOrgPrev = gaTotals(siteId, prevFrom, prevTo, true);
+  const clicks = scCur.clicks;
+  const prevClicks = scPrev.clicks;
+  const impressions = scCur.impressions;
+  const prevImpressions = scPrev.impressions;
 
   /* ---------- Trend (daily, aligned by day of month) ---------- */
   const lastGaDate = allPm.reduce((m, r) => (r.date > m ? r.date : m), '');
   const lastGscDate = allGsc.reduce((m, r) => (r.date > m ? r.date : m), '');
   const buildTrend = (f: string, t: string, gaRows: PageMetricDaily[], gscRows: GscQueryMetricDaily[], ga: boolean, sc: boolean): ReportTrendPoint[] => {
-    const s: Record<string, number> = {};
-    const c: Record<string, number> = {};
-    gaRows.forEach(r => (s[r.date] = (s[r.date] || 0) + r.sessions));
-    gscRows.forEach(r => (c[r.date] = (c[r.date] || 0) + r.clicks));
+    const exact = dailySeries(siteId, f, t);
+    let s: Record<string, number> = {};
+    let c: Record<string, number> = {};
+    if (exact.sessions) s = exact.sessions;
+    else gaRows.forEach(r => isOrganic(r) && (s[r.date] = (s[r.date] || 0) + r.sessions));
+    if (exact.clicks) c = exact.clicks;
+    else gscRows.forEach(r => (c[r.date] = (c[r.date] || 0) + r.clicks));
     const out: ReportTrendPoint[] = [];
     for (let d = f; d <= t; d = addDays(d, 1)) {
       out.push({
@@ -717,11 +727,15 @@ export async function generateReportSnapshot(
   };
 
   /* ---------- Channels ---------- */
-  const chCur: Record<string, number> = {};
-  const chPrev: Record<string, number> = {};
-  pm.forEach(m => (chCur[m.channelGroup || 'Unassigned'] = (chCur[m.channelGroup || 'Unassigned'] || 0) + m.sessions));
-  ppm.forEach(m => (chPrev[m.channelGroup || 'Unassigned'] = (chPrev[m.channelGroup || 'Unassigned'] || 0) + m.sessions));
-  const totalSessions = sum(pm, m => m.sessions);
+  let chCur: Record<string, number> = {};
+  let chPrev: Record<string, number> = {};
+  const exactCh = gaChannels(siteId, from, to);
+  const exactChPrev = gaChannels(siteId, prevFrom, prevTo);
+  if (exactCh) chCur = exactCh;
+  else pm.forEach(m => (chCur[m.channelGroup || 'Unassigned'] = (chCur[m.channelGroup || 'Unassigned'] || 0) + m.sessions));
+  if (exactChPrev) chPrev = exactChPrev;
+  else ppm.forEach(m => (chPrev[m.channelGroup || 'Unassigned'] = (chPrev[m.channelGroup || 'Unassigned'] || 0) + m.sessions));
+  const totalSessions = gaAll.sessions;
   const channels = Object.keys({ ...chCur, ...chPrev })
     .map(channel => ({
       channel,
@@ -973,17 +987,17 @@ export async function generateReportSnapshot(
 
   /* ---------- KPIs ---------- */
   const kpis: ReportSnapshotData['kpis'] = {
-    sessions: pair(hasGa, totalSessions, hasPrevGa, sum(ppm, m => m.sessions)),
-    organicSessions: pair(hasGa, sum(pm.filter(isOrganic), m => m.sessions), hasPrevGa, sum(ppm.filter(isOrganic), m => m.sessions)),
-    engagedSessions: pair(hasGa, sum(pm, m => m.engagedSessions), hasPrevGa, sum(ppm, m => m.engagedSessions)),
-    conversions: pair(hasGa, sum(pm, m => m.conversions), hasPrevGa, sum(ppm, m => m.conversions)),
+    sessions: pair(hasGa, totalSessions, hasPrevGa, gaAllPrev.sessions),
+    organicSessions: pair(hasGa, gaOrg.sessions, hasPrevGa, gaOrgPrev.sessions),
+    engagedSessions: pair(hasGa, gaAll.engagedSessions, hasPrevGa, gaAllPrev.engagedSessions),
+    conversions: pair(hasGa, gaAll.keyEvents, hasPrevGa, gaAllPrev.keyEvents),
     clicks: pair(hasGsc, clicks, hasPrevGsc, prevClicks),
     impressions: pair(hasGsc, impressions, hasPrevGsc, prevImpressions),
     ctr: {
       cur: hasGsc && impressions > 0 ? Number(((clicks / impressions) * 100).toFixed(2)) : null,
       prev: hasPrevGsc && prevImpressions > 0 ? Number(((prevClicks / prevImpressions) * 100).toFixed(2)) : null
     },
-    position: { cur: hasGsc ? wPos(gsc) : null, prev: hasPrevGsc ? wPos(pgsc) : null },
+    position: { cur: hasGsc ? scCur.position : null, prev: hasPrevGsc ? scPrev.position : null },
     top3: { cur: checkedRows.length ? top3 : null, prev: hasPrevRanks ? prevTop3 : null },
     top10: { cur: checkedRows.length ? top10 : null, prev: hasPrevRanks ? prevTop10 : null },
     trackedKeywords: keywords.length,
@@ -1016,15 +1030,15 @@ export async function generateReportSnapshot(
     );
   }
   if (hasGa) {
-    const prevS = kpis.sessions.prev;
-    const p = prevS !== null ? pctOf(totalSessions, prevS) : null;
     const org = kpis.organicSessions.cur || 0;
+    const prevO = kpis.organicSessions.prev;
+    const p = prevO !== null ? pctOf(org, prevO) : null;
     say(
-      (p !== null && prevS !== null
-        ? `Website sessions ${moveWord(totalSessions, prevS)}${totalSessions !== prevS ? ` ${fmt(Math.abs(p), 1)}%` : ''} to ${fmt(totalSessions)}`
-        : `The website recorded ${fmt(totalSessions)} sessions`) +
-        (totalSessions > 0 ? `, with organic search bringing ${fmt(org)} (${fmt((org / totalSessions) * 100, 0)}% of all visits).` : '.'),
-      p !== null && prevS !== null ? dir(totalSessions, prevS) : 'neutral'
+      (p !== null && prevO !== null
+        ? `Organic sessions ${moveWord(org, prevO)}${org !== prevO ? ` ${fmt(Math.abs(p), 1)}%` : ''} to ${fmt(org)}`
+        : `The website recorded ${fmt(org)} organic sessions`) +
+        (totalSessions > 0 ? `, ${fmt((org / totalSessions) * 100, 0)}% of all ${fmt(totalSessions)} website sessions.` : '.'),
+      p !== null && prevO !== null ? dir(org, prevO) : 'neutral'
     );
   }
   /* ---------- AI & search visibility ---------- */

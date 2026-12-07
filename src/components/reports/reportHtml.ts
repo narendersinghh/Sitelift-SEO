@@ -635,7 +635,7 @@ const sectionBody = (id: ReportSectionId, c: Ctx): string => {
             s.period.prevLabel
           )}: <b>${prev === null ? 'no data' : fmt(prev)}</b></span></div></div>`;
       };
-      return `<div class="charts">${chart('sessions', 'Sessions per day', n.ga)}${chart('clicks', 'Organic clicks per day', n.gsc)}</div>
+      return `<div class="charts">${chart('sessions', 'Organic sessions per day', n.ga)}${chart('clicks', 'Organic clicks per day', n.gsc)}</div>
         <p class="caption">Day of month on the horizontal axis. Solid line: this month; dashed: previous month.</p>
         ${
           s.channels.length

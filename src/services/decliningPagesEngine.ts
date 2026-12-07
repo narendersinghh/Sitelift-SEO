@@ -606,7 +606,7 @@ export function computePageItem(
   opts: { fullUrl?: string; category?: string; queryMode?: 'losing' | 'top' } = {}
 ): DecliningPageItem {
   const w: Windows = { curStart: cur[0], curEnd: cur[1], prevStart: prev[0], prevEnd: prev[1] };
-  const pageRows = storage.getPageMetrics(websiteId).filter(m => (m.cleanPath || m.pagePath) === cleanPath || m.pagePath === cleanPath);
+  const pageRows = storage.getSeoPageMetrics(websiteId).filter(m => (m.cleanPath || m.pagePath) === cleanPath || m.pagePath === cleanPath);
   const gscRows = storage.getGscMetrics(websiteId).filter(g => g.cleanPath === cleanPath);
   const fullUrl = opts.fullUrl || pageRows[0]?.fullUrl || gscRows[0]?.pageUrl || cleanPath;
   const category = opts.category || resolvePageCategory(cleanPath, fullUrl, websiteId, pageRows[0]?.category || 'General');
@@ -678,7 +678,7 @@ const declineCache = new Map<string, DecliningResult>();
  * Callers must not modify the returned items.
  */
 const declineKey = (websiteId: string, options: DecliningPagesFilterOptions) =>
-  [websiteId, storage.dataVersion('sitelift_page_metrics'), storage.dataVersion('sitelift_gsc_metrics'), storage.dataVersion('sitelift_category_rules'), JSON.stringify(options)].join('|');
+  [websiteId, storage.dataVersion('sitelift_page_metrics'), storage.dataVersion('sitelift_gsc_metrics'), storage.dataVersion('sitelift_category_rules'), (storage.getSettings().seoChannels || []).join(','), JSON.stringify(options)].join('|');
 
 /** The cached result when there is one (nothing is computed). */
 export const peekDecliningPages = (websiteId: string, options: DecliningPagesFilterOptions): DecliningResult | undefined => declineCache.get(declineKey(websiteId, options));
@@ -719,7 +719,7 @@ function computeDecliningPagesNow(
     prevEndStr: string;
   };
 } {
-  const pageMetrics = storage.getPageMetrics(websiteId);
+  const pageMetrics = storage.getSeoPageMetrics(websiteId);
   const gscMetrics = storage.getGscMetrics(websiteId);
 
   // Determine date ranges
