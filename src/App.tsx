@@ -318,12 +318,14 @@ export function App({ onLogout }: { onLogout: () => void }) {
             <DecliningPagesView
               website={activeWebsite}
               onOpenPageDetail={item => setSelectedDecliningItem(item)}
+              onOpenCategories={() => handleNavigateToTab('category_rules')}
             />
           )}
 
           {viewTab === 'all_pages' && activeWebsite && (
             <AllPagesView
               website={activeWebsite}
+              onOpenCategories={() => handleNavigateToTab('category_rules')}
               onOpenActivityPlanner={() => handleNavigateToTab('activities')}
               onNavigateToConnections={() => handleNavigateToTab('connections')}
               onNavigateToKeywords={() => handleNavigateToTab('keywords')}

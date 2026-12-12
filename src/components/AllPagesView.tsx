@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { urlPath } from '../utils/keywordUrl';
 import {
   FileText,
@@ -35,6 +35,7 @@ import { useSitemap } from './pages/useSitemap';
 import { NotSeenBadge, SitemapEmpty, SitemapStatus, SourceBadges } from './pages/SitemapParts';
 import { can } from '../services/permissions';
 import { seoChannelLabel } from '../services/channels';
+import { categoryOptions, classifyPage, inScope, matchesCategory, scopeVersion, subscribeScope, type PageClass } from '../services/pageClassify';
 
 /** "Add Task" from this page creates an on-page optimisation (title, meta, headings, internal links). */
 const ADD_TASK_TYPE: ActivityType = 'title_meta_improvement';
@@ -87,6 +88,7 @@ interface AllPagesViewProps {
   onOpenActivityPlanner?: () => void;
   onNavigateToConnections?: () => void;
   onNavigateToKeywords?: () => void;
+  onOpenCategories?: () => void;
 }
 
 type PageFilter =
@@ -143,8 +145,11 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
   website,
   onOpenActivityPlanner,
   onNavigateToConnections,
-  onNavigateToKeywords
+  onNavigateToKeywords,
+  onOpenCategories
 }) => {
+  const scopeVer = useSyncExternalStore(subscribeScope, scopeVersion, scopeVersion);
+  const [showOutOfScope, setShowOutOfScope] = useState(false);
   const [tab, setTabState] = useState<PagesTab>(() => readPagesTab());
   const [filter, setFilter] = useState<PageFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -215,9 +220,22 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
     [website.id, website.domain, searchPages, ga4Ref, sitemap.data, hiddenStamp]
   );
 
-  const baseRows = tab === 'sitemap' ? joined.sitemap : joined.all;
+  // Main / sub category and analysis scope of every row (rules, scope settings and sitemap change them).
+  const rulesVer = storage.dataVersion('sitelift_category_rules') + '|' + storage.dataVersion('sitelift_websites') + '|' + scopeVer;
+  const meta = useMemo(() => {
+    const m = new Map<string, { cls: PageClass; out: string }>();
+    for (const r of joined.all) {
+      const sc = inScope(website.id, r.url && /^https?:/i.test(r.url) ? r.url : r.path);
+      m.set(r.key, { cls: classifyPage(website.id, r.path, r.url), out: sc.inScope ? '' : sc.reason });
+    }
+    return m;
+  }, [joined, website.id, rulesVer]);
+  const scopedAll = useMemo(() => (showOutOfScope ? joined.all : joined.all.filter(r => !meta.get(r.key)?.out)), [joined, meta, showOutOfScope]);
+  const scopedSitemap = useMemo(() => (showOutOfScope ? joined.sitemap : joined.sitemap.filter(r => !meta.get(r.key)?.out)), [joined, meta, showOutOfScope]);
+  const outCount = joined.all.length - joined.all.filter(r => !meta.get(r.key)?.out).length;
+  const baseRows = tab === 'sitemap' ? scopedSitemap : scopedAll;
   const counts = useMemo(() => countFilters(baseRows), [baseRows]);
-  const categories = useMemo(() => Array.from(new Set(baseRows.map(r => r.category))).filter(Boolean), [baseRows]);
+  const catOpts = useMemo(() => categoryOptions(website.id), [website.id, rulesVer]);
 
   const hasSearchData = searchPages.length > 0 || !!gscConn?.siteUrl;
   const anyGa = useMemo(() => joined.all.some(r => r.inGa4), [joined]);
@@ -229,7 +247,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
     const q = searchQuery.trim().toLowerCase();
     const out = baseRows.filter(r => {
       if (filter !== 'all' && !matchesFilter(r, filter)) return false;
-      if (selectedCategory !== 'all' && r.category !== selectedCategory) return false;
+      if (selectedCategory !== 'all' && !matchesCategory(meta.get(r.key)?.cls || { main: 'Page', sub: '' }, selectedCategory)) return false;
       if (selectedStatus !== 'all' && r.page?.indexStatus !== selectedStatus) return false;
       if (q && !r.haystack.includes(q)) return false;
       return true;
@@ -252,7 +270,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
       }
     };
     return out.sort((a, b) => (val(a) - val(b)) * dir);
-  }, [baseRows, filter, selectedCategory, selectedStatus, searchQuery, sortBy, sortDirection]);
+  }, [baseRows, filter, selectedCategory, selectedStatus, searchQuery, sortBy, sortDirection, meta]);
 
   const totalCount = baseRows.length;
   const totalPages = Math.ceil(filteredRows.length / PAGE_SIZE) || 1;
@@ -540,10 +558,23 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
             className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none"
           >
             <option value="all">All Categories</option>
-            {categories.map(c => (
-              <option key={c} value={c}>{c}</option>
-            ))}
+            <optgroup label="Main categories">
+              {catOpts.mains.map(c => <option key={'m' + c} value={'main:' + c}>{c}</option>)}
+            </optgroup>
+            {catOpts.subs.length > 0 && (
+              <optgroup label="Sub categories">
+                {catOpts.subs.map(c => <option key={'s' + c.name} value={'sub:' + c.name}>{c.parent ? `${c.parent} › ${c.name}` : c.name}</option>)}
+                <option value="sub:">No sub category</option>
+              </optgroup>
+            )}
           </select>
+          {outCount > 0 && (
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 whitespace-nowrap" title="Checkout, thank-you, archive, file, non-sitemap and excluded URLs">
+              <input type="checkbox" checked={showOutOfScope} onChange={e => { setShowOutOfScope(e.target.checked); setCurrentPage(1); }} data-testid="show-out-of-scope" />
+              Show {fmt(outCount)} URL{outCount === 1 ? '' : 's'} outside the scope
+            </label>
+          )}
+          {onOpenCategories && <button type="button" onClick={onOpenCategories} className="text-xs font-semibold text-[#101ec5] hover:underline whitespace-nowrap">Scope & categories</button>}
 
           {indexStatusKnown && (
             <select
@@ -735,7 +766,8 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
                           </a>
                         </div>
                         <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[11px]">
-                          <span className="font-semibold text-indigo-700 bg-indigo-50 px-1.5 rounded border border-indigo-100 shrink-0">{r.category}</span>
+                          <span className="font-semibold text-indigo-700 bg-indigo-50 px-1.5 rounded border border-indigo-100 shrink-0 whitespace-nowrap">{(() => { const c = meta.get(r.key)?.cls; return c ? (c.sub ? `${c.main} › ${c.sub}` : c.main) : r.category; })()}</span>
+                          {meta.get(r.key)?.out && <span className="shrink-0 whitespace-nowrap px-1.5 rounded bg-rose-50 border border-rose-200 text-rose-700 font-semibold">{meta.get(r.key)!.out}</span>}
                           {isNotIndexed(r) && r.page ? (
                             <span className="shrink-0">{getStatusBadge(r.page.indexStatus, r.page.indexStatusLabel)}</span>
                           ) : hasSearchData && !(r.impressions > 0) ? (

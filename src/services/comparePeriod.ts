@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { addDays, monthEnd, monthStart, rollingWindow, today } from '../utils/dates';
 import type { DecliningPagesFilterOptions } from './decliningPagesEngine';
 
@@ -78,13 +79,30 @@ export function resolvePeriod(s: CompareSetting, lastData: string): ResolvedPeri
 export const declineOptions = (p: ResolvedPeriod): DecliningPagesFilterOptions => ({ period: 'custom', customStartDate: p.from, customEndDate: p.to, comparisonMode: 'custom', comparisonStartDate: p.prevFrom, comparisonEndDate: p.prevTo });
 
 const KEY = 'sl-dash-compare';
+let current: CompareSetting | null = null;
+const subs = new Set<() => void>();
+/** The comparison chosen anywhere in the app (one setting for every screen, kept in this browser). */
 export function loadCompare(): CompareSetting {
+  if (current) return current;
   try {
     const v = JSON.parse(localStorage.getItem(KEY) || 'null');
-    if (v && COMPARE_PRESETS.some(p => p.id === v.preset)) return v;
+    if (v && COMPARE_PRESETS.some(p => p.id === v.preset)) return (current = v);
   } catch { /* ignore */ }
-  return { preset: 'last_month' };
+  return (current = { preset: 'last_month' });
 }
 export function saveCompare(s: CompareSetting) {
+  current = s;
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* ignore */ }
+  subs.forEach(l => l());
 }
+export const subscribeCompare = (l: () => void) => { subs.add(l); return () => { subs.delete(l); }; };
+if (typeof window !== 'undefined') window.addEventListener('storage', e => { if (e.key === KEY) { current = null; subs.forEach(l => l()); } });
+
+/** The shared comparison, resolved for a project (the end follows the latest day with data). */
+export function useCompare(lastData: string): { cmp: CompareSetting; setCmp: (s: CompareSetting) => void; period: ResolvedPeriod } {
+  const cmp = useSyncExternalStore(subscribeCompare, loadCompare, loadCompare);
+  return { cmp, setCmp: saveCompare, period: resolvePeriod(cmp, lastData) };
+}
+
+/** The current period for code outside React (insights, activities, reports). */
+export const currentPeriod = (lastData: string) => resolvePeriod(loadCompare(), lastData);

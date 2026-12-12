@@ -1,5 +1,7 @@
 import { Insight, InsightSeverity, InsightType } from '../types';
 import { storage } from './storage';
+import { currentPeriod, declineOptions } from './comparePeriod';
+import { lastDataDate } from './siteTotals';
 import { computeDecliningPages } from './decliningPagesEngine';
 import { addDays, currentMonth, dataEndDate, ymd } from '../utils/dates';
 
@@ -32,7 +34,9 @@ const keyOfExisting = (i: Insight) => {
 export function runInsightEngine(websiteId: string): Insight[] {
   const existingInsights = storage.getInsights(websiteId);
   const keywords = storage.getKeywords(websiteId);
-  const { items: decliningPages } = computeDecliningPages(websiteId, { period: '28d' });
+  const ld = lastDataDate(websiteId);
+  const per = currentPeriod([ld.ga, ld.gsc].filter(Boolean).sort().pop() || '');
+  const { items: decliningPages } = computeDecliningPages(websiteId, declineOptions(per));
   const gscMetrics = storage.getGscMetrics(websiteId);
 
   const month = currentMonth();
@@ -60,8 +64,8 @@ export function runInsightEngine(websiteId: string): Insight[] {
       make({
         type: 'traffic_decline',
         severity: (dp.priorityLevel === 'low' ? 'info' : dp.priorityLevel) as InsightSeverity,
-        title: `${dp.dropPercentage}% organic traffic decline on ${dp.cleanPath}`,
-        description: `Page lost ${dp.absoluteLoss.toLocaleString()} sessions in the last 28 days compared to the prior 28 days.${
+        title: `${dp.dropPercentage}% organic ${dp.lossMetric === 'clicks' ? 'search click' : 'traffic'} decline on ${dp.cleanPath}`,
+        description: `Page lost ${dp.absoluteLoss.toLocaleString()} ${dp.lossMetric === 'clicks' ? 'Search Console clicks' : 'organic sessions'} in ${per.label} compared with ${per.prevLabel}.${
           mainLossQuery ? ` In Search Console the biggest click loss is on "${mainLossQuery}".` : ''
         }`,
         relatedPageUrl: dp.pageUrl,

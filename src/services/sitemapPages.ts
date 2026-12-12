@@ -47,6 +47,10 @@ export interface SitemapResult {
 }
 
 const cache = new Map<string, SitemapResult>();
+const sitemapListeners = new Set<(siteId: string) => void>();
+/** Called whenever a project's sitemap copy arrives from the server. */
+export const onSitemap = (l: (siteId: string) => void) => { sitemapListeners.add(l); return () => { sitemapListeners.delete(l); }; };
+const keep = (siteId: string, r: SitemapResult) => { cache.set(siteId, r); sitemapListeners.forEach(l => l(siteId)); };
 
 export const sitemapApi = {
   /** Cached copy for this browser session, if any. */
@@ -54,13 +58,13 @@ export const sitemapApi = {
   /** The copy stored on the server (no fetching of the website). */
   async get(siteId: string): Promise<SitemapResult> {
     const r = await api<SitemapResult>(`pages/sitemap?site=${encodeURIComponent(siteId)}`);
-    cache.set(siteId, r);
+    keep(siteId, r);
     return r;
   },
   /** Read the website's sitemaps again (takes up to about 30 seconds). */
   async refresh(siteId: string): Promise<SitemapResult> {
     const r = await api<SitemapResult>('pages/sitemap', { method: 'POST', body: { websiteId: siteId } });
-    cache.set(siteId, r);
+    keep(siteId, r);
     return r;
   }
 };

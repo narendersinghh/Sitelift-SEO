@@ -40,6 +40,10 @@ export interface Website {
   // Overrides
   retentionDaysOverride?: number;
   trafficDeclineThreshold?: number; // % drop threshold, default 20
+  /** URL scope for the analysis; defaults in services/pageScope.ts. */
+  pageScope?: Partial<PageScopeSettings>;
+  /** Main categories besides Page and Blog. */
+  mainCategories?: string[];
   rankTrackingCadence?: 'monthly' | 'on_demand' | 'weekly';
   defaultCountry?: string;
   defaultLanguage?: string;
@@ -285,6 +289,42 @@ export interface CategoryRule {
   priority: number;
   isActive?: boolean;
   createdAt: string;
+  /** URL rules: 'main' sets the main category (Page, Blog, ...), 'sub' the sub category. Older rules have none and count as 'sub'. */
+  level?: 'main' | 'sub';
+  /** Sub rules: only pages in this main category ('' or missing = any). */
+  parent?: string;
+  /** Include / exclude conditions. When set they replace matchType + pattern. */
+  conditions?: RuleCondition[];
+  /** Include conditions: true = all must match, otherwise any one. */
+  matchAll?: boolean;
+  /** Pages ticked by hand (normalised paths); they always belong to this category. */
+  urls?: string[];
+  /** Created from a quick-start preset. */
+  preset?: string;
+}
+
+export interface RuleCondition {
+  mode: 'include' | 'exclude';
+  /** url = the page path (or full URL when the pattern starts with http), sitemap = the sitemap file that lists the page. */
+  field: 'url' | 'sitemap';
+  matchType: MatchType;
+  pattern: string;
+}
+
+/** Which URLs count in the analysis (All Pages, Declining pages, reports). */
+export interface PageScopeSettings {
+  /** sitemap = only URLs listed in the sitemap (when it was read), all = every URL with data. */
+  source: 'sitemap' | 'all';
+  /** Skip checkout, cart, account, thank-you and donation / payment confirmation URLs. */
+  conversion: boolean;
+  /** Skip tag, category, author, date and paged archives, feeds and search results. */
+  archives: boolean;
+  /** Skip PDFs, images, documents and other files. */
+  files: boolean;
+  /** More URL patterns to skip (contains, or a regex between slashes). */
+  exclude: string[];
+  /** Detect Blog pages automatically (/blog/, /news/, post sitemaps) when no main rule matches. */
+  autoBlog: boolean;
 }
 
 export type DecliningPriority = 'critical' | 'high' | 'medium' | 'low';
@@ -401,6 +441,12 @@ export interface DecliningPageItem {
   pageUrl: string;
   cleanPath: string;
   pageCategory: string;
+  mainCategory?: string;
+  subCategory?: string;
+  /** What fell: absoluteLoss / dropPercentage are in this metric (sessions when both fell). */
+  lossMetric?: 'sessions' | 'clicks';
+  /** Organic sessions and Search Console clicks both met the decline thresholds. */
+  declinedBoth?: boolean;
   currentSessions: number;
   previousSessions: number;
   sessionChange: number;
@@ -1295,7 +1341,13 @@ export interface SearchExtras {
   /** GA4 totals per day and default channel group (no page split): matches the GA4 UI. */
   channelDaily?: ChannelDailyRow[];
   channelDailyError?: string;
+  /** Search Console clicks per page and day (the Pages report numbers), the last synced window only. */
+  pageDaily?: { from: string; to: string; rows: PageDailyRow[] };
+  pageDailyError?: string;
 }
+
+/** [date, path (no host / query / trailing slash), clicks, impressions, position | null] */
+export type PageDailyRow = [string, string, number, number, number | null];
 
 export interface ChannelDailyRow {
   date: string;

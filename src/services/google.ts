@@ -1,7 +1,7 @@
 import { api } from './api';
 import { today } from '../utils/dates';
 import { storage } from './storage';
-import { Website, GaConnection, GscConnection, PageMetricDaily, GscQueryMetricDaily, SubmittedPageItem, SyncJob, SearchExtras, AiReferralRow, SearchDaily, ExtraSearchType, RankSegmentRow, ChannelDailyRow } from '../types';
+import { Website, GaConnection, GscConnection, PageMetricDaily, GscQueryMetricDaily, SubmittedPageItem, SyncJob, SearchExtras, AiReferralRow, SearchDaily, ExtraSearchType, RankSegmentRow, ChannelDailyRow, PageDailyRow } from '../types';
 
 export interface GoogleStatus {
   mode: 'service_account' | 'oauth';
@@ -496,6 +496,16 @@ export async function syncSearchExtras(website: Website, days = 90): Promise<{ o
     } else {
       patch.webDaily = mergeByDate(prev?.webDaily, dailyRows(data.webDaily.rows), from, to);
       patch.webDailyError = undefined;
+    }
+  }
+  if (siteUrl && data.pageDaily) {
+    if (data.pageDaily.error) {
+      patch.pageDailyError = data.pageDaily.error.message || 'Search Console request failed.';
+      errors.push('Clicks per page (Search Console): ' + patch.pageDailyError);
+    } else {
+      const rows: PageDailyRow[] = (data.pageDaily.rows || []).map((r: any[]) => [String(r[0]), String(r[1]), Number(r[2]) || 0, Number(r[3]) || 0, r[4] === null || r[4] === undefined ? null : Number(r[4])]);
+      patch.pageDaily = { from, to, rows };
+      patch.pageDailyError = undefined;
     }
   }
   if (propertyId && data.channelDaily) {

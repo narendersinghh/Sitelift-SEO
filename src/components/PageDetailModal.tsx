@@ -246,10 +246,10 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
               {/* Overall Summary Cards */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total GA4 Sessions</div>
+                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Organic Sessions</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{item.currentSessions.toLocaleString()}</div>
-                  <div className="text-xs text-rose-600 font-bold mt-0.5">
-                    {signed(-item.absoluteLoss)} ({signed(-item.dropPercentage,1,'%')})
+                  <div className={`text-xs font-bold mt-0.5 ${item.currentSessions < item.previousSessions ? 'text-rose-600' : 'text-emerald-700'}`}>
+                    {item.previousSessions > 0 ? <>{signed(item.currentSessions - item.previousSessions)} ({signed(((item.currentSessions - item.previousSessions) / item.previousSessions) * 100,1,'%')})</> : 'n/a'}
                   </div>
                 </div>
 

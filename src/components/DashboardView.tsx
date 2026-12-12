@@ -19,7 +19,8 @@ import { getEffectiveTimezone } from '../data/geoConstants';
 import { fmt, signed, StackCell, th, td } from './ui/metrics';
 import { can } from '../services/permissions';
 import { gaTotals, gscTotals, lastDataDate } from '../services/siteTotals';
-import { COMPARE_PRESETS, CompareSetting, declineOptions, loadCompare, resolvePeriod, saveCompare } from '../services/comparePeriod';
+import { declineOptions, useCompare } from '../services/comparePeriod';
+import { PeriodBar } from './ui/PeriodBar';
 import { seoChannelLabel } from '../services/channels';
 const pctChange = (cur: number, prev: number) => (prev > 0 ? ((cur - prev) / prev) * 100 : null);
 const compact = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(n));
@@ -53,11 +54,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const allWebsites = websites.length > 0 ? websites : storage.getWebsites();
 
   // Comparison period: last full month vs the month before unless the user picked another one (kept per browser).
-  const [cmp, setCmpState] = useState<CompareSetting>(loadCompare);
-  const setCmp = (v: CompareSetting) => { setCmpState(v); saveCompare(v); };
   const lastData = website ? lastDataDate(website.id) : { ga: '', gsc: '' };
   const latest = [lastData.ga, lastData.gsc].filter(Boolean).sort().pop() || '';
-  const period = resolvePeriod(cmp, latest);
+  const { cmp, setCmp, period } = useCompare(latest);
   const dOpts = declineOptions(period);
   const dKey = JSON.stringify(dOpts);
 
@@ -240,42 +239,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </div>
 
-      {/* Comparison period */}
-      <div className="p-3 bg-white border border-slate-200 rounded-2xl shadow-xs flex items-center gap-x-3 gap-y-2 flex-wrap text-xs">
-        <label htmlFor="dash-compare" className="font-bold text-slate-700">Compare</label>
-        <select
-          id="dash-compare"
-          value={cmp.preset}
-          onChange={e => setCmp({ ...cmp, preset: e.target.value as CompareSetting['preset'], from: cmp.from || period.from, to: cmp.to || period.to })}
-          className="px-2.5 py-1.5 bg-slate-50 border border-slate-300 rounded-lg font-semibold text-slate-800 focus:outline-none focus:border-blue-500"
-        >
-          {COMPARE_PRESETS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
-        </select>
-        {cmp.preset === 'custom' && (
-          <div className="flex items-center gap-2 flex-wrap">
-            <input type="date" aria-label="Period start" value={cmp.from || period.from} max={cmp.to || undefined} onChange={e => e.target.value && setCmp({ ...cmp, from: e.target.value })} className="px-2 py-1 bg-slate-50 border border-slate-300 rounded-lg font-mono text-[12px]" />
-            <span className="text-slate-500">to</span>
-            <input type="date" aria-label="Period end" value={cmp.to || period.to} min={cmp.from || undefined} onChange={e => e.target.value && setCmp({ ...cmp, to: e.target.value })} className="px-2 py-1 bg-slate-50 border border-slate-300 rounded-lg font-mono text-[12px]" />
-            <span className="font-bold text-slate-700 pl-1">vs</span>
-            <select aria-label="Compare with" value={cmp.cmp || 'previous'} onChange={e => setCmp({ ...cmp, cmp: e.target.value as CompareSetting['cmp'], cmpFrom: cmp.cmpFrom || period.prevFrom, cmpTo: cmp.cmpTo || period.prevTo })} className="px-2 py-1 bg-slate-50 border border-slate-300 rounded-lg font-semibold text-slate-800">
-              <option value="previous">Previous period</option>
-              <option value="yoy">Same period last year</option>
-              <option value="custom">Custom dates</option>
-            </select>
-            {cmp.cmp === 'custom' && (
-              <>
-                <input type="date" aria-label="Comparison start" value={cmp.cmpFrom || period.prevFrom} onChange={e => e.target.value && setCmp({ ...cmp, cmpFrom: e.target.value })} className="px-2 py-1 bg-slate-50 border border-slate-300 rounded-lg font-mono text-[12px]" />
-                <span className="text-slate-500">to</span>
-                <input type="date" aria-label="Comparison end" value={cmp.cmpTo || period.prevTo} onChange={e => e.target.value && setCmp({ ...cmp, cmpTo: e.target.value })} className="px-2 py-1 bg-slate-50 border border-slate-300 rounded-lg font-mono text-[12px]" />
-              </>
-            )}
-          </div>
-        )}
-        <span className="text-slate-600 font-semibold" data-testid="dash-period">
-          <strong className="text-slate-900">{period.label}</strong> vs {period.prevLabel}
-        </span>
-        {partial && <span className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5 whitespace-nowrap shrink-0">Data until {latest}</span>}
-      </div>
+      {/* Comparison period (shared by every screen) */}
+      <PeriodBar cmp={cmp} setCmp={setCmp} period={period} latest={latest} />
 
       {/* Primary Multi-Color KPI Stats Grid (At Top) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

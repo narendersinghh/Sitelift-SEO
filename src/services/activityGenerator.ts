@@ -1,5 +1,7 @@
 import { Activity, ActivityType, EffortLevel, ImpactLevel, SyncJob } from '../types';
 import { storage } from './storage';
+import { currentPeriod, declineOptions } from './comparePeriod';
+import { lastDataDate } from './siteTotals';
 import { computeDecliningPages } from './decliningPagesEngine';
 import { aiService } from './aiService';
 import { currentMonth } from '../utils/dates';
@@ -56,7 +58,9 @@ export async function generateMonthlyActivities(
     updatedAt: new Date().toISOString()
   };
 
-  const { items: decliningPages } = computeDecliningPages(websiteId, { period: '28d' });
+  const ld = lastDataDate(websiteId);
+  const per = currentPeriod([ld.ga, ld.gsc].filter(Boolean).sort().pop() || '');
+  const { items: decliningPages } = computeDecliningPages(websiteId, declineOptions(per));
 
   const existingIds = new Set(existingActivities.map(a => a.id));
   const existingTitles = new Set(existingActivities.map(a => a.title.toLowerCase()));
@@ -169,7 +173,7 @@ export async function generateMonthlyActivities(
         id: autoActivityId(websiteId, monthStr, 'internal_linking-dp', dp.cleanPath),
         websiteId,
         title: `Technical & Internal Linking Audit for ${dp.cleanPath}`,
-        description: `Sessions fell ${dp.dropPercentage}% (−${dp.absoluteLoss.toLocaleString()}) in the last 28 days vs the 28 days before. Check Core Web Vitals, fix internal redirect chains, and place 5 contextual inbound internal links.`,
+        description: `${dp.lossMetric === 'clicks' ? 'Search clicks' : 'Organic sessions'} fell ${dp.dropPercentage}% (−${dp.absoluteLoss.toLocaleString()}) in ${per.label} vs ${per.prevLabel}. Check Core Web Vitals, fix internal redirect chains, and place 5 contextual inbound internal links.`,
         type: 'internal_linking',
         priority: 'high',
         effort: 'low',

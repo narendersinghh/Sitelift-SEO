@@ -1,390 +1,102 @@
-import React, { useId, useState } from 'react';
-import {
-  TrendingDown,
-  Filter,
-  Search,
-  ArrowUpDown,
-  BarChart3,
-  ExternalLink,
-  ChevronRight,
-  SlidersHorizontal,
-  RefreshCw,
-  AlertCircle,
-  Calendar,
-  ChevronDown,
-  X,
-  Check,
-  ArrowRight
-} from 'lucide-react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import { TrendingDown, Search, ExternalLink, SlidersHorizontal, AlertCircle, BarChart3, Info } from 'lucide-react';
 import { Website, DecliningPageItem } from '../types';
 import { computeDecliningPages, DecliningPagesFilterOptions } from '../services/decliningPagesEngine';
-import { storage } from '../services/storage';
-import { dataEndDate, rollingWindow, monthStart, monthEnd, today } from '../utils/dates';
+import { declineOptions, useCompare } from '../services/comparePeriod';
+import { lastDataDate } from '../services/siteTotals';
+import { categoryOptions, ensureSitemap, scopeInfo, scopeVersion, subscribeScope } from '../services/pageClassify';
 import { fmt, signed, ChangeCell, PositionCell, th, td } from './ui/metrics';
-import { Modal } from './ui/Modal';
 import { CapsuleTabs } from './ui/CapsuleTabs';
-
-const isYmd = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
-/** Returns an error message for a date range, or '' when it is valid. */
-const rangeError = (label: string, start: string, end: string) => {
-  if (!isYmd(start) || !isYmd(end)) return `${label}: choose both a start and an end date.`;
-  if (start > end) return `${label}: the start date must be on or before the end date.`;
-  if (end > today()) return `${label}: the end date cannot be in the future (today is ${today()}).`;
-  return '';
-};
+import { PeriodBar } from './ui/PeriodBar';
 
 interface DecliningPagesViewProps {
   website: Website;
   onOpenPageDetail: (item: DecliningPageItem) => void;
+  onOpenCategories?: () => void;
 }
 
-export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
-  website,
-  onOpenPageDetail
-}) => {
-  const [refEnd] = useState(() => dataEndDate(storage.getPageMetrics(website.id).map(m => m.date)));
-  const [initWin] = useState(() => rollingWindow(28, refEnd));
-  const [period, setPeriod] = useState<DecliningPagesFilterOptions['period']>('28d');
-  const [startDate, setStartDate] = useState(initWin[0]);
-  const [endDate, setEndDate] = useState(initWin[1]);
-  const [comparisonMode, setComparisonMode] = useState<'previous_period' | 'previous_month' | 'yoy' | 'custom'>('previous_period');
-  const [compStartDate, setCompStartDate] = useState(initWin[2]);
-  const [compEndDate, setCompEndDate] = useState(initWin[3]);
-  
-  // Date modal toggle & temporary modal state
-  const [showDateModal, setShowDateModal] = useState(false);
-  const [tempPeriod, setTempPeriod] = useState<DecliningPagesFilterOptions['period']>(period);
-  const [tempStartDate, setTempStartDate] = useState(startDate);
-  const [tempEndDate, setTempEndDate] = useState(endDate);
-  const [tempCompMode, setTempCompMode] = useState(comparisonMode);
-  const [tempCompStart, setTempCompStart] = useState(compStartDate);
-  const [tempCompEnd, setTempCompEnd] = useState(compEndDate);
-  const [dateError, setDateError] = useState('');
-  const dateModalTitleId = useId();
+type Basis = NonNullable<DecliningPagesFilterOptions['basis']>;
+interface Thresholds { basis: Basis; minPrev: number; minLoss: number; minPrevClicks: number; minClickLoss: number; minDrop: number }
+const TKEY = 'sl-decline-thresholds';
+const defaults = (w: Website): Thresholds => ({ basis: 'either', minPrev: 10, minLoss: 5, minPrevClicks: 10, minClickLoss: 5, minDrop: w.trafficDeclineThreshold || 10 });
+const loadThresholds = (w: Website): Thresholds => {
+  try { return { ...defaults(w), ...(JSON.parse(localStorage.getItem(TKEY) || '{}')[w.id] || {}) }; } catch { return defaults(w); }
+};
+const saveThresholds = (id: string, t: Thresholds) => {
+  try { const all = JSON.parse(localStorage.getItem(TKEY) || '{}'); all[id] = t; localStorage.setItem(TKEY, JSON.stringify(all)); } catch { /* ignore */ }
+};
+const pctChange = (cur: number, prev: number) => (prev > 0 ? ((cur - prev) / prev) * 100 : null);
+
+export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({ website, onOpenPageDetail, onOpenCategories }) => {
+  useSyncExternalStore(subscribeScope, scopeVersion, scopeVersion);
+  useEffect(() => ensureSitemap(website.id), [website.id]);
+  const ld = lastDataDate(website.id);
+  const latest = [ld.ga, ld.gsc].filter(Boolean).sort().pop() || '';
+  const { cmp, setCmp, period } = useCompare(latest);
 
   const [priorityFilter, setPriorityFilter] = useState<'all' | 'critical' | 'high' | 'medium'>('all');
   const [pageCategory, setPageCategory] = useState('all');
   const [brandedFilter, setBrandedFilter] = useState<'all' | 'branded' | 'non_branded'>('all');
-  const [channelGroup, setChannelGroup] = useState('all');
-  const [device, setDevice] = useState('all');
   const [urlContains, setUrlContains] = useState('');
-  const [minPrevSessions, setMinPrevSessions] = useState(50);
-  const [minSessionLoss, setMinSessionLoss] = useState(20);
-  const [minDropPct, setMinDropPct] = useState(website.trafficDeclineThreshold || 20);
+  const [t, setT] = useState<Thresholds>(() => loadThresholds(website));
+  useEffect(() => setT(loadThresholds(website)), [website.id]);
+  const setTh = (patch: Partial<Thresholds>) => { const n = { ...t, ...patch }; setT(n); saveThresholds(website.id, n); };
   const [sortBy, setSortBy] = useState<DecliningPagesFilterOptions['sortBy']>('priority_score');
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const PAGE_SIZE = 50;
 
-  const { items: allDecliningPages, summary } = computeDecliningPages(website.id, {
-    period,
-    customStartDate: period === 'custom' ? startDate : undefined,
-    customEndDate: period === 'custom' ? endDate : undefined,
-    comparisonMode,
-    comparisonStartDate: comparisonMode === 'custom' ? compStartDate : undefined,
-    comparisonEndDate: comparisonMode === 'custom' ? compEndDate : undefined,
+  const { items: allDecliningPages, summary, categories } = computeDecliningPages(website.id, {
+    ...declineOptions(period),
     pageCategory,
     brandedFilter,
-    channelGroup,
-    device,
     urlContains,
-    minPrevSessions,
-    minSessionLoss,
-    minDropPct,
+    basis: t.basis,
+    minPrevSessions: t.minPrev,
+    minSessionLoss: t.minLoss,
+    minPrevClicks: t.minPrevClicks,
+    minClickLoss: t.minClickLoss,
+    minDropPct: t.minDrop,
     sortBy,
-    sortDirection
+    sortDirection: 'desc'
   });
+  const opts = categoryOptions(website.id);
+  const info = scopeInfo(website.id);
 
-  const decliningPages = allDecliningPages.filter(p => {
-    if (priorityFilter !== 'all' && p.priorityLevel !== priorityFilter) return false;
-    return true;
-  });
-
+  const decliningPages = allDecliningPages.filter(p => priorityFilter === 'all' || p.priorityLevel === priorityFilter);
   const totalPages = Math.ceil(decliningPages.length / PAGE_SIZE) || 1;
   const paginatedPages = decliningPages.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  useEffect(() => setCurrentPage(1), [pageCategory, priorityFilter, urlContains, period.from, period.prevFrom, t]);
 
-  const handleOpenDateModal = () => {
-    setTempPeriod(period);
-    setTempStartDate(startDate);
-    setTempEndDate(endDate);
-    setTempCompMode(comparisonMode);
-    setTempCompStart(compStartDate);
-    setTempCompEnd(compEndDate);
-    setDateError('');
-    setShowDateModal(true);
-  };
-
-  const handleApplyDateModal = () => {
-    // Validate before anything is computed with these dates.
-    const err =
-      (tempPeriod === 'custom' ? rangeError('Current period', tempStartDate, tempEndDate) : '') ||
-      (tempCompMode === 'custom' ? rangeError('Comparison period', tempCompStart, tempCompEnd) : '');
-    if (err) {
-      setDateError(err);
-      return;
-    }
-    setDateError('');
-    setPeriod(tempPeriod);
-    setStartDate(tempStartDate);
-    setEndDate(tempEndDate);
-    setComparisonMode(tempCompMode);
-    setCompStartDate(tempCompStart);
-    setCompEndDate(tempCompEnd);
-    setShowDateModal(false);
-  };
-
-  const handlePresetSelect = (presetId: DecliningPagesFilterOptions['period']) => {
-    setDateError('');
-    setTempPeriod(presetId);
-    if (presetId === '7d') {
-      { const w = rollingWindow(7, refEnd); setTempStartDate(w[0]); setTempEndDate(w[1]); setTempCompStart(w[2]); setTempCompEnd(w[3]); }
-    } else if (presetId === '14d') {
-      { const w = rollingWindow(14, refEnd); setTempStartDate(w[0]); setTempEndDate(w[1]); setTempCompStart(w[2]); setTempCompEnd(w[3]); }
-    } else if (presetId === '28d') {
-      { const w = rollingWindow(28, refEnd); setTempStartDate(w[0]); setTempEndDate(w[1]); setTempCompStart(w[2]); setTempCompEnd(w[3]); }
-    } else if (presetId === 'last_month') {
-      { const w = [monthStart(-1), monthEnd(-1), monthStart(-2), monthEnd(-2)]; setTempStartDate(w[0]); setTempEndDate(w[1]); setTempCompStart(w[2]); setTempCompEnd(w[3]); }
-      setTempCompMode('previous_month');
-    }
-  };
-
-  const getPriorityBadge = (level: string, score: number) => {
-    switch (level) {
-      case 'critical':
-        return 'bg-rose-100 text-rose-800 border-rose-200';
-      case 'high':
-        return 'bg-amber-100 text-amber-800 border-amber-200';
-      case 'medium':
-        return 'bg-blue-100 text-blue-800 border-blue-200';
-      default:
-        return 'bg-slate-100 text-slate-700 border-slate-200';
-    }
-  };
+  const getPriorityBadge = (level: string) =>
+    level === 'critical' ? 'bg-rose-100 text-rose-800 border-rose-200' : level === 'high' ? 'bg-amber-100 text-amber-800 border-amber-200' : level === 'medium' ? 'bg-blue-100 text-blue-800 border-blue-200' : 'bg-slate-100 text-slate-700 border-slate-200';
+  const basisText = t.basis === 'sessions' ? 'organic sessions' : t.basis === 'clicks' ? 'Search Console clicks' : 'organic sessions or Search Console clicks';
+  const num = (v: string) => Math.max(0, Number(v) || 0);
+  const inp = 'w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 font-mono';
 
   return (
     <div className="space-y-6">
-      
-      {/* View Header */}
-      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-        <div className="w-full space-y-1">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-rose-50 border border-rose-200 rounded-xl text-rose-600">
-              <TrendingDown className="w-5 h-5" />
-            </div>
-            <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
-              Declining Pages Analysis
-            </h1>
-          </div>
-          <p className="text-xs text-slate-500 max-w-3xl">
-            Detect URLs suffering organic traffic decay across GA4 and Google Search Console between custom comparison periods.
-          </p>
+      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-2">
+        <div className="flex items-center gap-2.5">
+          <div className="p-2 bg-rose-50 border border-rose-200 rounded-xl text-rose-600"><TrendingDown className="w-5 h-5" /></div>
+          <h1 className="text-xl font-bold text-slate-900 tracking-tight">Declining Pages Analysis</h1>
         </div>
-
-        {/* Date Comparison Period Trigger Button (Opens Modal/Popup) */}
-        <div className="flex items-center gap-2 flex-wrap pt-2 border-t border-slate-100">
-          <button
-            onClick={handleOpenDateModal}
-            className="flex items-center gap-2.5 px-3.5 py-2 bg-white hover:bg-slate-50 border border-blue-300 rounded-xl text-xs font-bold text-slate-800 shadow-xs transition-all group"
-            title="Change Comparison Date Range"
-          >
-            <Calendar className="w-4 h-4 text-blue-600 shrink-0 group-hover:scale-110 transition-transform" />
-            {/* The windows the engine actually used (YoY / presets resolved), not the raw modal inputs. */}
-            <div className="flex items-center gap-2 font-mono flex-wrap">
-              <span className="text-slate-800">{summary.curStartStr} – {summary.curEndStr}</span>
-              <span className="inline-flex items-center whitespace-nowrap shrink-0 text-slate-500 font-sans font-bold text-[11px] uppercase bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">vs</span>
-              <span className="text-blue-700 font-bold">{summary.prevStartStr} – {summary.prevEndStr}</span>
-              {comparisonMode === 'yoy' && <span className="font-sans text-[11px] font-bold text-slate-500 uppercase">YoY</span>}
-            </div>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-1" />
-          </button>
+        <p className="text-xs text-slate-500 max-w-3xl">
+          Pages whose {basisText} fell by at least {t.minDrop}% between the two periods. Only landing pages in the analysis scope count.
+        </p>
+        <div className="text-[12px] text-slate-600 flex items-start gap-1.5" data-testid="decline-scope">
+          <Info className="w-3.5 h-3.5 mt-0.5 shrink-0 text-blue-600" />
+          <span>
+            Scope: {info.usesSitemap ? <>the {fmt(info.sitemapUrls)} URLs in the sitemap</> : info.scope.source === 'sitemap' ? <>every URL with data (the sitemap has not been read yet; open All Pages to read it)</> : <>every URL with data</>}
+            {[info.scope.conversion && 'checkout and thank-you pages', info.scope.archives && 'archives', info.scope.files && 'PDFs and files'].filter(Boolean).length > 0 && <>, without {[info.scope.conversion && 'checkout and thank-you pages', info.scope.archives && 'archives', info.scope.files && 'PDFs and files'].filter(Boolean).join(', ')}</>}
+            {info.scope.exclude.length > 0 && <>, {info.scope.exclude.length} exclude pattern{info.scope.exclude.length === 1 ? '' : 's'}</>}
+            . {fmt(summary.pagesChecked)} pages checked. Clicks from {summary.clicksFrom === 'pages' ? 'the Search Console Pages report' : 'Search Console query rows (sync again for the exact Pages report numbers)'}.
+            {onOpenCategories && <> <button type="button" onClick={onOpenCategories} className="text-blue-700 font-semibold underline">Change scope and categories</button></>}
+          </span>
         </div>
       </div>
 
-      {/* Date Filter & Comparison Modal / Popup */}
-      {showDateModal && (
-        <Modal
-          onClose={() => setShowDateModal(false)}
-          labelledBy={dateModalTitleId}
-          className="bg-white border border-slate-200 rounded-2xl max-w-xl shadow-2xl text-slate-800"
-          bodyClassName="p-4 sm:p-6 space-y-5"
-          closeButtonClassName="top-4 right-4 sm:top-6 sm:right-6"
-        >
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 pr-10">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="shrink-0 p-2 rounded-lg bg-blue-50 text-blue-600 border border-blue-200">
-                  <Calendar className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <h3 id={dateModalTitleId} className="text-sm font-bold text-slate-900">Date Range & Comparison Period</h3>
-                  <p className="text-[12px] text-slate-500">Select the primary evaluation period and baseline comparison window</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Quick Presets */}
-            <div>
-              <label className="block text-[12px] font-bold text-slate-700 uppercase tracking-wider mb-2">
-                Quick Evaluation Presets
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {[
-                  { id: '7d', label: 'Last 7 Days' },
-                  { id: '14d', label: 'Last 14 Days' },
-                  { id: '28d', label: 'Last 28 Days' },
-                  { id: 'last_month', label: 'Last Month vs Prev' }
-                ].map(preset => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => handlePresetSelect(preset.id as any)}
-                    className={`px-3 py-2 text-xs font-bold rounded-xl border transition-all ${
-                      tempPeriod === preset.id
-                        ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
-                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Primary Date Range Inputs */}
-            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
-              <div className="text-xs font-bold text-slate-800 flex items-center justify-between">
-                <span>1. Primary (Current) Date Range</span>
-                <span className="text-[11px] text-blue-600 font-semibold">Active Traffic Window</span>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Start Date</label>
-                  <input
-                    type="date"
-                    value={tempStartDate}
-                    max={today()}
-                    onChange={e => {
-                      setTempStartDate(e.target.value);
-                      setTempPeriod('custom');
-                      setDateError('');
-                    }}
-                    className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-900 focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">End Date</label>
-                  <input
-                    type="date"
-                    value={tempEndDate}
-                    max={today()}
-                    onChange={e => {
-                      setTempEndDate(e.target.value);
-                      setTempPeriod('custom');
-                      setDateError('');
-                    }}
-                    className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-900 focus:border-blue-500 focus:outline-none"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Comparison Date Range Selector */}
-            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
-              <div className="text-xs font-bold text-slate-800 flex items-center justify-between">
-                <span>2. Compare Against Baseline</span>
-                <span className="text-[11px] text-blue-600 font-semibold">Benchmarking Window</span>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {[
-                  { id: 'previous_period', label: 'Previous Period' },
-                  { id: 'previous_month', label: 'Previous Month' },
-                  { id: 'yoy', label: 'Same Period Last Year (YoY)' },
-                  { id: 'custom', label: 'Custom Comparison' }
-                ].map(mode => (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    onClick={() => {
-                      setTempCompMode(mode.id as any);
-                      setDateError('');
-                    }}
-                    className={`px-2.5 py-1.5 text-[12px] font-semibold rounded-lg border text-center transition-all ${
-                      tempCompMode === mode.id
-                        ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
-                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    {mode.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Custom Comparison Range Pickers */}
-              {tempCompMode === 'custom' && (
-                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200 animate-in fade-in duration-150">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Baseline Start Date</label>
-                    <input
-                      type="date"
-                      value={tempCompStart}
-                      max={today()}
-                      onChange={e => {
-                        setTempCompStart(e.target.value);
-                        setDateError('');
-                      }}
-                      className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-900 focus:border-blue-500 focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Baseline End Date</label>
-                    <input
-                      type="date"
-                      value={tempCompEnd}
-                      max={today()}
-                      onChange={e => {
-                        setTempCompEnd(e.target.value);
-                        setDateError('');
-                      }}
-                      className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-900 focus:border-blue-500 focus:outline-none"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {dateError && (
-              <div role="alert" className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-semibold text-rose-800 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-                <span>{dateError}</span>
-              </div>
-            )}
-
-            {/* Modal Actions */}
-            <div className="flex items-center justify-between gap-3 flex-wrap pt-2 border-t border-slate-200">
-              <div className="text-[12px] text-slate-500">
-                Data computed strictly across the selected comparative range.
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowDateModal(false)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleApplyDateModal}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all flex items-center gap-1.5"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Apply Date Range</span>
-                </button>
-              </div>
-            </div>
-        </Modal>
-      )}
+      <PeriodBar cmp={cmp} setCmp={setCmp} period={period} latest={latest} id="decline-compare" />
 
       {/* Summary KPI Strip with Multi-Color Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -395,15 +107,15 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
         </div>
 
         <div className="p-4 bg-rose-50/70 border border-rose-200 rounded-2xl shadow-xs">
-          <div className="text-xs font-bold text-rose-800 uppercase tracking-wider">Total Traffic Lost</div>
-          <div className="text-2xl font-extrabold text-rose-900 mt-1">{summary.totalTrafficLoss > 0 ? '−' : ''}{summary.totalTrafficLoss.toLocaleString()}</div>
-          <div className="text-xs text-rose-700 mt-0.5 font-semibold">Sessions lost vs baseline</div>
+          <div className="text-xs font-bold text-rose-800 uppercase tracking-wider">Traffic Lost</div>
+          <div className="text-2xl font-extrabold text-rose-900 mt-1">{summary.totalTrafficLoss > 0 ? '−' : ''}{summary.totalTrafficLoss.toLocaleString()} <span className="text-xs font-bold">sessions</span></div>
+          <div className="text-xs text-rose-700 mt-0.5 font-semibold">{summary.totalClickLoss > 0 ? '−' : ''}{summary.totalClickLoss.toLocaleString()} search clicks vs {period.prevLabel}</div>
         </div>
 
         <div className="p-4 bg-amber-50/70 border border-amber-200 rounded-2xl shadow-xs">
           <div className="text-xs font-bold text-amber-800 uppercase tracking-wider">Average Drop Rate</div>
           <div className="text-2xl font-extrabold text-amber-900 mt-1">{summary.avgDropPercentage > 0 ? '−' : ''}{summary.avgDropPercentage}%</div>
-          <div className="text-xs text-amber-700 mt-0.5 font-semibold">Sensitivity: &gt;{minDropPct}%</div>
+          <div className="text-xs text-amber-700 mt-0.5 font-semibold">Threshold: {t.minDrop}% or more</div>
         </div>
 
         <div className="p-4 bg-purple-50/70 border border-purple-200 rounded-2xl shadow-xs">
@@ -456,15 +168,17 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
 
           {/* Category Dropdown */}
           <div className="flex items-center gap-2 flex-wrap">
-            <select
-              value={pageCategory}
-              onChange={e => setPageCategory(e.target.value)}
-              className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none"
-            >
-              <option value="all">All URL Categories</option>
-              {Array.from(new Set(storage.getCategoryRules(website.id).map(r => r.category).filter(Boolean))).map(c => (
-                <option key={c} value={c}>{c}</option>
-              ))}
+            <select value={pageCategory} onChange={e => setPageCategory(e.target.value)} aria-label="Category" className="px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none">
+              <option value="all">All categories</option>
+              <optgroup label="Main categories">
+                {opts.mains.map(c => <option key={'m' + c} value={'main:' + c}>{c}</option>)}
+              </optgroup>
+              {opts.subs.length > 0 && (
+                <optgroup label="Sub categories">
+                  {opts.subs.map(c => <option key={'s' + c.name} value={'sub:' + c.name}>{c.parent ? `${c.parent} › ${c.name}` : c.name}</option>)}
+                  <option value="sub:">No sub category</option>
+                </optgroup>
+              )}
             </select>
 
             {/* Branded / Non-Branded Segment */}
@@ -495,53 +209,78 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
           </div>
         </div>
 
-        {/* Advanced Filters Drawer */}
+        {/* Thresholds (kept per project in this browser) */}
         {showAdvancedFilters && (
-          <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs animate-in fade-in duration-150">
-            <div>
-              <label className="block text-slate-600 font-semibold mb-1">Min Previous Sessions</label>
-              <input
-                type="number"
-                value={minPrevSessions}
-                onChange={e => setMinPrevSessions(Number(e.target.value))}
-                className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 font-mono"
-              />
-            </div>
-            <div>
-              <label className="block text-slate-600 font-semibold mb-1">Min Session Loss</label>
-              <input
-                type="number"
-                value={minSessionLoss}
-                onChange={e => setMinSessionLoss(Number(e.target.value))}
-                className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 font-mono"
-              />
-            </div>
-            <div>
-              <label className="block text-slate-600 font-semibold mb-1">Min % Decline Threshold</label>
-              <input
-                type="number"
-                value={minDropPct}
-                onChange={e => setMinDropPct(Number(e.target.value))}
-                className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 font-mono"
-              />
-            </div>
-            <div>
-              <label className="block text-slate-600 font-semibold mb-1">Sort By Metric</label>
-              <select
-                value={sortBy}
-                onChange={e => setSortBy(e.target.value as any)}
-                className="w-full px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 font-semibold"
-              >
-                <option value="priority_score">Priority Score (Highest First)</option>
-                <option value="absolute_loss">Absolute Session Loss</option>
-                <option value="drop_pct">Drop Percentage (%)</option>
-                <option value="current_sessions">Current Sessions</option>
-                <option value="previous_sessions">Previous Sessions</option>
+          <div className="pt-3 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 text-xs" data-testid="decline-thresholds">
+            <div className="col-span-2 sm:col-span-1">
+              <label htmlFor="dt-basis" className="block text-slate-600 font-semibold mb-1">A page declines when</label>
+              <select id="dt-basis" value={t.basis} onChange={e => setTh({ basis: e.target.value as Basis })} className={inp + ' font-sans font-semibold'}>
+                <option value="either">Sessions or clicks fell</option>
+                <option value="sessions">Organic sessions fell</option>
+                <option value="clicks">Search clicks fell</option>
               </select>
             </div>
+            <div><label htmlFor="dt-drop" className="block text-slate-600 font-semibold mb-1">Min. drop %</label><input id="dt-drop" type="number" min={0} value={t.minDrop} onChange={e => setTh({ minDrop: num(e.target.value) })} className={inp} /></div>
+            <div><label htmlFor="dt-prev" className="block text-slate-600 font-semibold mb-1">Min. sessions before</label><input id="dt-prev" type="number" min={0} value={t.minPrev} onChange={e => setTh({ minPrev: num(e.target.value) })} className={inp} /></div>
+            <div><label htmlFor="dt-loss" className="block text-slate-600 font-semibold mb-1">Min. sessions lost</label><input id="dt-loss" type="number" min={0} value={t.minLoss} onChange={e => setTh({ minLoss: num(e.target.value) })} className={inp} /></div>
+            <div><label htmlFor="dt-pc" className="block text-slate-600 font-semibold mb-1">Min. clicks before</label><input id="dt-pc" type="number" min={0} value={t.minPrevClicks} onChange={e => setTh({ minPrevClicks: num(e.target.value) })} className={inp} /></div>
+            <div><label htmlFor="dt-cl" className="block text-slate-600 font-semibold mb-1">Min. clicks lost</label><input id="dt-cl" type="number" min={0} value={t.minClickLoss} onChange={e => setTh({ minClickLoss: num(e.target.value) })} className={inp} /></div>
+            <div>
+              <label htmlFor="dt-sort" className="block text-slate-600 font-semibold mb-1">Sort by</label>
+              <select id="dt-sort" value={sortBy} onChange={e => setSortBy(e.target.value as DecliningPagesFilterOptions['sortBy'])} className={inp + ' font-sans font-semibold'}>
+                <option value="priority_score">Priority score</option>
+                <option value="absolute_loss">Amount lost</option>
+                <option value="drop_pct">Drop %</option>
+                <option value="previous_sessions">Sessions before</option>
+                <option value="current_sessions">Sessions now</option>
+              </select>
+            </div>
+            <button type="button" onClick={() => setTh(defaults(website))} className="col-span-2 sm:col-span-1 self-end px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-xl font-semibold text-slate-700">Reset thresholds</button>
           </div>
         )}
       </div>
+
+      {/* Totals per category, over every page in scope (not only the declining ones) */}
+      {categories.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs" data-testid="decline-categories">
+          <div className="px-4 py-2.5 border-b border-slate-100 text-xs font-bold text-slate-800 flex items-center justify-between gap-2 flex-wrap">
+            <span>Traffic by category: {period.label} vs {period.prevLabel}</span>
+            <span className="text-[11px] font-normal text-slate-500">Click a category to list its declining pages.</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-800">
+              <thead className="bg-slate-50 border-b border-slate-200">
+                <tr>
+                  <th className={th}>Category</th>
+                  <th className={th + ' text-right'}>Pages</th>
+                  <th className={th + ' text-right'}>Declining</th>
+                  <th className={th + ' text-right'}>Organic sessions</th>
+                  <th className={th + ' text-right'}>Search clicks</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {categories.map(c => {
+                  const v = c.level + ':' + c.name;
+                  const sc = pctChange(c.curSessions, c.prevSessions);
+                  const cc = pctChange(c.curClicks, c.prevClicks);
+                  return (
+                    <tr key={v} onClick={() => setPageCategory(pageCategory === v ? 'all' : v)} className={`cursor-pointer hover:bg-blue-50/40 ${pageCategory === v ? 'bg-blue-50' : ''}`}>
+                      <td className={td}>
+                        <span className={c.level === 'sub' ? 'pl-4 text-slate-700' : 'font-bold text-slate-900'}>{c.level === 'sub' && c.parent ? `${c.parent} › ` : ''}{c.name}</span>
+                        <span className="ml-2 inline-flex whitespace-nowrap shrink-0 text-[11px] text-slate-500">{c.level === 'main' ? 'main' : 'sub'}</span>
+                      </td>
+                      <td className={td + ' text-right font-mono'}>{fmt(c.pages)}</td>
+                      <td className={td + ' text-right font-mono font-bold ' + (c.declining ? 'text-rose-700' : 'text-slate-400')}>{fmt(c.declining)}</td>
+                      <td className={td + ' text-right font-mono whitespace-nowrap'}>{fmt(c.curSessions)} <span className="text-slate-400">/ {fmt(c.prevSessions)}</span> {sc === null ? <span className="text-slate-400">n/a</span> : <span className={sc < 0 ? 'text-rose-700 font-semibold' : 'text-emerald-700 font-semibold'}>{signed(sc, 1, '%')}</span>}</td>
+                      <td className={td + ' text-right font-mono whitespace-nowrap'}>{fmt(c.curClicks)} <span className="text-slate-400">/ {fmt(c.prevClicks)}</span> {cc === null ? <span className="text-slate-400">n/a</span> : <span className={cc < 0 ? 'text-rose-700 font-semibold' : 'text-emerald-700 font-semibold'}>{signed(cc, 1, '%')}</span>}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Declining Pages Table */}
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
@@ -568,7 +307,7 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
                     <AlertCircle className="w-8 h-8 text-slate-300 mx-auto mb-2" />
                     <p className="text-sm font-bold text-slate-700">No declining pages</p>
                     <p className="text-xs text-slate-500 mt-1">
-                      No page dropped more than {minDropPct}% in the selected period. Try a longer period or lower the thresholds under Filters.
+                      No page in scope lost {t.minDrop}% or more of its {basisText} ({period.label} vs {period.prevLabel}). Lower the thresholds with the filter button, or pick another period.
                     </p>
                   </td>
                 </tr>
@@ -583,8 +322,9 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
                         </a>
                       </div>
                       <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[11px]">
-                        <span className="text-slate-500 shrink-0">{item.pageCategory}</span>
-                        <span className={`sm:hidden inline-flex px-1.5 rounded font-bold uppercase border ${getPriorityBadge(item.priorityLevel, item.priorityScore)}`}>{item.priorityLevel}</span>
+                        <span className="text-slate-500 shrink-0">{item.mainCategory && item.subCategory ? `${item.mainCategory} › ${item.subCategory}` : item.pageCategory}</span>
+                        {item.lossMetric === 'clicks' && <span className="inline-flex whitespace-nowrap shrink-0 px-1.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-semibold">clicks fell</span>}
+                        <span className={`sm:hidden inline-flex px-1.5 rounded font-bold uppercase border ${getPriorityBadge(item.priorityLevel)}`}>{item.priorityLevel}</span>
                         {item.topLosingQueries[0] && <span className="text-blue-700 truncate font-mono" title={item.topLosingQueries[0].query}>↳ {item.topLosingQueries[0].query}</span>}
                       </div>
                     </td>
@@ -593,7 +333,7 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
                         <div className="font-mono font-bold text-slate-900">{fmt(item.currentSessions)}</div>
                         <div className="text-[11px] font-mono mt-0.5">
                           <span className="text-slate-400">{fmt(item.previousSessions)} → </span>
-                          <span className="font-semibold text-rose-700">{signed(-item.absoluteLoss)} ({signed(-item.dropPercentage, 1, '%')})</span>
+                          {item.previousSessions > 0 ? <span className={`font-semibold ${item.currentSessions < item.previousSessions ? 'text-rose-700' : 'text-emerald-700'}`}>{signed(item.currentSessions - item.previousSessions)} ({signed(((item.currentSessions - item.previousSessions) / item.previousSessions) * 100, 1, '%')})</span> : <span className="text-slate-400">n/a</span>}
                         </div>
                       </div>
                     </td>
@@ -604,7 +344,7 @@ export const DecliningPagesView: React.FC<DecliningPagesViewProps> = ({
                       <PositionCell cur={item.currentAvgPosition} prev={item.previousAvgPosition} />
                     </td>
                     <td className={td + ' text-right hidden sm:table-cell'}>
-                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold uppercase border whitespace-nowrap ${getPriorityBadge(item.priorityLevel, item.priorityScore)}`} title={`Priority score ${item.priorityScore}/100`}>
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold uppercase border whitespace-nowrap ${getPriorityBadge(item.priorityLevel)}`} title={`Priority score ${item.priorityScore}/100`}>
                         {item.priorityLevel} <span className="font-mono opacity-70">{item.priorityScore}</span>
                       </span>
                     </td>

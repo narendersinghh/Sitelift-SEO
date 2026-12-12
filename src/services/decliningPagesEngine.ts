@@ -1,6 +1,7 @@
 import { addDays, dataEndDate, rollingWindow } from '../utils/dates';
-import { PageMetricDaily, GscQueryMetricDaily, DecliningPageItem, DecliningPriority, PageResearchBreakdown, CategoryRule } from '../types';
+import { PageMetricDaily, GscQueryMetricDaily, DecliningPageItem, DecliningPriority, PageResearchBreakdown } from '../types';
 import { storage } from './storage';
+import { categoryLabel, classifyPage, inScope, matchesCategory, pathKey, scopeVersion } from './pageClassify';
 
 export interface DecliningPagesFilterOptions {
   period: '7d' | '14d' | '28d' | 'last_month' | 'yoy' | 'custom';
@@ -21,135 +22,17 @@ export interface DecliningPagesFilterOptions {
   minPrevSessions?: number;
   minSessionLoss?: number;
   minDropPct?: number;
+  /** Which fall counts: organic sessions, Search Console clicks, or either (default). */
+  basis?: 'sessions' | 'clicks' | 'either';
+  minPrevClicks?: number;
+  minClickLoss?: number;
+  /** Count every URL with data (skip the sitemap / exclusion scope). */
+  ignoreScope?: boolean;
   sortBy?: 'priority_score' | 'absolute_loss' | 'drop_pct' | 'current_sessions' | 'previous_sessions';
   sortDirection?: 'asc' | 'desc';
 }
 
-/**
- * Matches a string against pattern with given MatchType
- */
-export function evaluateRuleMatch(
-  value: string,
-  pattern: string,
-  matchType: 'contains' | 'starts_with' | 'ends_with' | 'regex' | 'exact' | 'glob' | 'query_param'
-): boolean {
-  if (!value || !pattern) return false;
-  const v = value.trim().toLowerCase();
-  const p = pattern.trim().toLowerCase();
-
-  switch (matchType) {
-    case 'contains':
-      return v.includes(p);
-    case 'starts_with':
-      return v.startsWith(p);
-    case 'ends_with':
-      return v.endsWith(p);
-    case 'exact':
-      return v === p;
-    case 'glob': {
-      try {
-        // Convert glob wildcard * to .* and ? to .
-        const escaped = p.replace(/[-/\\^$+?.()|[\]{}]/g, '\\$&').replace(/\\\*/g, '.*').replace(/\\\?/g, '.');
-        return new RegExp(`^${escaped}$`, 'i').test(v);
-      } catch {
-        return v.includes(p.replace(/\*/g, ''));
-      }
-    }
-    case 'query_param': {
-      // Check query parameter match e.g. "category=seo" or "utm_source"
-      try {
-        if (p.includes('=')) {
-          const [key, expectedVal] = p.split('=');
-          return v.includes(`${key.trim()}=${expectedVal?.trim()}`);
-        }
-        return v.includes(`?${p}`) || v.includes(`&${p}`);
-      } catch {
-        return v.includes(p);
-      }
-    }
-    case 'regex': {
-      try {
-        return new RegExp(pattern.trim(), 'i').test(value);
-      } catch {
-        return false;
-      }
-    }
-    default:
-      return v.includes(p);
-  }
-}
-
-/**
- * Evaluates the website's per-property Category Rules to classify any URL path
- */
-/**
- * The project's active rules in priority order, worked out once per rules list (the stored list keeps its identity
- * until it is saved), plus a cache of answers: screens classify the same pages thousands of times per render.
- */
-let ruleSets: { version: string; src: object; bySite: Map<string, { active: CategoryRule[]; answers: Map<string, string> }> } | null = null;
-function activeRulesFor(websiteId: string): { active: CategoryRule[]; answers: Map<string, string> } {
-  const all = storage.getCategoryRules();
-  const version = storage.dataVersion('sitelift_category_rules');
-  if (!ruleSets || ruleSets.version !== version || ruleSets.src !== all) ruleSets = { version, src: all, bySite: new Map() };
-  const bySite = ruleSets.bySite;
-  let set = bySite.get(websiteId);
-  if (!set) {
-    const active = all.filter(r => r.websiteId === websiteId && r.isActive !== false).sort((a, b) => a.priority - b.priority);
-    bySite.set(websiteId, (set = { active, answers: new Map() }));
-  }
-  return set;
-}
-
-export function resolvePageCategory(
-  cleanPath: string,
-  fullUrl: string,
-  websiteId: string,
-  fallbackCategory: string = 'General'
-): string {
-  const { active: activeRules, answers } = activeRulesFor(websiteId);
-  const memoKey = 'u\u0000' + cleanPath + '\u0000' + fullUrl + '\u0000' + fallbackCategory;
-  const known = answers.get(memoKey);
-  if (known !== undefined) return known;
-  const answer = matchPageCategory(activeRules, cleanPath, fullUrl, fallbackCategory);
-  if (answers.size < 200000) answers.set(memoKey, answer);
-  return answer;
-}
-
-function matchPageCategory(activeRules: CategoryRule[], cleanPath: string, fullUrl: string, fallbackCategory: string): string {
-  for (const r of activeRules) {
-    if (r.targetType !== 'url') continue;
-    const targetVal = r.pattern.startsWith('http') || r.matchType === 'query_param' ? fullUrl : cleanPath;
-    if (evaluateRuleMatch(targetVal, r.pattern, r.matchType)) {
-      return r.category || fallbackCategory;
-    }
-  }
-
-  return fallbackCategory;
-}
-
-/**
- * Evaluates the website's per-property Category Rules to classify keywords/queries
- */
-export function resolveKeywordCategory(
-  keywordOrQuery: string,
-  websiteId: string,
-  fallbackCategory: string = 'General'
-): string {
-  const { active: activeRules, answers } = activeRulesFor(websiteId);
-  const memoKey = 'k\u0000' + keywordOrQuery + '\u0000' + fallbackCategory;
-  const known = answers.get(memoKey);
-  if (known !== undefined) return known;
-  let answer = fallbackCategory;
-  for (const r of activeRules) {
-    if (r.targetType !== 'keyword' && r.targetType !== 'query') continue;
-    if (evaluateRuleMatch(keywordOrQuery, r.pattern, r.matchType)) {
-      answer = r.category || fallbackCategory;
-      break;
-    }
-  }
-  if (answers.size < 200000) answers.set(memoKey, answer);
-  return answer;
-}
+export { evaluateRuleMatch, resolvePageCategory, resolveKeywordCategory } from './pageClassify';
 
 /* ------------------------------------------------------------------ */
 /* Date helpers (string-based, timezone safe)                          */
@@ -199,6 +82,10 @@ interface PageAgg {
   pagePath: string;
   fullUrl: string;
   category: string;
+  main: string;
+  sub: string;
+  /** Page-level Search Console totals (Pages report numbers) when synced, else null. */
+  pt: PageTotals | null;
   curSessions: number;
   prevSessions: number;
   curConversions: number;
@@ -269,10 +156,16 @@ interface Windows {
   prevEnd: string;
 }
 
-const emptyPageAgg = (pagePath: string, fullUrl: string, category: string): PageAgg => ({
+interface PageTotals { curClicks: number; prevClicks: number; curImp: number; prevImp: number; curPos: PosAcc; prevPos: PosAcc }
+const emptyTotals = (): PageTotals => ({ curClicks: 0, prevClicks: 0, curImp: 0, prevImp: 0, curPos: posAcc(), prevPos: posAcc() });
+
+const emptyPageAgg = (pagePath: string, fullUrl: string, category: string, main = '', sub = ''): PageAgg => ({
   pagePath,
   fullUrl,
   category,
+  main,
+  sub,
+  pt: null,
   curSessions: 0,
   prevSessions: 0,
   curConversions: 0,
@@ -358,9 +251,24 @@ function buildPageItem(
   labels: { dateRangeLabel: string; comparisonPeriodLabel: string },
   queryMode: 'losing' | 'top' = 'losing'
 ): DecliningPageItem {
+  // Page-level Search Console totals (the Pages report) replace the sums of the query rows, which leave out anonymised queries.
+  if (p.pt) {
+    gscData.curClicks = p.pt.curClicks;
+    gscData.prevClicks = p.pt.prevClicks;
+    gscData.curImp = p.pt.curImp;
+    gscData.prevImp = p.pt.prevImp;
+    gscData.curPos = p.pt.curPos;
+    gscData.prevPos = p.pt.prevPos;
+  }
   const sessionChange = p.curSessions - p.prevSessions;
-  const absoluteLoss = Math.max(0, -sessionChange);
-  const dropPct = p.prevSessions > 0 ? Number(((absoluteLoss / p.prevSessions) * 100).toFixed(1)) : 0;
+  const sessionLoss = Math.max(0, -sessionChange);
+  const sessionDrop = p.prevSessions > 0 ? Number(((sessionLoss / p.prevSessions) * 100).toFixed(1)) : 0;
+  const clickLoss = Math.max(0, gscData.prevClicks - gscData.curClicks);
+  const clickDrop = gscData.prevClicks > 0 ? Number(((clickLoss / gscData.prevClicks) * 100).toFixed(1)) : 0;
+  // The loss is told in sessions when sessions fell, else in clicks.
+  const lossMetric: 'sessions' | 'clicks' = sessionLoss > 0 || clickLoss === 0 ? 'sessions' : 'clicks';
+  const absoluteLoss = lossMetric === 'sessions' ? sessionLoss : clickLoss;
+  const dropPct = lossMetric === 'sessions' ? sessionDrop : clickDrop;
 
   const curCtr = pct(gscData.curClicks, gscData.curImp, 2);
   const prevCtr = pct(gscData.prevClicks, gscData.prevImp, 2);
@@ -369,10 +277,12 @@ function buildPageItem(
 
   const convLoss = Math.max(0, p.prevConversions - p.curConversions);
 
-  // Calculate priority score (0 to 100)
-  const lossPart = Math.min(100, absoluteLoss / 50) * 0.4;
-  const dropPctPart = Math.min(100, dropPct) * 0.35;
-  const baseVolumePart = Math.min(100, p.prevSessions / 100) * 0.15;
+  // Priority score (0 to 100): size of the loss (log scale, so small sites rank too), depth of the drop,
+  // the page's previous volume and lost conversions. The larger of the session and click views counts.
+  const logPart = (n: number) => Math.min(100, 25 * Math.log10(1 + Math.max(0, n)));
+  const lossPart = Math.max(logPart(sessionLoss), logPart(clickLoss)) * 0.4;
+  const dropPctPart = Math.min(100, Math.max(sessionDrop, clickDrop)) * 0.35;
+  const baseVolumePart = Math.max(logPart(p.prevSessions), logPart(gscData.prevClicks)) * 0.15;
   const convPart = Math.min(100, convLoss * 15) * 0.1;
 
   const rawScore = Math.round(lossPart + dropPctPart + baseVolumePart + convPart);
@@ -569,6 +479,9 @@ function buildPageItem(
     pageUrl: p.fullUrl,
     cleanPath: p.pagePath,
     pageCategory: p.category,
+    mainCategory: p.main || undefined,
+    subCategory: p.sub || undefined,
+    lossMetric,
     currentSessions: p.curSessions,
     previousSessions: p.prevSessions,
     sessionChange,
@@ -606,23 +519,35 @@ export function computePageItem(
   opts: { fullUrl?: string; category?: string; queryMode?: 'losing' | 'top' } = {}
 ): DecliningPageItem {
   const w: Windows = { curStart: cur[0], curEnd: cur[1], prevStart: prev[0], prevEnd: prev[1] };
-  const pageRows = storage.getSeoPageMetrics(websiteId).filter(m => (m.cleanPath || m.pagePath) === cleanPath || m.pagePath === cleanPath);
-  const gscRows = storage.getGscMetrics(websiteId).filter(g => g.cleanPath === cleanPath);
+  const key = pathKey(cleanPath);
+  const pageRows = storage.getSeoPageMetrics(websiteId).filter(m => pathKey(m.pagePath || m.cleanPath) === key);
+  const gscRows = storage.getGscMetrics(websiteId).filter(g => pathKey(g.cleanPath || g.pageUrl) === key);
   const fullUrl = opts.fullUrl || pageRows[0]?.fullUrl || gscRows[0]?.pageUrl || cleanPath;
-  const category = opts.category || resolvePageCategory(cleanPath, fullUrl, websiteId, pageRows[0]?.category || 'General');
-
-  const p = emptyPageAgg(cleanPath, fullUrl, category);
+  const cls = classifyPage(websiteId, key, fullUrl);
+  const p = emptyPageAgg(cleanPath, fullUrl, opts.category || categoryLabel(cls), cls.main, cls.sub);
   pageRows.forEach(m => addPageRow(p, m, w));
   const g = emptyGscAgg();
   gscRows.forEach(r => addGscRow(g, r, w));
-
-  return buildPageItem(
-    p,
-    g,
-    { dateRangeLabel: `${w.curStart} to ${w.curEnd}`, comparisonPeriodLabel: `${w.prevStart} to ${w.prevEnd}` },
-    opts.queryMode || 'top'
-  );
+  const pd = storage.getSearchExtras(websiteId)?.pageDaily?.rows;
+  if (pd?.length) {
+    p.pt = emptyTotals();
+    for (const r of pd) if (r[1] === key) addTotalsRow(p.pt, r, w);
+  }
+  return buildPageItem(p, g, { dateRangeLabel: `${w.curStart} to ${w.curEnd}`, comparisonPeriodLabel: `${w.prevStart} to ${w.prevEnd}` }, opts.queryMode || 'top');
 }
+
+const addTotalsRow = (t: PageTotals, r: [string, string, number, number, number | null], w: Windows) => {
+  const d = r[0];
+  if (d >= w.curStart && d <= w.curEnd) {
+    t.curClicks += r[2];
+    t.curImp += r[3];
+    if (r[4]) addPos(t.curPos, r[4], r[3]);
+  } else if (d >= w.prevStart && d <= w.prevEnd) {
+    t.prevClicks += r[2];
+    t.prevImp += r[3];
+    if (r[4]) addPos(t.prevPos, r[4], r[3]);
+  }
+};
 
 /** Resolves the current / comparison windows for the declining-pages filters. */
 function resolveWindows(options: DecliningPagesFilterOptions, maxDateStr: string): Windows {
@@ -669,6 +594,8 @@ function resolveWindows(options: DecliningPagesFilterOptions, maxDateStr: string
   return { curStart, curEnd, prevStart: compStart, prevEnd: compEnd };
 }
 
+export interface CategoryTotals { id: string; name: string; level: 'main' | 'sub'; parent: string; pages: number; declining: number; curSessions: number; prevSessions: number; curClicks: number; prevClicks: number }
+
 type DecliningResult = ReturnType<typeof computeDecliningPagesNow>;
 const declineCache = new Map<string, DecliningResult>();
 
@@ -678,7 +605,7 @@ const declineCache = new Map<string, DecliningResult>();
  * Callers must not modify the returned items.
  */
 const declineKey = (websiteId: string, options: DecliningPagesFilterOptions) =>
-  [websiteId, storage.dataVersion('sitelift_page_metrics'), storage.dataVersion('sitelift_gsc_metrics'), storage.dataVersion('sitelift_category_rules'), (storage.getSettings().seoChannels || []).join(','), JSON.stringify(options)].join('|');
+  [websiteId, storage.dataVersion('sitelift_page_metrics'), storage.dataVersion('sitelift_gsc_metrics'), storage.dataVersion('sitelift_category_rules'), storage.dataVersion('sitelift_websites'), storage.dataVersion('sitelift_search_extras'), scopeVersion(), (storage.getSettings().seoChannels || []).join(','), JSON.stringify(options)].join('|');
 
 /** The cached result when there is one (nothing is computed). */
 export const peekDecliningPages = (websiteId: string, options: DecliningPagesFilterOptions): DecliningResult | undefined => declineCache.get(declineKey(websiteId, options));
@@ -717,7 +644,15 @@ function computeDecliningPagesNow(
     curEndStr: string;
     prevStartStr: string;
     prevEndStr: string;
+    /** Clicks lost by the declining pages. */
+    totalClickLoss: number;
+    /** Pages in scope with data. */
+    pagesChecked: number;
+    /** Where the click numbers come from: page-level rows (Pages report) or query rows. */
+    clicksFrom: 'queries' | 'pages';
   };
+  /** Totals per main and sub category over every page in scope. */
+  categories: CategoryTotals[];
 } {
   const pageMetrics = storage.getSeoPageMetrics(websiteId);
   const gscMetrics = storage.getGscMetrics(websiteId);
@@ -733,62 +668,130 @@ function computeDecliningPagesNow(
   const dateRangeLabel = `${curStartStr} to ${curEndStr}`;
   const comparisonPeriodLabel = `${prevStartStr} to ${prevEndStr}`;
 
-  // Filter GA4 metrics
-  const pageMap: Record<string, PageAgg> = {};
+  // Every page with data, keyed by its normalised path (no query, hash or trailing slash), so "/a" and "/a/"
+  // and the GA4 and Search Console rows of one page are counted together.
+  const pageMap = new Map<string, PageAgg>();
+  const scopeMemo = new Map<string, boolean>();
+  const allowed = (raw: string, key: string): boolean => {
+    let ok = scopeMemo.get(raw);
+    if (ok === undefined) {
+      ok = key.startsWith('/') && (options.ignoreScope || inScope(websiteId, raw).inScope);
+      scopeMemo.set(raw, ok);
+    }
+    return ok;
+  };
+  const urlNeedle = (options.urlContains || '').toLowerCase();
+  const pageFor = (key: string, fullUrl: string): PageAgg | null => {
+    let p = pageMap.get(key);
+    if (p) return p;
+    if (urlNeedle && !key.toLowerCase().includes(urlNeedle)) return null;
+    const cls = classifyPage(websiteId, key, fullUrl);
+    p = emptyPageAgg(key, fullUrl, categoryLabel(cls), cls.main, cls.sub);
+    // Pages of other categories still count in the per-category totals; they are only left out of the list.
+    if (!matchesCategory(cls, options.pageCategory)) otherCategory.add(key);
+    pageMap.set(key, p);
+    return p;
+  };
+  const skipped = new Map<string, null>();
+  const otherCategory = new Set<string>();
 
   pageMetrics.forEach(m => {
-    // Dynamic category resolution using website's specific category rules
-    const dynamicCategory = resolvePageCategory(m.cleanPath || m.pagePath, m.fullUrl, websiteId, m.category || 'General');
-
-    // apply dimension filters
-    if (options.pageCategory && options.pageCategory !== 'all' && dynamicCategory !== options.pageCategory) return;
     if (options.source && options.source !== 'all' && m.source !== options.source) return;
     if (options.medium && options.medium !== 'all' && m.medium !== options.medium) return;
     if (options.channelGroup && options.channelGroup !== 'all' && m.channelGroup !== options.channelGroup) return;
     if (options.country && options.country !== 'all' && m.country !== options.country) return;
     if (options.device && options.device !== 'all' && m.device !== options.device) return;
-    if (options.urlContains && !m.pagePath.toLowerCase().includes(options.urlContains.toLowerCase())) return;
-
-    if (!pageMap[m.pagePath]) pageMap[m.pagePath] = emptyPageAgg(m.pagePath, m.fullUrl, dynamicCategory);
-    addPageRow(pageMap[m.pagePath], m, w);
+    const raw = m.pagePath || m.cleanPath || '';
+    const key = pathKey(raw);
+    if (skipped.has(key) || !allowed(raw, key)) return;
+    const p = pageFor(key, m.fullUrl);
+    if (!p) { skipped.set(key, null); return; }
+    addPageRow(p, m, w);
   });
 
-  const minPrev = options.minPrevSessions ?? 50;
-  const minLoss = options.minSessionLoss ?? 20;
-  const minDropPct = options.minDropPct ?? 10;
+  // Search Console clicks per page: the page-level daily rows when synced (they match the Pages report),
+  // else the query rows (which leave out anonymised queries).
+  const pageDaily = storage.getSearchExtras(websiteId)?.pageDaily?.rows;
+  const queryTotals = !pageDaily?.length;
+  if (pageDaily?.length) {
+    for (const r of pageDaily) {
+      const key = r[1];
+      if (skipped.has(key) || !allowed(key, key)) continue;
+      const p = pageFor(key, '');
+      if (!p) { skipped.set(key, null); continue; }
+      addTotalsRow(p.pt || (p.pt = emptyTotals()), r, w);
+    }
+  }
 
-  const items: DecliningPageItem[] = [];
-
-  // Pages that lost enough GA4 sessions; only these need their Search Console rows aggregated (most pages
-  // are not declining, so this skips most of the work).
-  const declining = Object.values(pageMap).filter(p => {
-    if (p.prevSessions < minPrev) return false;
-    const sessionChange = p.curSessions - p.prevSessions;
-    if (sessionChange >= 0) return false; // not declining
-    const absoluteLoss = Math.abs(sessionChange);
-    const dropPct = Number(((absoluteLoss / p.prevSessions) * 100).toFixed(1));
-    return !(absoluteLoss < minLoss || dropPct < minDropPct);
-  });
-  const wanted = new Set(declining.map(p => p.pagePath));
-
-  // Aggregate GSC query metrics by page and query with brand/non-brand tracking
-  const gscPageMap: Record<string, GscAgg> = {};
-
+  // Query rows: per-page query detail (and the click totals when there are no page-level rows).
+  const gscByKey = new Map<string, GscQueryMetricDaily[]>();
   gscMetrics.forEach(g => {
     if (options.brandedFilter === 'branded' && !g.isBranded) return;
     if (options.brandedFilter === 'non_branded' && g.isBranded) return;
     if (options.keywordCategory && options.keywordCategory !== 'all' && g.category !== options.keywordCategory) return;
     if (options.country && options.country !== 'all' && g.country !== options.country) return;
     if (options.device && options.device !== 'all' && g.device !== options.device) return;
-
-    const path = g.cleanPath;
-    if (!wanted.has(path)) return;
-    if (!gscPageMap[path]) gscPageMap[path] = emptyGscAgg();
-    addGscRow(gscPageMap[path], g, w);
+    const raw = g.pageUrl || g.cleanPath || '';
+    const key = pathKey(raw);
+    if (skipped.has(key) || !allowed(raw, key)) return;
+    const p = pageFor(key, g.pageUrl || '');
+    if (!p) { skipped.set(key, null); return; }
+    if (!p.fullUrl && g.pageUrl) p.fullUrl = g.pageUrl;
+    const list = gscByKey.get(key);
+    if (list) list.push(g);
+    else gscByKey.set(key, [g]);
+    if (queryTotals && g.date >= w.prevStart && g.date <= w.curEnd) {
+      const t = p.pt || (p.pt = emptyTotals());
+      addTotalsRow(t, [g.date, key, g.clicks, g.impressions, g.position || null], w);
+    }
   });
 
-  declining.forEach(p => {
-    items.push(buildPageItem(p, gscPageMap[p.pagePath] || emptyGscAgg(), { dateRangeLabel, comparisonPeriodLabel }, 'losing'));
+  const basis = options.basis || 'either';
+  const minPrev = options.minPrevSessions ?? 10;
+  const minLoss = options.minSessionLoss ?? 5;
+  const minPrevClicks = options.minPrevClicks ?? 10;
+  const minClickLoss = options.minClickLoss ?? 5;
+  const minDropPct = options.minDropPct ?? 10;
+  const fell = (prev: number, cur: number, minP: number, minL: number) => prev >= minP && prev - cur >= minL && ((prev - cur) / prev) * 100 >= minDropPct;
+
+  const items: DecliningPageItem[] = [];
+  const catTotals = new Map<string, CategoryTotals>();
+  const addCat = (name: string, level: 'main' | 'sub', parent: string, p: PageAgg, declining: boolean) => {
+    const id = level + ':' + name;
+    let c = catTotals.get(id);
+    if (!c) catTotals.set(id, (c = { id, name, level, parent, pages: 0, declining: 0, curSessions: 0, prevSessions: 0, curClicks: 0, prevClicks: 0 }));
+    c.pages++;
+    if (declining) c.declining++;
+    c.curSessions += p.curSessions;
+    c.prevSessions += p.prevSessions;
+    c.curClicks += p.pt?.curClicks || 0;
+    c.prevClicks += p.pt?.prevClicks || 0;
+  };
+
+  pageMap.forEach(p => {
+    const bySessions = fell(p.prevSessions, p.curSessions, minPrev, minLoss);
+    const byClicks = !!p.pt && fell(p.pt.prevClicks, p.pt.curClicks, minPrevClicks, minClickLoss);
+    const declining = basis === 'sessions' ? bySessions : basis === 'clicks' ? byClicks : bySessions || byClicks;
+    const hasData = p.curSessions || p.prevSessions || p.pt?.curClicks || p.pt?.prevClicks || p.pt?.curImp || p.pt?.prevImp;
+    if (hasData) {
+      addCat(p.main, 'main', '', p, declining);
+      if (p.sub) addCat(p.sub, 'sub', p.main, p, declining);
+    }
+    if (!declining || otherCategory.has(p.pagePath)) return;
+    const g = emptyGscAgg();
+    (gscByKey.get(p.pagePath) || []).forEach(r => addGscRow(g, r, w));
+    const item = buildPageItem(p, g, { dateRangeLabel, comparisonPeriodLabel }, 'losing');
+    item.declinedBoth = bySessions && byClicks;
+    if (basis === 'clicks' || (!bySessions && byClicks)) {
+      item.lossMetric = 'clicks';
+      item.absoluteLoss = Math.max(0, item.previousClicks - item.currentClicks);
+      item.dropPercentage = item.previousClicks > 0 ? Number(((item.absoluteLoss / item.previousClicks) * 100).toFixed(1)) : 0;
+    } else {
+      item.lossMetric = 'sessions';
+      item.absoluteLoss = Math.max(0, p.prevSessions - p.curSessions);
+      item.dropPercentage = p.prevSessions > 0 ? Number(((item.absoluteLoss / p.prevSessions) * 100).toFixed(1)) : 0;
+    }
+    items.push(item);
   });
 
   // Sort items
@@ -818,7 +821,8 @@ function computeDecliningPagesNow(
     return sortDir === 'asc' ? valA - valB : valB - valA;
   });
 
-  const totalTrafficLoss = items.reduce((acc, curr) => acc + curr.absoluteLoss, 0);
+  const totalTrafficLoss = items.reduce((acc, curr) => acc + Math.max(0, curr.previousSessions - curr.currentSessions), 0);
+  const totalClickLoss = items.reduce((acc, curr) => acc + Math.max(0, curr.previousClicks - curr.currentClicks), 0);
   const avgDropPercentage =
     items.length > 0 ? Number((items.reduce((acc, curr) => acc + curr.dropPercentage, 0) / items.length).toFixed(1)) : 0;
 
@@ -835,8 +839,12 @@ function computeDecliningPagesNow(
     curStartStr,
     curEndStr,
     prevStartStr,
-    prevEndStr
+    prevEndStr,
+    totalClickLoss,
+    pagesChecked: pageMap.size,
+    clicksFrom: (queryTotals ? 'queries' : 'pages') as 'queries' | 'pages'
   };
 
-  return { items, summary };
+  const categories = Array.from(catTotals.values()).sort((a, b) => (a.level === b.level ? b.prevSessions + b.prevClicks - (a.prevSessions + a.prevClicks) : a.level === 'main' ? -1 : 1));
+  return { items, summary, categories };
 }

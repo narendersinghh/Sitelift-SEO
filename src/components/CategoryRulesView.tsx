@@ -1,1230 +1,586 @@
-import React, { useState, useMemo, useId } from 'react';
-import {
-  Layers,
-  Plus,
-  Trash2,
-  Edit2,
-  CheckCircle2,
-  Search,
-  Sparkles,
-  Tag,
-  ArrowUp,
-  ArrowDown,
-  Check,
-  Eye,
-  Sliders,
-  ExternalLink,
-  Code,
-  X,
-  RotateCcw,
-  HelpCircle,
-  FolderTree,
-  ListOrdered,
-  FileCode2,
-  CheckCircle,
-  ChevronDown,
-  ChevronRight,
-  FolderOpen
-} from 'lucide-react';
-import { Website, CategoryRule, MatchType } from '../types';
+import React, { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
+import { Layers, Plus, Trash2, Edit2, Search, Sparkles, X, Check, FolderTree, Filter, ListChecks, Info, Eye, EyeOff, RotateCcw } from 'lucide-react';
+import { Website, CategoryRule, MatchType, RuleCondition, PageScopeSettings } from '../types';
 import { storage } from '../services/storage';
-import { th, td } from './ui/metrics';
-import { evaluateRuleMatch, resolveKeywordCategory, resolvePageCategory } from '../services/decliningPagesEngine';
+import { th, td, fmt } from './ui/metrics';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs } from './ui/CapsuleTabs';
 import { can } from '../services/permissions';
-
-/** Returns an error message when a regex pattern does not compile, else ''. */
-const regexError = (pattern: string) => {
-  try {
-    new RegExp(pattern.trim(), 'i');
-    return '';
-  } catch (e: any) {
-    return `Invalid regular expression: ${e?.message || 'it could not be parsed'}.`;
-  }
-};
-
-const CATEGORY_HEADER_THEMES = [
-  { bg: 'bg-[#0f1d3a]', border: 'border-slate-800', tagBg: 'bg-blue-500/20', tagText: 'text-blue-300 border border-blue-400/30', titleText: 'text-white', subtitleText: 'text-slate-300', accent: 'text-blue-400', badge: 'bg-blue-900/60 text-blue-200 border border-blue-500/40', btnBg: 'bg-blue-600 hover:bg-blue-500 text-white' },
-  { bg: 'bg-[#082b21]', border: 'border-emerald-900', tagBg: 'bg-emerald-500/20', tagText: 'text-emerald-300 border border-emerald-400/30', titleText: 'text-white', subtitleText: 'text-emerald-200/80', accent: 'text-emerald-300', badge: 'bg-emerald-900/60 text-emerald-200 border border-emerald-500/40', btnBg: 'bg-emerald-600 hover:bg-emerald-500 text-white' },
-  { bg: 'bg-[#26133f]', border: 'border-purple-900', tagBg: 'bg-purple-500/20', tagText: 'text-purple-300 border border-purple-400/30', titleText: 'text-white', subtitleText: 'text-purple-200/80', accent: 'text-purple-300', badge: 'bg-purple-900/60 text-purple-200 border border-purple-500/40', btnBg: 'bg-purple-600 hover:bg-purple-500 text-white' },
-  { bg: 'bg-[#311f05]', border: 'border-amber-900', tagBg: 'bg-amber-500/20', tagText: 'text-amber-300 border border-amber-400/30', titleText: 'text-white', subtitleText: 'text-amber-200/80', accent: 'text-amber-300', badge: 'bg-amber-900/60 text-amber-200 border border-amber-500/40', btnBg: 'bg-amber-600 hover:bg-amber-500 text-white' },
-  { bg: 'bg-[#360f1e]', border: 'border-rose-900', tagBg: 'bg-rose-500/20', tagText: 'text-rose-300 border border-rose-400/30', titleText: 'text-white', subtitleText: 'text-rose-200/80', accent: 'text-rose-300', badge: 'bg-rose-900/60 text-rose-200 border border-rose-500/40', btnBg: 'bg-rose-600 hover:bg-rose-500 text-white' },
-  { bg: 'bg-[#082a36]', border: 'border-teal-900', tagBg: 'bg-teal-500/20', tagText: 'text-teal-300 border border-teal-400/30', titleText: 'text-white', subtitleText: 'text-teal-200/80', accent: 'text-teal-300', badge: 'bg-teal-900/60 text-teal-200 border border-teal-500/40', btnBg: 'bg-teal-600 hover:bg-teal-500 text-white' },
-  { bg: 'bg-[#15173e]', border: 'border-indigo-900', tagBg: 'bg-indigo-500/20', tagText: 'text-indigo-300 border border-indigo-400/30', titleText: 'text-white', subtitleText: 'text-indigo-200/80', accent: 'text-indigo-300', badge: 'bg-indigo-900/60 text-indigo-200 border border-indigo-500/40', btnBg: 'bg-indigo-600 hover:bg-indigo-500 text-white' },
-  { bg: 'bg-[#0c2438]', border: 'border-cyan-900', tagBg: 'bg-cyan-500/20', tagText: 'text-cyan-300 border border-cyan-400/30', titleText: 'text-white', subtitleText: 'text-cyan-200/80', accent: 'text-cyan-300', badge: 'bg-cyan-900/60 text-cyan-200 border border-cyan-500/40', btnBg: 'bg-cyan-600 hover:bg-cyan-500 text-white' },
-];
+import { BASE_MAINS, DEFAULT_SCOPE, categoryOptions, classifyPage, ensureSitemap, evaluateRuleMatch, inScope, pathKey, resolveKeywordCategory, ruleConditions, ruleMatchesPage, scopeInfo, scopeOf, scopeVersion, sitemapOf, subscribeScope } from '../services/pageClassify';
+import { sitemapApi } from '../services/sitemapPages';
 
 interface CategoryRulesViewProps {
   website: Website;
   onRefresh: () => void;
 }
 
-interface RulePreset {
-  id: string;
-  name: string;
-  category: string;
-  targetType: 'url' | 'keyword' | 'query';
-  matchType: MatchType;
-  pattern: string;
-  description: string;
-}
+const MATCH_LABELS: Record<MatchType, string> = { contains: 'contains', starts_with: 'starts with', ends_with: 'ends with', exact: 'is exactly', glob: 'wildcard (*)', regex: 'regex', query_param: 'query parameter' };
+const regexError = (p: string) => { try { new RegExp(p.trim(), 'i'); return ''; } catch (e: any) { return `Invalid regular expression: ${e?.message || 'it could not be parsed'}.`; } };
+const newId = (p: string) => `${p}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+const PRESET_KEY = 'sl-hide-rule-presets';
+
+interface Preset { id: string; name: string; level: 'main' | 'sub'; category: string; parent?: string; conditions: RuleCondition[]; description: string }
+const inc = (pattern: string, matchType: MatchType = 'contains', field: RuleCondition['field'] = 'url'): RuleCondition => ({ mode: 'include', field, matchType, pattern });
+const exc = (pattern: string, matchType: MatchType = 'contains', field: RuleCondition['field'] = 'url'): RuleCondition => ({ mode: 'exclude', field, matchType, pattern });
+const PRESETS: Preset[] = [
+  { id: 'blog-path', name: 'Blog: /blog/ URLs', level: 'main', category: 'Blog', conditions: [inc('/blog/'), exc('/blog/', 'exact')], description: 'Every URL under /blog/, without the /blog/ list page itself.' },
+  { id: 'blog-sitemap', name: 'Blog: URLs in the post sitemap', level: 'main', category: 'Blog', conditions: [inc('post-sitemap', 'contains', 'sitemap'), inc('posts', 'contains', 'sitemap')], description: 'For sites without /blog/ in the URL: pages listed in post-sitemap.xml (Yoast, Rank Math) or wp-sitemap-posts-post.' },
+  { id: 'service', name: 'Service pages', level: 'sub', category: 'Service', parent: 'Page', conditions: [inc('/service'), inc('/services/'), exc('/services/', 'exact')], description: 'Pages under /service or /services/ (the list page excluded).' },
+  { id: 'location', name: 'Location pages', level: 'sub', category: 'Location', parent: 'Page', conditions: [inc('/location'), inc('/locations/'), inc('/city/')], description: 'City and location landing pages.' },
+  { id: 'product', name: 'Product pages', level: 'sub', category: 'Product', parent: 'Page', conditions: [inc('/product/'), inc('/products/'), inc('product-sitemap', 'contains', 'sitemap')], description: 'Shop product pages (URL or product sitemap).' },
+  { id: 'company', name: 'Company pages', level: 'sub', category: 'Company', parent: 'Page', conditions: [inc('/about', 'starts_with'), inc('/contact', 'starts_with'), inc('/careers', 'starts_with'), inc('/team', 'starts_with')], description: 'About, contact, careers and team pages.' }
+];
+
+type Tab = 'rules' | 'assign' | 'scope';
 
 export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, onRefresh }) => {
   const canEdit = can('keywords');
+  useSyncExternalStore(subscribeScope, scopeVersion, scopeVersion);
+  useEffect(() => ensureSitemap(website.id), [website.id]);
   const [rules, setRules] = useState<CategoryRule[]>(() => storage.getCategoryRules(website.id));
-  const [viewMode, setViewMode] = useState<'grouped' | 'priority'>('grouped');
-  const [filterType, setFilterType] = useState<'all' | 'url' | 'keyword' | 'query'>('all');
-  const [searchFilter, setSearchFilter] = useState('');
+  useEffect(() => setRules(storage.getCategoryRules(website.id)), [website.id]);
+  const reload = () => { setRules(storage.getCategoryRules(website.id)); onRefresh(); };
+  const [tab, setTab] = useState<Tab>('rules');
+  const [hidePresets, setHidePresets] = useState(() => { try { return localStorage.getItem(PRESET_KEY) === '1'; } catch { return false; } });
+  const togglePresets = () => { const v = !hidePresets; setHidePresets(v); try { localStorage.setItem(PRESET_KEY, v ? '1' : '0'); } catch { /* ignore */ } };
+  const [toast, setToast] = useState('');
+  const flash = (t: string) => { setToast(t); setTimeout(() => setToast(''), 4000); };
 
-  // Modal State
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [editingRule, setEditingRule] = useState<CategoryRule | null>(null);
+  const opts = categoryOptions(website.id);
+  const urlRules = rules.filter(r => (r.targetType || 'url') === 'url');
+  const kwRules = rules.filter(r => r.targetType === 'keyword' || r.targetType === 'query');
+  const nextPriority = () => (rules.length ? Math.max(...rules.map(r => r.priority || 0)) : 0) + 10;
 
-  // Form State
-  const [ruleName, setRuleName] = useState('');
-  const [targetType, setTargetType] = useState<'url' | 'keyword' | 'query'>('url');
-  const [matchType, setMatchType] = useState<MatchType>('starts_with');
-  const [pattern, setPattern] = useState('');
-  const [categoryName, setCategoryName] = useState('Blog');
-  const [priority, setPriority] = useState(10);
-  const [isActive, setIsActive] = useState(true);
+  /* ---------- known pages (sitemap + GA4 + Search Console) ---------- */
+  const sm = sitemapApi.peek(website.id);
+  const pages = useMemo(() => {
+    const m = new Map<string, { path: string; sessions: number; clicks: number }>();
+    const add = (raw: string, s = 0, c = 0) => {
+      const p = pathKey(raw);
+      if (!p.startsWith('/')) return;
+      const e = m.get(p) || { path: p, sessions: 0, clicks: 0 };
+      e.sessions += s;
+      e.clicks += c;
+      m.set(p, e);
+    };
+    (sm?.urls || []).forEach(u => add(u.url));
+    storage.getSeoPageMetrics(website.id).forEach(r => add(r.pagePath || r.cleanPath, r.sessions || 0));
+    const pd = storage.getSearchExtras(website.id)?.pageDaily?.rows;
+    if (pd?.length) pd.forEach(r => add(r[1], 0, r[2]));
+    else storage.getGscMetrics(website.id).forEach(g => add(g.pageUrl || g.cleanPath, 0, g.clicks || 0));
+    return Array.from(m.values()).sort((a, b) => b.sessions + b.clicks - (a.sessions + a.clicks) || a.path.localeCompare(b.path));
+  }, [website.id, sm?.fetchedAt]);
 
-  // Test Simulator State
-  const [testInput, setTestInput] = useState(`/blog/seo-best-practices`);
-  const [testResult, setTestResult] = useState<{ matchedRule?: CategoryRule; category: string; trace: string[] } | null>(null);
-  const [isReclassifying, setIsReclassifying] = useState(false);
-  const [reclassifyToast, setReclassifyToast] = useState<string | null>(null);
-  const [patternError, setPatternError] = useState('');
-  const ruleModalTitleId = useId();
-
-  // Collapsible category state (all open by default)
-  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
-
-  const toggleCategoryCollapse = (cat: string) => {
-    setCollapsedCategories(prev => ({
-      ...prev,
-      [cat]: !prev[cat]
-    }));
-  };
-
-  const expandAllCategories = () => {
-    setCollapsedCategories({});
-  };
-
-  const collapseAllCategories = () => {
-    const allCollapsed: Record<string, boolean> = {};
-    categoryGroups.forEach(g => {
-      allCollapsed[g.category] = true;
-    });
-    setCollapsedCategories(allCollapsed);
-  };
-
-  // Extract all existing categories for quick selection
-  const existingCategories = useMemo(() => {
-    const set = new Set<string>();
-    rules.forEach(r => {
-      if (r.category) set.add(r.category);
-    });
-    // Add defaults if empty
-    ['Blog', 'Blog > Engineering', 'Blog > Marketing', 'Features', 'Pricing', 'Docs', 'Comparisons', 'Brand Keywords', 'Commercial Keywords'].forEach(c => set.add(c));
-    return Array.from(set);
-  }, [rules]);
-
-  // Load all known URLs and Keywords for testing
-  const allKnownUrls = useMemo(() => {
-    const pageMetrics = storage.getPageMetrics(website.id);
-    const gscMetrics = storage.getGscMetrics(website.id);
-    const set = new Set<string>();
-
-    pageMetrics.forEach(m => {
-      if (m.cleanPath) set.add(m.cleanPath);
-      else if (m.pagePath) set.add(m.pagePath);
-    });
-    gscMetrics.forEach(g => {
-      if (g.cleanPath) set.add(g.cleanPath);
-    });
-
-    if (set.size === 0) {
-      return [
-        '/blog/async-communication-guide',
-        '/blog/tutorials/getting-started',
-        '/blog/engineering/scaling-postgres',
-        '/features/collaboration',
-        '/features/kanban-board',
-        '/vs/trello',
-        '/pricing',
-        '/docs/api-v2',
-        '/templates/project-plan-2026'
-      ];
-    }
-    return Array.from(set);
-  }, [website.id]);
-
-  const allKnownKeywords = useMemo(() => {
-    return storage.getKeywords(website.id).map(k => k.keyword);
-  }, [website.id]);
-
-  // Presets gallery for quick 1-click rule templates
-  const presets: RulePreset[] = [
-    {
-      id: 'p-blog-root',
-      name: 'Blog Main Articles',
-      category: 'Blog',
-      targetType: 'url',
-      matchType: 'starts_with',
-      pattern: '/blog',
-      description: 'Matches all articles under /blog/'
-    },
-    {
-      id: 'p-blog-tech',
-      name: 'Blog Engineering / Tech Sub-category',
-      category: 'Blog > Engineering',
-      targetType: 'url',
-      matchType: 'glob',
-      pattern: '/blog/engineering/*',
-      description: 'Categorizes technical deep dives into Blog > Engineering'
-    },
-    {
-      id: 'p-features',
-      name: 'Product Features & Capabilities',
-      category: 'Features',
-      targetType: 'url',
-      matchType: 'starts_with',
-      pattern: '/features',
-      description: 'Matches all product feature landing pages'
-    },
-    {
-      id: 'p-pricing',
-      name: 'Pricing & Subscription Tiers',
-      category: 'Pricing',
-      targetType: 'url',
-      matchType: 'contains',
-      pattern: 'pricing',
-      description: 'Matches /pricing, /plans, and calculator pages'
-    },
-    {
-      id: 'p-vs',
-      name: 'Competitor Comparisons & Alternatives',
-      category: 'Comparisons',
-      targetType: 'url',
-      matchType: 'starts_with',
-      pattern: '/vs',
-      description: 'Matches comparison landing pages like /vs/trello'
-    },
-    {
-      id: 'p-brand-kw',
-      name: 'Brand Search Queries',
-      category: 'Brand Keywords',
-      targetType: 'keyword',
-      matchType: 'contains',
-      pattern: website.name.split(' ')[0].toLowerCase(),
-      description: `Matches keywords containing "${website.name.split(' ')[0]}"`
-    }
-  ];
-
-  // Helper to open Add Rule modal pre-filled for a specific category
-  const handleOpenAddForCategory = (catName: string, defaultTarget: 'url' | 'keyword' | 'query' = 'url') => {
-    setEditingRule(null);
-    setCategoryName(catName);
-    setTargetType(defaultTarget);
-    setRuleName(`Rule for ${catName}`);
-    setMatchType(defaultTarget === 'url' ? 'starts_with' : 'contains');
-    setPattern(defaultTarget === 'url' ? `/${catName.toLowerCase().replace(/[^a-z0-9]/g, '-')}/` : '');
-    
-    // Auto calculate next priority
-    const highestPriority = rules.length > 0 ? Math.max(...rules.map(r => r.priority)) : 0;
-    setPriority(highestPriority + 10);
-    setIsActive(true);
-    setPatternError('');
-    setShowAddModal(true);
-  };
-
-  const handleOpenEdit = (rule: CategoryRule) => {
-    setEditingRule(rule);
-    setRuleName(rule.name);
-    setCategoryName(rule.category);
-    setTargetType(rule.targetType || 'url');
-    setMatchType(rule.matchType);
-    setPattern(rule.pattern);
-    setPriority(rule.priority);
-    setIsActive(rule.isActive !== false);
-    setPatternError('');
-    setShowAddModal(true);
-  };
-
-  const handleSaveRule = (e: React.FormEvent) => {
+  /* ---------- rule editor ---------- */
+  const [edit, setEdit] = useState<CategoryRule | null>(null);
+  const [formErr, setFormErr] = useState('');
+  const titleId = useId();
+  const blankRule = (level: 'main' | 'sub' = 'sub', category = '', target: CategoryRule['targetType'] = 'url'): CategoryRule => ({
+    id: newId('rule'), websiteId: website.id, name: '', targetType: target, matchType: 'contains', pattern: '', category, priority: nextPriority(), isActive: true, createdAt: new Date().toISOString(),
+    level: target === 'url' ? level : undefined, parent: '', conditions: [inc(target === 'url' ? '/' : '')], matchAll: false
+  });
+  const openEdit = (r: CategoryRule) => { setFormErr(''); setEdit({ ...r, conditions: ruleConditions(r).map(c => ({ ...c })), level: (r.targetType || 'url') === 'url' ? r.level || 'sub' : undefined }); };
+  const setCond = (i: number, patch: Partial<RuleCondition>) => edit && setEdit({ ...edit, conditions: (edit.conditions || []).map((c, j) => (j === i ? { ...c, ...patch } : c)) });
+  const saveRule = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ruleName.trim() || !categoryName.trim() || !pattern.trim()) return;
-    if (matchType === 'regex') {
-      const err = regexError(pattern);
-      if (err) {
-        setPatternError(err);
-        return;
-      }
+    if (!edit) return;
+    const conds = (edit.conditions || []).filter(c => c.pattern.trim());
+    if (!edit.category.trim()) return setFormErr('Give the category a name.');
+    if (!conds.some(c => c.mode === 'include') && !edit.urls?.length) return setFormErr('Add at least one include condition.');
+    const bad = conds.find(c => c.matchType === 'regex' && regexError(c.pattern));
+    if (bad) return setFormErr(regexError(bad.pattern));
+    const first = conds.find(c => c.mode === 'include');
+    const r: CategoryRule = { ...edit, category: edit.category.trim(), name: edit.name.trim() || `${edit.category.trim()} rule`, conditions: conds, pattern: first?.pattern || '', matchType: first?.matchType || 'contains', parent: edit.level === 'sub' ? edit.parent || '' : undefined };
+    storage.saveCategoryRule(r);
+    setEdit(null);
+    reload();
+  };
+  const del = (r: CategoryRule) => {
+    if (!window.confirm(`Delete the rule "${r.name}" (${r.category})?`)) return;
+    storage.deleteCategoryRule(r.id);
+    reload();
+  };
+  const toggle = (r: CategoryRule) => { storage.saveCategoryRule({ ...r, isActive: r.isActive === false }); reload(); };
+  const presetAdded = (p: Preset) => rules.some(r => r.preset === p.id);
+  const addPreset = (p: Preset) => {
+    if (storage.getCategoryRules(website.id).some(r => r.preset === p.id)) return;
+    storage.saveCategoryRule({ ...blankRule(p.level, p.category), name: p.name, parent: p.parent || '', conditions: p.conditions, pattern: p.conditions[0].pattern, matchType: p.conditions[0].matchType, preset: p.id });
+    reload();
+    flash(`Added "${p.name}". Edit or delete it like any other rule.`);
+  };
+
+  // Live preview of the rule being edited.
+  const preview = useMemo(() => {
+    if (!edit || (edit.targetType || 'url') !== 'url') return null;
+    const r = { ...edit, conditions: (edit.conditions || []).filter(c => c.pattern.trim()) };
+    const hits = pages.filter(p => ruleMatchesPage(r, p.path, p.path, sitemapOf(website.id, p.path)));
+    return { count: hits.length, sample: hits.slice(0, 8).map(p => p.path) };
+  }, [edit, pages, website.id]);
+  const kwPreview = useMemo(() => {
+    if (!edit || (edit.targetType || 'url') === 'url') return null;
+    const conds = (edit.conditions || []).filter(c => c.pattern.trim());
+    const incs = conds.filter(c => c.mode === 'include');
+    const kws = storage.getKeywords(website.id).map(k => k.keyword);
+    const t = (k: string) => (c: RuleCondition) => evaluateRuleMatch(k, c.pattern, c.matchType);
+    const hits = kws.filter(k => incs.length && (edit.matchAll ? incs.every(t(k)) : incs.some(t(k))) && !conds.some(c => c.mode === 'exclude' && t(k)(c)));
+    return { count: hits.length, sample: hits.slice(0, 8) };
+  }, [edit, website.id]);
+
+  /* ---------- page counts per category ---------- */
+  const counts = useMemo(() => {
+    const c = new Map<string, number>();
+    for (const p of pages) {
+      if (!inScope(website.id, p.path).inScope) continue;
+      const k = classifyPage(website.id, p.path);
+      c.set('main:' + k.main, (c.get('main:' + k.main) || 0) + 1);
+      if (k.sub) c.set('sub:' + k.sub, (c.get('sub:' + k.sub) || 0) + 1);
     }
-    setPatternError('');
+    return c;
+  }, [pages, website.id, rules]);
 
-    const newRule: CategoryRule = {
-      id: editingRule ? editingRule.id : `rule-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      websiteId: website.id,
-      name: ruleName.trim(),
-      category: categoryName.trim(),
-      targetType,
-      matchType,
-      pattern: pattern.trim(),
-      priority: Number(priority) || 10,
-      isActive,
-      createdAt: editingRule ? editingRule.createdAt : new Date().toISOString()
-    };
-
-    storage.saveCategoryRule(newRule);
-    const updated = storage.getCategoryRules(website.id);
-    setRules(updated);
-    setShowAddModal(false);
-    setEditingRule(null);
-    onRefresh();
-  };
-
-  const handleDeleteRule = (ruleId: string) => {
-    const rule = rules.find(r => r.id === ruleId);
-    if (!window.confirm(`Delete the rule "${rule?.name || 'this rule'}"${rule?.category ? ` (${rule.category})` : ''}? This cannot be undone.`)) return;
-    storage.deleteCategoryRule(ruleId);
-    const updated = storage.getCategoryRules(website.id);
-    setRules(updated);
-    onRefresh();
-  };
-
-  const handleToggleActive = (rule: CategoryRule) => {
-    const updated: CategoryRule = {
-      ...rule,
-      isActive: !(rule.isActive !== false)
-    };
-    storage.saveCategoryRule(updated);
-    setRules(storage.getCategoryRules(website.id));
-    onRefresh();
-  };
-
-  const handlePriorityShift = (rule: CategoryRule, direction: 'up' | 'down') => {
-    const sorted = [...rules].sort((a, b) => a.priority - b.priority);
-    const idx = sorted.findIndex(r => r.id === rule.id);
-    if (idx === -1) return;
-
-    if (direction === 'up' && idx > 0) {
-      const prev = sorted[idx - 1];
-      const tempP = rule.priority;
-      rule.priority = Math.max(1, prev.priority - 1);
-      if (rule.priority === prev.priority) {
-        prev.priority = rule.priority + 1;
-      }
-      storage.saveCategoryRule(rule);
-      storage.saveCategoryRule(prev);
-    } else if (direction === 'down' && idx < sorted.length - 1) {
-      const next = sorted[idx + 1];
-      rule.priority = next.priority + 1;
-      storage.saveCategoryRule(rule);
-    }
-
-    setRules(storage.getCategoryRules(website.id));
-    onRefresh();
-  };
-
-  /** A preset counts as added when this site already has a rule with the same target, match type, pattern and category. */
-  const isPresetAdded = (preset: RulePreset) =>
-    rules.some(
-      r =>
-        (r.targetType || 'url') === preset.targetType &&
-        r.matchType === preset.matchType &&
-        r.pattern.trim().toLowerCase() === preset.pattern.trim().toLowerCase() &&
-        r.category.trim().toLowerCase() === preset.category.trim().toLowerCase()
-    );
-
-  const handleApplyPreset = (preset: RulePreset) => {
-    // Read fresh from storage so a fast double click cannot add the preset twice.
-    const current = storage.getCategoryRules(website.id);
-    if (
-      current.some(
-        r =>
-          (r.targetType || 'url') === preset.targetType &&
-          r.matchType === preset.matchType &&
-          r.pattern.trim().toLowerCase() === preset.pattern.trim().toLowerCase() &&
-          r.category.trim().toLowerCase() === preset.category.trim().toLowerCase()
-      )
-    ) {
-      setRules(current);
-      return;
-    }
-    const highestPriority = rules.length > 0 ? Math.max(...rules.map(r => r.priority)) : 0;
-    const newRule: CategoryRule = {
-      id: `rule-preset-${preset.id}-${Date.now()}`,
-      websiteId: website.id,
-      name: preset.name,
-      category: preset.category,
-      targetType: preset.targetType,
-      matchType: preset.matchType,
-      pattern: preset.pattern,
-      priority: highestPriority + 10,
-      isActive: true,
-      createdAt: new Date().toISOString()
-    };
-
-    storage.saveCategoryRule(newRule);
-    setRules(storage.getCategoryRules(website.id));
-    onRefresh();
-  };
-
-  // Run Test Simulator
-  const handleRunSimulator = () => {
-    if (!testInput.trim()) return;
-    const sorted = [...rules]
-      .filter(r => r.isActive !== false)
-      .sort((a, b) => a.priority - b.priority);
-
-    const trace: string[] = [];
-    let matchedRule: CategoryRule | undefined;
-    let finalCat = 'General (Default fallback)';
-
-    for (const r of sorted) {
-      const isMatch = evaluateRuleMatch(testInput, r.pattern, r.matchType);
-      if (isMatch) {
-        trace.push(`[MATCH] Rule #${r.priority} "${r.name}" matched (${r.matchType}: "${r.pattern}") -> Assigned "${r.category}"`);
-        matchedRule = r;
-        finalCat = r.category;
-        break;
-      } else {
-        trace.push(`[SKIP] Rule #${r.priority} "${r.name}" did not match.`);
-      }
-    }
-
-    setTestResult({
-      matchedRule,
-      category: finalCat,
-      trace
+  /* ---------- manual assignment ---------- */
+  const [q, setQ] = useState('');
+  const [catFilter, setCatFilter] = useState('all');
+  const [showOut, setShowOut] = useState(false);
+  const [sel, setSel] = useState<Set<string>>(() => new Set<string>());
+  const [target, setTarget] = useState('main:Blog');
+  const [newCat, setNewCat] = useState('');
+  const [page, setPage] = useState(1);
+  const PER = 100;
+  const listed = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return pages.filter(p => {
+      if (needle && !p.path.toLowerCase().includes(needle)) return false;
+      const s = inScope(website.id, p.path);
+      if (!showOut && !s.inScope) return false;
+      if (catFilter === 'all') return true;
+      const k = classifyPage(website.id, p.path);
+      return catFilter.startsWith('main:') ? k.main === catFilter.slice(5) : catFilter === 'sub:' ? !k.sub : k.sub === catFilter.slice(4);
     });
-  };
-
-  // Compute live match count for any rule against known URLs/keywords
-  const getRuleMatchCount = (rule: CategoryRule) => {
-    const list = rule.targetType === 'url' ? allKnownUrls : allKnownKeywords;
-    return list.filter(item => evaluateRuleMatch(item, rule.pattern, rule.matchType)).length;
-  };
-
-  // Re-classify stored data: re-apply the current rules to every stored keyword and GA4 / GSC row.
-  const handleReclassifyAll = () => {
-    if (isReclassifying) return;
-    setIsReclassifying(true);
-    // Let the spinner paint before the (synchronous) pass over the data.
-    setTimeout(() => {
-      let updated = 0;
-      try {
-        // Page / URL categories (GA4 page rows and Search Console rows are keyed by page).
-        // Rows that no rule matches fall back to "General", the category sync gives them.
-        const pageCache = new Map<string, string>();
-        const pageCategory = (path: string, url: string) => {
-          const k = `${path}\u0000${url}`;
-          let c = pageCache.get(k);
-          if (c === undefined) {
-            c = resolvePageCategory(path, url, website.id, 'General');
-            pageCache.set(k, c);
-          }
-          return c;
-        };
-
-        let pageChanged = 0;
-        const pageRows = storage.getPageMetrics(website.id).map(m => {
-          const c = pageCategory(m.cleanPath || m.pagePath, m.fullUrl || '');
-          if (c === m.category) return m;
-          pageChanged++;
-          return { ...m, category: c };
-        });
-        if (pageChanged) storage.savePageMetrics(website.id, pageRows);
-
-        let gscChanged = 0;
-        const gscRows = storage.getGscMetrics(website.id).map(g => {
-          const c = pageCategory(g.cleanPath, g.pageUrl || '');
-          if (c === g.category) return g;
-          gscChanged++;
-          return { ...g, category: c };
-        });
-        if (gscChanged) storage.saveGscQueries(website.id, gscRows);
-
-        // Tracked keywords: only rules can change a category; a manually chosen one is kept when no rule matches.
-        let kwChanged = 0;
-        storage.getKeywords(website.id).forEach(k => {
-          const c = resolveKeywordCategory(k.keyword, website.id, k.category || 'General');
-          if (c !== k.category) {
-            storage.saveKeyword({ ...k, category: c });
-            kwChanged++;
-          }
-        });
-
-        updated = pageChanged + gscChanged + kwChanged;
-        setReclassifyToast(
-          updated
-            ? `Re-classified ${updated.toLocaleString()} record${updated === 1 ? '' : 's'}: ${kwChanged.toLocaleString()} keyword${kwChanged === 1 ? '' : 's'}, ${pageChanged.toLocaleString()} GA4 page row${pageChanged === 1 ? '' : 's'}, ${gscChanged.toLocaleString()} Search Console row${gscChanged === 1 ? '' : 's'}.`
-            : 'All stored keywords and pages already match the current rules. Nothing to update.'
-        );
-      } catch (e: any) {
-        setReclassifyToast(`Re-classification failed: ${e?.message || 'unknown error'}`);
-      } finally {
-        setIsReclassifying(false);
-        onRefresh();
-        setTimeout(() => setReclassifyToast(null), 5000);
-      }
-    }, 30);
-  };
-
-  // Filtered rules
-  const filteredRules = useMemo(() => {
-    return rules.filter(r => {
-      if (filterType !== 'all' && (r.targetType || 'url') !== filterType) return false;
-      if (searchFilter.trim()) {
-        const q = searchFilter.toLowerCase();
-        return (
-          r.name.toLowerCase().includes(q) ||
-          r.category.toLowerCase().includes(q) ||
-          r.pattern.toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [rules, filterType, searchFilter]);
-
-  // Group rules by Category for the "Grouped" view
-  const categoryGroups = useMemo(() => {
-    const map = new Map<string, { category: string; targetType: string; rules: CategoryRule[] }>();
-
-    filteredRules.forEach(r => {
-      const cat = r.category || 'General';
-      if (!map.has(cat)) {
-        map.set(cat, {
-          category: cat,
-          targetType: r.targetType || 'url',
-          rules: []
-        });
-      }
-      map.get(cat)!.rules.push(r);
-    });
-
-    // Sort rules inside each category by priority
-    map.forEach(group => {
-      group.rules.sort((a, b) => a.priority - b.priority);
-    });
-
-    return Array.from(map.values());
-  }, [filteredRules]);
-
-  const formatMatchTypeLabel = (type: MatchType) => {
-    switch (type) {
-      case 'starts_with':
-        return 'Prefix (Starts With)';
-      case 'contains':
-        return 'Contains Text';
-      case 'ends_with':
-        return 'Suffix (Ends With)';
-      case 'exact':
-        return 'Exact Match';
-      case 'glob':
-        return 'Wildcard Glob (*)';
-      case 'regex':
-        return 'Regular Expression (RegEx)';
-      case 'query_param':
-        return 'URL Query Parameter';
-      default:
-        return type;
+  }, [pages, q, catFilter, showOut, website.id, rules]);
+  useEffect(() => setPage(1), [q, catFilter, showOut]);
+  const shown = listed.slice((page - 1) * PER, page * PER);
+  const manualOf = (path: string) => rules.filter(r => r.urls?.includes(path));
+  const assign = () => {
+    if (!sel.size) return;
+    let level: 'main' | 'sub', name: string;
+    if (target === 'new-main' || target === 'new-sub') {
+      name = newCat.trim();
+      if (!name) return flash('Type a name for the new category.');
+      level = target === 'new-main' ? 'main' : 'sub';
+    } else {
+      level = target.startsWith('main:') ? 'main' : 'sub';
+      name = target.slice(level === 'main' ? 5 : 4);
     }
+    const paths: string[] = Array.from(sel);
+    // A page is ticked into one category per level: drop it from other hand-picked lists of the same level.
+    storage.getCategoryRules(website.id).filter(r => r.urls?.length && (r.level || 'sub') === level && r.category !== name).forEach(r => {
+      const left = r.urls!.filter(u => !sel.has(u));
+      if (left.length !== r.urls!.length) storage.saveCategoryRule({ ...r, urls: left });
+    });
+    const existing = storage.getCategoryRules(website.id).find(r => r.urls && r.preset === 'manual' && (r.level || 'sub') === level && r.category === name);
+    if (existing) storage.saveCategoryRule({ ...existing, urls: Array.from(new Set([...(existing.urls || []), ...paths])) });
+    else storage.saveCategoryRule({ ...blankRule(level, name), name: `Picked by hand: ${name}`, conditions: [], pattern: '', urls: paths, preset: 'manual', priority: 0 });
+    setSel(new Set());
+    setNewCat('');
+    reload();
+    flash(`${paths.length} page${paths.length === 1 ? '' : 's'} put in ${level === 'main' ? 'main' : 'sub'} category "${name}".`);
   };
+  const unassign = () => {
+    if (!sel.size) return;
+    storage.getCategoryRules(website.id).filter(r => r.urls?.length).forEach(r => {
+      const left = r.urls!.filter(u => !sel.has(u));
+      if (left.length === r.urls!.length) return;
+      if (!left.length && r.preset === 'manual') storage.deleteCategoryRule(r.id);
+      else storage.saveCategoryRule({ ...r, urls: left });
+    });
+    setSel(new Set());
+    reload();
+    flash('Hand-picked categories removed; the rules decide again.');
+  };
+
+  /* ---------- scope ---------- */
+  const [scope, setScope] = useState<PageScopeSettings>(() => scopeOf(website));
+  const [mainsText, setMainsText] = useState((website.mainCategories || []).join(', '));
+  const [exclText, setExclText] = useState(scopeOf(website).exclude.join('\n'));
+  useEffect(() => { setScope(scopeOf(website)); setMainsText((website.mainCategories || []).join(', ')); setExclText(scopeOf(website).exclude.join('\n')); }, [website.id]);
+  const saveScope = () => {
+    const exclude = exclText.split('\n').map(s => s.trim()).filter(Boolean);
+    const mainCategories = Array.from(new Set(mainsText.split(',').map(s => s.trim()).filter(s => s && !BASE_MAINS.includes(s))));
+    storage.saveWebsite({ ...website, pageScope: { ...scope, exclude }, mainCategories, updatedAt: new Date().toISOString() });
+    onRefresh();
+    flash('Scope saved. Declining pages, All Pages and reports use it now.');
+  };
+  const info = scopeInfo(website.id);
+  const outReasons = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const p of pages) {
+      const s = inScope(website.id, p.path);
+      if (s.inScope) continue;
+      const l = m.get(s.reason) || [];
+      l.push(p.path);
+      m.set(s.reason, l);
+    }
+    return Array.from(m.entries()).sort((a, b) => b[1].length - a[1].length);
+  }, [pages, website.id, website.pageScope]);
+
+  /* ---------- tester ---------- */
+  const [testUrl, setTestUrl] = useState('');
+  const test = useMemo(() => {
+    const t = testUrl.trim();
+    if (!t) return null;
+    const p = pathKey(t);
+    const s = inScope(website.id, t);
+    const k = classifyPage(website.id, p, /^https?:/i.test(t) ? t : '');
+    const smf = sitemapOf(website.id, p);
+    const by = (level: 'main' | 'sub') => urlRules.filter(r => r.isActive !== false && (r.level || 'sub') === level).sort((a, b) => (a.urls?.length ? -1 : 0) - (b.urls?.length ? -1 : 0) || a.priority - b.priority).find(r => (level === 'main' || !r.parent || r.parent === k.main) && ruleMatchesPage(r, p, t, smf));
+    return { p, s, k, smf, mainRule: by('main'), subRule: by('sub') };
+  }, [testUrl, website.id, rules]);
+
+  const condText = (c: RuleCondition) => `${c.mode === 'exclude' ? 'NOT ' : ''}${c.field === 'sitemap' ? 'sitemap file' : 'URL'} ${MATCH_LABELS[c.matchType]} "${c.pattern}"`;
+  const ruleRow = (r: CategoryRule) => (
+    <li key={r.id} className={`flex items-start gap-2 px-3 py-2 ${r.isActive === false ? 'opacity-50' : ''}`}>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="font-semibold text-slate-900 text-xs">{r.name}</span>
+          {r.urls?.length ? <span className="inline-flex whitespace-nowrap shrink-0 text-[11px] px-1.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-semibold">{r.urls.length} picked by hand</span> : null}
+          {r.level === 'sub' && r.parent ? <span className="inline-flex whitespace-nowrap shrink-0 text-[11px] px-1.5 rounded bg-slate-100 text-slate-600">only in {r.parent}</span> : null}
+          {r.isActive === false && <span className="inline-flex whitespace-nowrap shrink-0 text-[11px] px-1.5 rounded bg-slate-100 text-slate-600">off</span>}
+        </div>
+        <div className="text-[11px] text-slate-500 font-mono break-words">
+          {ruleConditions(r).length ? ruleConditions(r).filter(c => c.mode !== 'exclude').map(condText).join(r.matchAll ? ' AND ' : ' OR ') : ''}
+          {ruleConditions(r).some(c => c.mode === 'exclude') && <span className="text-rose-700"> {ruleConditions(r).filter(c => c.mode === 'exclude').map(condText).join(', ')}</span>}
+        </div>
+      </div>
+      {canEdit && (
+        <div className="flex items-center gap-1 shrink-0">
+          <button type="button" onClick={() => toggle(r)} className="p-1 rounded text-slate-500 hover:bg-slate-100" title={r.isActive === false ? 'Turn on' : 'Turn off'} aria-label={r.isActive === false ? `Turn on ${r.name}` : `Turn off ${r.name}`}>{r.isActive === false ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}</button>
+          <button type="button" onClick={() => openEdit(r)} className="p-1 rounded text-blue-700 hover:bg-blue-50" aria-label={`Edit ${r.name}`}><Edit2 className="w-3.5 h-3.5" /></button>
+          <button type="button" onClick={() => del(r)} className="p-1 rounded text-rose-700 hover:bg-rose-50" aria-label={`Delete ${r.name}`}><Trash2 className="w-3.5 h-3.5" /></button>
+        </div>
+      )}
+    </li>
+  );
+  const group = (title: string, value: string, list: CategoryRule[], note?: string, onAdd?: () => void) => (
+    <div key={value} className="border border-slate-200 rounded-xl overflow-hidden bg-white" data-testid={`cat-${value}`}>
+      <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center gap-2 flex-wrap">
+        <span className="font-bold text-slate-900 text-[13px]">{title}</span>
+        <span className="inline-flex whitespace-nowrap shrink-0 text-[11px] px-1.5 rounded bg-blue-50 border border-blue-200 text-blue-800 font-semibold">{fmt(counts.get(value) || 0)} pages</span>
+        {note && <span className="text-[11px] text-slate-500">{note}</span>}
+        {canEdit && onAdd && <button type="button" onClick={onAdd} className="ml-auto text-[12px] font-semibold text-blue-700 hover:underline inline-flex items-center gap-1"><Plus className="w-3 h-3" />Rule</button>}
+      </div>
+      {list.length ? <ul className="divide-y divide-slate-100">{list.map(ruleRow)}</ul> : <div className="px-3 py-2 text-[12px] text-slate-500">No rules.</div>}
+    </div>
+  );
+
+  const sortRules = (l: CategoryRule[]) => [...l].sort((a, b) => a.priority - b.priority);
+  const mainList = opts.mains;
+  const subNames: string[] = Array.from(new Set<string>(urlRules.filter(r => (r.level || 'sub') === 'sub').map(r => r.category)));
+  const inpCls = 'px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:border-blue-500';
 
   return (
-    <div className="space-y-6">
-      
-      {/* Top Header Card */}
-      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-        <div className="space-y-1 w-full">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-indigo-50 border border-indigo-200 rounded-xl text-indigo-600">
-              <Tag className="w-5 h-5" />
-            </div>
-            <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2.5">
-              Category & Classification Rules
-              <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
-                {rules.length} Active Rules
-              </span>
-            </h1>
-          </div>
-          <p className="text-xs text-slate-500 max-w-3xl">
-            Classify pages and search queries into categories & sub-categories using multi-rule expressions with priority-based sequence execution.
-          </p>
+    <div className="space-y-5">
+      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+        <div className="flex items-center gap-2.5">
+          <div className="p-2 bg-blue-50 border border-blue-200 rounded-xl text-blue-700"><Layers className="w-5 h-5" /></div>
+          <h1 className="text-xl font-bold text-slate-900 tracking-tight">Page Scope & Categories</h1>
         </div>
-
-        {canEdit ? (
-        <div className="flex items-center gap-2.5 flex-wrap pt-2 border-t border-slate-100">
-          <button
-            onClick={handleReclassifyAll}
-            disabled={isReclassifying}
-            className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 transition flex items-center gap-1.5 shadow-xs"
-            title="Re-run all rules against all project URLs and keywords"
-          >
-            <RotateCcw className={`w-3.5 h-3.5 text-blue-600 ${isReclassifying ? 'animate-spin' : ''}`} />
-            {isReclassifying ? 'Evaluating Rules...' : 'Re-classify Data'}
-          </button>
-
-          <button
-            onClick={() => handleOpenAddForCategory('Blog')}
-            className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 border border-blue-600 shadow-xs transition flex items-center gap-1.5"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Add New Rule
-          </button>
+        <div className="text-xs text-slate-600 max-w-4xl space-y-1" data-testid="cat-howto">
+          <p><strong>How it works.</strong> 1. <strong>Scope</strong> decides which URLs are analysed: the sitemap URLs (or every URL with data), without checkout, thank-you and donation pages, archives, PDFs and your own exclude patterns. 404 URLs are not in the sitemap, so they drop out too.</p>
+          <p>2. Every page gets a <strong>main category</strong>: Page or Blog (or one you add). Blog is detected from /blog/, /news/ or a post sitemap; main rules and pages you tick by hand override it.</p>
+          <p>3. A page can also get a <strong>sub category</strong> (Service, Location, Product...): the first sub rule that matches. A sub rule can be limited to one main category.</p>
+          <p>Each rule has <strong>include</strong> conditions (any one, or all) and <strong>exclude</strong> conditions that override them. Conditions test the URL or the sitemap file that lists the page. Pages ticked by hand always win.</p>
         </div>
-        ) : (
-          <p className="text-[12px] text-slate-500">View only: your access level cannot change category rules.</p>
-        )}
-
-        {reclassifyToast && (
-          <div role="status" className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 font-medium flex items-center gap-2 animate-in fade-in">
-            <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{reclassifyToast}</span>
-          </div>
-        )}
+        <CapsuleTabs label="Section:" value={tab} onChange={setTab} tabs={[{ id: 'rules', label: 'Categories & rules' }, { id: 'assign', label: 'Pick pages by hand' }, { id: 'scope', label: 'Analysis scope' }]} />
       </div>
 
-      {/* Control Bar: View Toggle, Filters, Search & Expand/Collapse */}
-      <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-        <div className="flex items-center gap-2.5 flex-wrap">
-          {/* View Mode Toggle */}
-          <CapsuleTabs
-            ariaLabel="Rules layout"
-            value={viewMode}
-            onChange={setViewMode}
-            tabs={[
-              { id: 'grouped', label: 'Group by Category', icon: FolderTree },
-              { id: 'priority', label: 'Priority Order Table', icon: ListOrdered }
-            ]}
-          />
+      {toast && <div role="status" className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-800">{toast}</div>}
 
-          {/* Target Type Filter */}
-          <select
-            value={filterType}
-            onChange={e => setFilterType(e.target.value as any)}
-            className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-500"
-          >
-            <option value="all">All Targets (URLs & Keywords)</option>
-            <option value="url">URL Rules Only</option>
-            <option value="keyword">Keyword Rules Only</option>
-            <option value="query">Search Query Rules Only</option>
-          </select>
-
-          {/* Expand / Collapse All Quick Actions (for grouped view) */}
-          {viewMode === 'grouped' && categoryGroups.length > 0 && (
-            <div className="flex items-center gap-1">
-              <button
-                onClick={expandAllCategories}
-                className="px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:text-blue-700 hover:bg-slate-100 rounded-lg transition"
-                title="Expand all categories"
-              >
-                Expand All
-              </button>
-              <span className="text-slate-300">|</span>
-              <button
-                onClick={collapseAllCategories}
-                className="px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:text-blue-700 hover:bg-slate-100 rounded-lg transition"
-                title="Collapse all categories"
-              >
-                Collapse All
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Filter by rule name, category, or pattern..."
-            value={searchFilter}
-            onChange={e => setSearchFilter(e.target.value)}
-            className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3 py-2 text-xs font-medium text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-blue-500 transition"
-          />
-        </div>
-      </div>
-
-      {/* Main Rules Content View */}
-      {viewMode === 'grouped' ? (
-        /* GROUPED BY CATEGORY VIEW */
-        <div className="space-y-4">
-          {categoryGroups.length === 0 ? (
-            <div className="p-12 text-center text-slate-500 bg-white rounded-2xl border border-slate-200 shadow-xs">
-              <Tag className="w-8 h-8 mx-auto text-slate-400 mb-2" />
-              <div className="text-base font-bold text-slate-800">No Category Rules Found</div>
-              <p className="text-xs max-w-sm mx-auto mt-1 mb-4 text-slate-500">
-                Add rules to organize your website URLs and keywords into clear classification buckets.
-              </p>
-              {canEdit && (
-              <button
-                onClick={() => handleOpenAddForCategory('Blog')}
-                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 shadow-xs"
-              >
-                <Plus className="w-4 h-4" /> Add First Rule
-              </button>
-              )}
-            </div>
-          ) : (
-            categoryGroups.map((group, groupIdx) => {
-              const theme = CATEGORY_HEADER_THEMES[groupIdx % CATEGORY_HEADER_THEMES.length];
-              const isCollapsed = !!collapsedCategories[group.category];
-
-              return (
-                <div
-                  key={group.category}
-                  className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs transition-all"
-                >
-                  {/* Category Group Header with Collapsible Toggle and Distinct Dark Multi-Colored Background */}
-                  <div
-                    onClick={() => toggleCategoryCollapse(group.category)}
-                    className={`p-4 ${theme.bg} ${theme.border} border-b flex items-center justify-between flex-wrap gap-3 cursor-pointer select-none transition-colors hover:brightness-110`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={e => {
-                          e.stopPropagation();
-                          toggleCategoryCollapse(group.category);
-                        }}
-                        className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 text-white transition"
-                        title={isCollapsed ? 'Expand category rules' : 'Collapse category rules'}
-                        aria-label={`${isCollapsed ? 'Expand' : 'Collapse'} ${group.category} rules`}
-                        aria-expanded={!isCollapsed}
-                      >
-                        {isCollapsed ? (
-                          <ChevronRight className="w-4 h-4 text-white" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4 text-white" />
-                        )}
-                      </button>
-
-                      <div className={`px-2.5 py-1 rounded-lg ${theme.tagBg} ${theme.tagText} font-bold text-xs`}>
-                        {group.category.includes('>') ? 'Sub-Category' : 'Category'}
-                      </div>
-                      
-                      <div>
-                        <div className={`text-base font-bold ${theme.titleText} flex items-center gap-2`}>
-                          <span>{group.category}</span>
-                          <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-xs px-2.5 py-0.5 rounded-full font-bold uppercase ${theme.badge}`}>
-                            {group.rules.length} {group.rules.length === 1 ? 'Rule' : 'Rules'}
-                          </span>
-                        </div>
-                        <div className={`text-xs ${theme.subtitleText} font-medium`}>
-                          Scope: <span className={`${theme.accent} font-bold`}>{group.targetType.toUpperCase()}</span>
-                          {isCollapsed && <span className="ml-2 text-slate-400 font-normal">(Click to expand)</span>}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Add Rule specifically to THIS category */}
-                    {canEdit && (
-                    <div className="flex items-center gap-2" onClick={e => e.stopPropagation()}>
-                      <button
-                        onClick={() => handleOpenAddForCategory(group.category, group.targetType as any)}
-                        className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-bold transition flex items-center gap-1.5 shadow-xs backdrop-blur-xs"
-                      >
-                        <Plus className="w-4 h-4 text-white" />
-                        <span>Add Rule to {group.category}</span>
-                      </button>
-                    </div>
-                    )}
-                  </div>
-
-                  {/* Rules in this category - Collapsible Body */}
-                  {!isCollapsed && (
-                    <div className="divide-y divide-slate-100 bg-white">
-                      {group.rules.map(rule => {
-                        const matchCount = getRuleMatchCount(rule);
-                        const isRuleActive = rule.isActive !== false;
-
-                        return (
-                          <div
-                            key={rule.id}
-                            className={`p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 transition-colors ${
-                              isRuleActive ? 'hover:bg-slate-50' : 'bg-slate-50/50 opacity-60'
-                            }`}
-                          >
-                            <div className="space-y-1.5 flex-1 min-w-0">
-                              <div className="flex items-center gap-2.5 flex-wrap">
-                                <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-0.5 rounded-lg text-xs font-mono font-bold bg-blue-100 text-blue-900 border border-blue-200">
-                                  Priority #{rule.priority}
-                                </span>
-                                <span className="text-sm font-bold text-slate-900">
-                                  {rule.name}
-                                </span>
-                                <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-0.5 rounded-lg text-xs uppercase font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                                  {formatMatchTypeLabel(rule.matchType)}
-                                </span>
-                              </div>
-
-                              <div className="flex items-center gap-3 text-xs text-slate-600 flex-wrap">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-slate-500 font-medium">Expression:</span>
-                                  <code className="px-2.5 py-1 bg-slate-100 rounded-lg text-blue-900 font-mono text-xs border border-slate-200 font-bold">
-                                    {rule.pattern}
-                                  </code>
-                                </div>
-                                <span>•</span>
-                                <span className="inline-flex items-center whitespace-nowrap shrink-0 text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                                  {matchCount} {rule.targetType === 'url' ? 'URLs' : 'Keywords'} matched
-                                </span>
-                              </div>
-                            </div>
-
-                            {/* Actions */}
-                            {canEdit ? (
-                            <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
-                              {/* Priority Shift */}
-                              <div className="flex items-center border border-slate-300 rounded-lg overflow-hidden bg-white shadow-2xs">
-                                <button
-                                  onClick={() => handlePriorityShift(rule, 'up')}
-                                  className="p-1.5 hover:bg-slate-100 text-slate-600 hover:text-slate-900 transition"
-                                  title="Increase priority (evaluate earlier)"
-                                  aria-label={`Move ${rule.name} up (evaluate earlier)`}
-                                >
-                                  <ArrowUp className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  onClick={() => handlePriorityShift(rule, 'down')}
-                                  className="p-1.5 hover:bg-slate-100 text-slate-600 hover:text-slate-900 transition border-l border-slate-200"
-                                  title="Decrease priority (evaluate later)"
-                                  aria-label={`Move ${rule.name} down (evaluate later)`}
-                                >
-                                  <ArrowDown className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-
-                              {/* Active Toggle */}
-                              <button
-                                onClick={() => handleToggleActive(rule)}
-                                aria-pressed={isRuleActive}
-                                title={isRuleActive ? 'Pause this rule' : 'Activate this rule'}
-                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition border ${
-                                  isRuleActive
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                                    : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200'
-                                }`}
-                              >
-                                {isRuleActive ? 'Active' : 'Paused'}
-                              </button>
-
-                              <button
-                                onClick={() => handleOpenEdit(rule)}
-                                className="p-2 bg-white hover:bg-slate-100 text-slate-700 hover:text-slate-900 border border-slate-300 rounded-lg transition shadow-2xs"
-                                title="Edit rule expression"
-                                aria-label={`Edit rule ${rule.name}`}
-                              >
-                                <Edit2 className="w-3.5 h-3.5" />
-                              </button>
-
-                              <button
-                                onClick={() => handleDeleteRule(rule.id)}
-                                className="p-2 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-700 border border-slate-300 hover:border-rose-200 rounded-lg transition shadow-2xs"
-                                title="Delete rule"
-                                aria-label={`Delete rule ${rule.name}`}
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                            ) : (
-                              <span className={`inline-flex items-center whitespace-nowrap shrink-0 self-start md:self-center px-3 py-1.5 rounded-lg text-xs font-bold border ${isRuleActive ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
-                                {isRuleActive ? 'Active' : 'Paused'}
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          )}
-        </div>
-      ) : (
-        /* PRIORITY ORDER FLAT TABLE */
-        <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200">
-                <tr>
-                  <th className={th + ' w-12 text-center'} title="Rules run in this order; the first match wins">#</th>
-                  <th className={th}>Rule</th>
-                  <th className={th + ' hidden sm:table-cell'}>Category</th>
-                  <th className={th + ' text-right'} title="Pages / queries this rule currently matches">Matches</th>
-                  {canEdit && <th className={th + ' w-32'}><span className="sr-only">Actions</span></th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 bg-white">
-                {[...filteredRules]
-                  .sort((a, b) => a.priority - b.priority)
-                  .map(rule => {
-                    const matchCount = getRuleMatchCount(rule);
-                    const isRuleActive = rule.isActive !== false;
-
-                    return (
-                      <tr
-                        key={rule.id}
-                        className={`hover:bg-slate-50 transition-colors ${
-                          !isRuleActive ? 'opacity-50' : ''
-                        }`}
-                      >
-                        <td className={td + ' text-center font-mono font-bold text-blue-700'}>{rule.priority}</td>
-                        <td className={td + ' max-w-0 w-full'}>
-                          <div className="font-semibold text-slate-900 truncate">{rule.name}</div>
-                          <div className="text-[11px] mt-0.5 truncate">
-                            <span className="sm:hidden px-1.5 mr-1 rounded font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">{rule.category}</span>
-                            <span className="text-slate-500">{(rule.targetType || 'url') === 'url' ? 'URL' : 'Query'} {({ starts_with: 'starts with', contains: 'contains', ends_with: 'ends with', exact: 'equals', glob: 'matches', regex: 'matches regex' } as Record<string, string>)[rule.matchType] || rule.matchType} </span>
-                            <span className="font-mono text-blue-800 font-semibold" title={rule.pattern}>{rule.pattern}</span>
-                          </div>
-                        </td>
-                        <td className={td + ' hidden sm:table-cell whitespace-nowrap'}>
-                          <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded text-[12px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">{rule.category}</span>
-                        </td>
-                        <td className={td + ' text-right font-mono font-bold ' + (matchCount ? 'text-emerald-700' : 'text-slate-400')}>{matchCount}</td>
-                        {canEdit && (
-                        <td className={td + ' text-right'}>
-                          <div className="flex items-center justify-end gap-1">
-                            <button
-                              onClick={() => handlePriorityShift(rule, 'up')}
-                              title="Move up" aria-label="Move up"
-                              className="p-1 text-slate-600 hover:text-slate-900 bg-white border border-slate-300 rounded"
-                            >
-                              <ArrowUp className="w-3 h-3" />
-                            </button>
-                            <button
-                              onClick={() => handlePriorityShift(rule, 'down')}
-                              title="Move down" aria-label="Move down"
-                              className="p-1 text-slate-600 hover:text-slate-900 bg-white border border-slate-300 rounded"
-                            >
-                              <ArrowDown className="w-3 h-3" />
-                            </button>
-                            <button
-                              onClick={() => handleOpenEdit(rule)}
-                              title="Edit rule" aria-label="Edit rule"
-                              className="p-1 text-slate-600 hover:text-slate-900 bg-white border border-slate-300 rounded"
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              onClick={() => handleDeleteRule(rule.id)}
-                              title="Delete rule" aria-label="Delete rule"
-                              className="p-1 text-rose-600 hover:text-rose-800 bg-white border border-slate-300 rounded"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                        )}
-                      </tr>
-                    );
-                  })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* Preset Starters Gallery */}
-      {canEdit && (
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-            <Sparkles className="w-4 h-4 text-amber-600" />
-            Quick-Starter Rule Presets
-          </div>
-          <span className="text-[12px] text-slate-500 font-medium">Click a preset to add it (each can be added once)</span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {presets.map(p => {
-            const added = isPresetAdded(p);
-            return (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => handleApplyPreset(p)}
-              disabled={added}
-              aria-label={added ? `${p.name}: already added` : `Add preset rule: ${p.name}`}
-              className={`w-full text-left p-3.5 border rounded-xl transition group focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                added
-                  ? 'bg-emerald-50/60 border-emerald-200 cursor-default'
-                  : 'bg-slate-50 hover:bg-slate-100 border-slate-200 hover:border-blue-300 cursor-pointer'
-              }`}
-            >
-              <div className="flex items-center justify-between mb-1 gap-2">
-                <span className={`text-xs font-bold transition ${added ? 'text-slate-700' : 'text-slate-900 group-hover:text-blue-700'}`}>
-                  {p.name}
-                </span>
-                {added ? (
-                  <span className="shrink-0 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
-                    <Check className="w-3.5 h-3.5" /> Added
-                  </span>
-                ) : (
-                  <Plus className="w-3.5 h-3.5 shrink-0 text-slate-400 group-hover:text-blue-600 transition" />
-                )}
+      {tab === 'rules' && (
+        <>
+          {!hidePresets ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3" data-testid="presets">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Sparkles className="w-4 h-4 text-amber-500" />
+                <span className="font-bold text-sm text-slate-900">Quick-start rules</span>
+                <span className="text-[12px] text-slate-500">Optional. Add one, then edit or delete it.</span>
+                <button type="button" onClick={togglePresets} className="ml-auto text-[12px] font-semibold text-slate-600 hover:text-slate-900 inline-flex items-center gap-1" data-testid="hide-presets"><X className="w-3.5 h-3.5" />Hide</button>
               </div>
-              <div className="text-[12px] text-slate-500 line-clamp-1">{p.description}</div>
-              <div className="mt-2 flex items-center gap-2">
-                <span className="inline-flex items-center whitespace-nowrap shrink-0 px-1.5 py-0.2 rounded text-[11px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
-                  {p.category}
-                </span>
-                <code className="text-[11px] text-slate-600 font-mono font-semibold">{p.pattern}</code>
-              </div>
-            </button>
-            );
-          })}
-        </div>
-      </div>
-      )}
-
-      {/* Live Match Simulator */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
-        <div className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-          <Eye className="w-4 h-4 text-emerald-600" />
-          Rule Evaluation Simulator
-        </div>
-        <p className="text-xs text-slate-500">
-          Enter any URL path or keyword string to see exactly which rule fires in the priority chain.
-        </p>
-
-        <div className="flex flex-col sm:flex-row gap-2">
-          <input
-            type="text"
-            value={testInput}
-            onChange={e => setTestInput(e.target.value)}
-            placeholder="e.g. /blog/tutorials/scaling-postgres or best task manager"
-            className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-blue-500"
-          />
-          <button
-            onClick={handleRunSimulator}
-            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-xs"
-          >
-            Simulate Match
-          </button>
-        </div>
-
-        {testResult && (
-          <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2 animate-in fade-in">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-600">Resolved Category:</span>
-              <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-0.5 rounded text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                {testResult.category}
-              </span>
-            </div>
-            {testResult.trace.length > 0 && (
-              <div className="text-[12px] font-mono text-slate-600 space-y-0.5 pt-1 border-t border-slate-200">
-                {testResult.trace.map((step, idx) => (
-                  <div key={idx} className={step.includes('[MATCH]') ? 'text-emerald-700 font-bold' : 'text-slate-400'}>
-                    {step}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {PRESETS.map(p => (
+                  <div key={p.id} className="p-3 border border-slate-200 rounded-xl flex flex-col gap-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-semibold text-xs text-slate-900">{p.name}</span>
+                      <span className="inline-flex whitespace-nowrap shrink-0 text-[11px] px-1.5 rounded bg-slate-100 text-slate-600">{p.level === 'main' ? 'main' : 'sub'}</span>
+                    </div>
+                    <p className="text-[12px] text-slate-500 flex-1">{p.description}</p>
+                    {canEdit && <button type="button" disabled={presetAdded(p)} onClick={() => addPreset(p)} className="self-start text-[12px] font-semibold px-2 py-1 rounded-lg bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:bg-emerald-50 disabled:text-emerald-700">{presetAdded(p) ? 'Added' : 'Add'}</button>}
                   </div>
                 ))}
               </div>
+            </div>
+          ) : (
+            <button type="button" onClick={togglePresets} className="text-[12px] font-semibold text-blue-700 hover:underline inline-flex items-center gap-1" data-testid="show-presets"><Sparkles className="w-3.5 h-3.5" />Show quick-start rules</button>
+          )}
+
+          <div className="grid lg:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <div className="flex items-center gap-2"><FolderTree className="w-4 h-4 text-blue-700" /><h2 className="font-bold text-sm text-slate-900">Main categories</h2></div>
+              {mainList.map(m => group(m, 'main:' + m, sortRules(urlRules.filter(r => r.level === 'main' && r.category === m)), m === 'Page' ? 'every page no main rule claims' : m === 'Blog' && scope.autoBlog ? 'plus auto-detected blog URLs' : undefined, () => setEdit({ ...blankRule('main', m) })))}
+              {canEdit && <button type="button" onClick={() => setEdit(blankRule('main', ''))} className="text-[12px] font-semibold text-blue-700 hover:underline inline-flex items-center gap-1"><Plus className="w-3 h-3" />New main category rule</button>}
+            </div>
+            <div className="space-y-2">
+              <div className="flex items-center gap-2"><Layers className="w-4 h-4 text-purple-700" /><h2 className="font-bold text-sm text-slate-900">Sub categories</h2></div>
+              {subNames.length ? subNames.map(n => group(n, 'sub:' + n, sortRules(urlRules.filter(r => (r.level || 'sub') === 'sub' && r.category === n)), undefined, () => setEdit({ ...blankRule('sub', n) }))) : <div className="text-[12px] text-slate-500 p-3 border border-dashed border-slate-300 rounded-xl">No sub categories yet. Add a rule (for example Service: URL contains /services/) or pick pages by hand.</div>}
+              {canEdit && <button type="button" onClick={() => setEdit(blankRule('sub', ''))} className="text-[12px] font-semibold text-blue-700 hover:underline inline-flex items-center gap-1" data-testid="new-sub-rule"><Plus className="w-3 h-3" />New sub category rule</button>}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <h2 className="font-bold text-sm text-slate-900">Keyword and query categories</h2>
+            {kwRules.length ? <ul className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">{sortRules(kwRules).map(ruleRow)}</ul> : <div className="text-[12px] text-slate-500">No keyword rules.</div>}
+            {canEdit && (
+              <div className="flex gap-3 flex-wrap">
+                <button type="button" onClick={() => setEdit(blankRule('sub', '', 'keyword'))} className="text-[12px] font-semibold text-blue-700 hover:underline inline-flex items-center gap-1"><Plus className="w-3 h-3" />New keyword rule</button>
+                <button type="button" onClick={() => {
+                  let n = 0;
+                  storage.getKeywords(website.id).forEach(k => { const c = resolveKeywordCategory(k.keyword, website.id, k.category || 'General'); if (c !== k.category) { storage.saveKeyword({ ...k, category: c }); n++; } });
+                  onRefresh();
+                  flash(n ? `${n} tracked keyword${n === 1 ? '' : 's'} re-categorised.` : 'Tracked keywords already match the rules.');
+                }} className="text-[12px] font-semibold text-slate-700 hover:underline inline-flex items-center gap-1"><RotateCcw className="w-3 h-3" />Apply to tracked keywords</button>
+              </div>
             )}
           </div>
-        )}
-      </div>
 
-      {/* ADD / EDIT RULE MODAL */}
-      {showAddModal && (
-        <Modal
-          onClose={() => setShowAddModal(false)}
-          labelledBy={ruleModalTitleId}
-          className="bg-white border border-slate-200 rounded-2xl max-w-xl shadow-2xl"
-          bodyClassName="p-4 sm:p-6 space-y-4"
-          closeButtonClassName="top-4 right-4 sm:top-6 sm:right-6"
-        >
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 pr-10">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="shrink-0 p-2 rounded-lg bg-indigo-50 text-indigo-600 border border-indigo-200">
-                  <Tag className="w-4 h-4" />
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
+            <label htmlFor="cat-test" className="font-bold text-sm text-slate-900 block">Test a URL</label>
+            <input id="cat-test" value={testUrl} onChange={e => setTestUrl(e.target.value)} placeholder="/services/seo-audit/ or https://..." className={inpCls + ' w-full font-mono'} />
+            {test && (
+              <div className="text-xs text-slate-700 space-y-0.5" data-testid="cat-test-result">
+                <div>Path: <span className="font-mono">{test.p}</span>{test.smf && <> · sitemap: <span className="font-mono">{test.smf.replace(/^https?:\/\/[^/]+/, '')}</span></>}</div>
+                <div>Scope: {test.s.inScope ? <span className="text-emerald-700 font-semibold">analysed</span> : <span className="text-rose-700 font-semibold">left out ({test.s.reason})</span>}</div>
+                <div>Main category: <strong>{test.k.main}</strong> {test.mainRule ? `(rule "${test.mainRule.name}")` : test.k.main === 'Blog' ? '(auto-detected)' : '(default)'}</div>
+                <div>Sub category: <strong>{test.k.sub || 'none'}</strong> {test.subRule ? `(rule "${test.subRule.name}")` : ''}</div>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {tab === 'assign' && (
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden" data-testid="assign">
+          <div className="p-4 space-y-3 border-b border-slate-100">
+            <p className="text-xs text-slate-600">Tick pages and put them in a category, for example Blog posts whose URL has no /blog/. Hand-picked pages always keep that category; the rules decide for every other page.</p>
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input value={q} onChange={e => setQ(e.target.value)} placeholder="Filter URLs" aria-label="Filter URLs" className={inpCls + ' w-full pl-8'} />
+              </div>
+              <select value={catFilter} onChange={e => setCatFilter(e.target.value)} aria-label="Show category" className={inpCls}>
+                <option value="all">All categories</option>
+                <optgroup label="Main">{mainList.map(m => <option key={m} value={'main:' + m}>{m}</option>)}</optgroup>
+                <optgroup label="Sub">{subNames.map(n => <option key={n} value={'sub:' + n}>{n}</option>)}<option value="sub:">No sub category</option></optgroup>
+              </select>
+              <label className="text-xs text-slate-700 inline-flex items-center gap-1.5"><input type="checkbox" checked={showOut} onChange={e => setShowOut(e.target.checked)} />Show URLs outside the scope</label>
+            </div>
+            {canEdit && (
+              <div className="flex items-center gap-2 flex-wrap p-2 bg-slate-50 border border-slate-200 rounded-xl">
+                <span className="text-xs font-semibold text-slate-700">{sel.size} selected</span>
+                <select value={target} onChange={e => setTarget(e.target.value)} aria-label="Put in category" className={inpCls}>
+                  <optgroup label="Main category">{mainList.map(m => <option key={m} value={'main:' + m}>{m}</option>)}<option value="new-main">New main category...</option></optgroup>
+                  <optgroup label="Sub category">{subNames.map(n => <option key={n} value={'sub:' + n}>{n}</option>)}<option value="new-sub">New sub category...</option></optgroup>
+                </select>
+                {(target === 'new-main' || target === 'new-sub') && <input value={newCat} onChange={e => setNewCat(e.target.value)} placeholder="Category name" aria-label="New category name" className={inpCls} />}
+                <button type="button" disabled={!sel.size} onClick={assign} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold disabled:opacity-40" data-testid="assign-btn"><Check className="w-3.5 h-3.5 inline mr-1" />Put in category</button>
+                <button type="button" disabled={!sel.size} onClick={unassign} className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-semibold disabled:opacity-40">Remove hand-picked category</button>
+                {sel.size > 0 && <button type="button" onClick={() => setSel(new Set())} className="text-xs text-slate-500 underline">Clear</button>}
+              </div>
+            )}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-800">
+              <thead className="bg-slate-50 border-b border-slate-200">
+                <tr>
+                  <th className={th + ' w-8'}>{canEdit && <input type="checkbox" aria-label="Select all shown" checked={shown.length > 0 && shown.every(p => sel.has(p.path))} onChange={e => { const n = new Set(sel); shown.forEach(p => (e.target.checked ? n.add(p.path) : n.delete(p.path))); setSel(n); }} />}</th>
+                  <th className={th}>URL</th>
+                  <th className={th}>Main</th>
+                  <th className={th}>Sub</th>
+                  <th className={th + ' text-right'}>Sessions</th>
+                  <th className={th + ' text-right'}>Clicks</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {shown.map(p => {
+                  const k = classifyPage(website.id, p.path);
+                  const s = inScope(website.id, p.path);
+                  const hand = manualOf(p.path);
+                  return (
+                    <tr key={p.path} className={sel.has(p.path) ? 'bg-blue-50/60' : ''}>
+                      <td className={td}>{canEdit && <input type="checkbox" aria-label={`Select ${p.path}`} checked={sel.has(p.path)} onChange={e => { const n = new Set(sel); if (e.target.checked) n.add(p.path); else n.delete(p.path); setSel(n); }} />}</td>
+                      <td className={td + ' font-mono break-all'}>{p.path}{!s.inScope && <span className="ml-2 inline-flex whitespace-nowrap shrink-0 font-sans text-[11px] px-1.5 rounded bg-rose-50 border border-rose-200 text-rose-700">{s.reason}</span>}</td>
+                      <td className={td}>{k.main}{hand.some(r => r.level === 'main') && <span className="ml-1 inline-flex whitespace-nowrap shrink-0 text-[11px] text-amber-700">(hand)</span>}</td>
+                      <td className={td}>{k.sub || <span className="text-slate-400">n/a</span>}{hand.some(r => (r.level || 'sub') === 'sub') && <span className="ml-1 inline-flex whitespace-nowrap shrink-0 text-[11px] text-amber-700">(hand)</span>}</td>
+                      <td className={td + ' text-right font-mono'}>{fmt(p.sessions)}</td>
+                      <td className={td + ' text-right font-mono'}>{fmt(p.clicks)}</td>
+                    </tr>
+                  );
+                })}
+                {!shown.length && <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-500">No URLs. Read the sitemap on All Pages or sync Google data first.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          {listed.length > PER && (
+            <div className="p-3 border-t border-slate-100 flex items-center justify-between text-xs">
+              <span>{fmt((page - 1) * PER + 1)} to {fmt(Math.min(page * PER, listed.length))} of {fmt(listed.length)}</span>
+              <div className="flex gap-2">
+                <button type="button" disabled={page === 1} onClick={() => setPage(page - 1)} className="px-2.5 py-1 border border-slate-300 rounded-lg disabled:opacity-40">Previous</button>
+                <button type="button" disabled={page * PER >= listed.length} onClick={() => setPage(page + 1)} className="px-2.5 py-1 border border-slate-300 rounded-lg disabled:opacity-40">Next</button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'scope' && (
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-xs p-5 space-y-4 text-xs" data-testid="scope">
+          <div className="flex items-start gap-2 text-slate-600"><Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" /><span>GA4 numbers are landing-page sessions from your SEO channels, so checkout or donation success pages only count when a visit starts there. These settings leave such URLs out of Declining pages, All Pages, the pipeline and reports.</span></div>
+          <fieldset className="space-y-1.5">
+            <legend className="font-bold text-slate-900 mb-1">Which URLs</legend>
+            <label className="flex items-center gap-2"><input type="radio" name="src" checked={scope.source === 'sitemap'} onChange={() => setScope({ ...scope, source: 'sitemap' })} />Only URLs in the sitemap {info.sitemapUrls ? `(${fmt(info.sitemapUrls)} URLs)` : '(the sitemap has not been read: every URL counts until it is)'}</label>
+            <label className="flex items-center gap-2"><input type="radio" name="src" checked={scope.source === 'all'} onChange={() => setScope({ ...scope, source: 'all' })} />Every URL with GA4 or Search Console data</label>
+          </fieldset>
+          <fieldset className="space-y-1.5">
+            <legend className="font-bold text-slate-900 mb-1">Always leave out</legend>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={scope.conversion} onChange={e => setScope({ ...scope, conversion: e.target.checked })} />Checkout, cart, account, thank-you, order received and donation / payment success pages</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={scope.archives} onChange={e => setScope({ ...scope, archives: e.target.checked })} />Archives: tag, category, author, date and paged lists, feeds, search results</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={scope.files} onChange={e => setScope({ ...scope, files: e.target.checked })} />PDFs, images, documents and other files</label>
+          </fieldset>
+          <div>
+            <label htmlFor="scope-excl" className="font-bold text-slate-900 block mb-1">Also leave out URLs containing (one per line; * wildcard, or /regex/)</label>
+            <textarea id="scope-excl" rows={4} value={exclText} onChange={e => setExclText(e.target.value)} placeholder={'/landing/\n/amp/\n/old-campaign-*'} className={inpCls + ' w-full font-mono'} />
+          </div>
+          <fieldset className="space-y-1.5">
+            <legend className="font-bold text-slate-900 mb-1">Main categories</legend>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={scope.autoBlog} onChange={e => setScope({ ...scope, autoBlog: e.target.checked })} />Detect Blog pages automatically (/blog/, /news/, /articles/ or a post sitemap)</label>
+            <label htmlFor="scope-mains" className="block text-slate-700">Main categories besides Page and Blog (comma separated)</label>
+            <input id="scope-mains" value={mainsText} onChange={e => setMainsText(e.target.value)} placeholder="Product, Landing page" className={inpCls + ' w-full'} />
+          </fieldset>
+          {canEdit && (
+            <div className="flex gap-2">
+              <button type="button" onClick={saveScope} className="px-4 py-2 rounded-xl bg-blue-600 text-white font-bold" data-testid="scope-save">Save scope</button>
+              <button type="button" onClick={() => { setScope({ ...DEFAULT_SCOPE }); setExclText(''); }} className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-semibold">Defaults</button>
+            </div>
+          )}
+          <div className="pt-3 border-t border-slate-100">
+            <div className="font-bold text-slate-900 mb-1 flex items-center gap-1.5"><Filter className="w-3.5 h-3.5" />Left out now (saved settings)</div>
+            {outReasons.length ? (
+              <ul className="space-y-1" data-testid="scope-out">
+                {outReasons.map(([reason, list]) => (
+                  <li key={reason}><strong>{reason}</strong>: {fmt(list.length)} <span className="text-slate-500 font-mono break-all">{list.slice(0, 4).join(', ')}{list.length > 4 ? ', ...' : ''}</span></li>
+                ))}
+              </ul>
+            ) : <p className="text-slate-500">Nothing is left out.</p>}
+          </div>
+        </div>
+      )}
+
+      {edit && (
+        <Modal onClose={() => setEdit(null)} labelledBy={titleId} className="bg-white border border-slate-200 rounded-2xl max-w-2xl shadow-2xl" bodyClassName="p-5 space-y-4">
+          <form onSubmit={saveRule} className="space-y-4 text-xs">
+            <h3 id={titleId} className="text-sm font-bold text-slate-900 flex items-center gap-2 pr-8"><ListChecks className="w-4 h-4 text-blue-700" />{rules.some(r => r.id === edit.id) ? 'Edit rule' : 'New rule'}</h3>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="r-target" className="block font-semibold text-slate-700 mb-1">Classifies</label>
+                <select id="r-target" value={edit.targetType || 'url'} onChange={e => { const v = e.target.value as CategoryRule['targetType']; setEdit({ ...edit, targetType: v, level: v === 'url' ? edit.level || 'sub' : undefined, conditions: (edit.conditions || []).map(c => ({ ...c, field: 'url' })) }); }} className={inpCls + ' w-full'}>
+                  <option value="url">Page URLs</option>
+                  <option value="keyword">Tracked keywords</option>
+                  <option value="query">Search queries</option>
+                </select>
+              </div>
+              {(edit.targetType || 'url') === 'url' && (
+                <div>
+                  <label htmlFor="r-level" className="block font-semibold text-slate-700 mb-1">Level</label>
+                  <select id="r-level" value={edit.level || 'sub'} onChange={e => setEdit({ ...edit, level: e.target.value as 'main' | 'sub' })} className={inpCls + ' w-full'}>
+                    <option value="main">Main category (Page, Blog...)</option>
+                    <option value="sub">Sub category (Service, Location...)</option>
+                  </select>
                 </div>
-                <div className="min-w-0">
-                  <h3 id={ruleModalTitleId} className="text-sm font-bold text-slate-900">
-                    {editingRule ? 'Edit Classification Rule' : 'Create Classification Rule'}
-                  </h3>
-                  <p className="text-[12px] text-slate-500">
-                    Map URLs or keywords into categories and sub-categories.
-                  </p>
+              )}
+              <div>
+                <label htmlFor="r-cat" className="block font-semibold text-slate-700 mb-1">Category</label>
+                <input id="r-cat" list="r-cat-list" value={edit.category} onChange={e => setEdit({ ...edit, category: e.target.value })} placeholder={edit.level === 'main' ? 'Blog' : 'Service'} className={inpCls + ' w-full'} />
+                <datalist id="r-cat-list">{(edit.level === 'main' ? mainList : subNames).map(c => <option key={c} value={c} />)}</datalist>
+              </div>
+              {(edit.targetType || 'url') === 'url' && edit.level === 'sub' && (
+                <div>
+                  <label htmlFor="r-parent" className="block font-semibold text-slate-700 mb-1">Only for pages in main category</label>
+                  <select id="r-parent" value={edit.parent || ''} onChange={e => setEdit({ ...edit, parent: e.target.value })} className={inpCls + ' w-full'}>
+                    <option value="">Any main category</option>
+                    {mainList.map(m => <option key={m} value={m}>{m}</option>)}
+                  </select>
                 </div>
+              )}
+              <div>
+                <label htmlFor="r-name" className="block font-semibold text-slate-700 mb-1">Rule name (optional)</label>
+                <input id="r-name" value={edit.name} onChange={e => setEdit({ ...edit, name: e.target.value })} className={inpCls + ' w-full'} />
+              </div>
+              <div>
+                <label htmlFor="r-prio" className="block font-semibold text-slate-700 mb-1">Order (lower runs first)</label>
+                <input id="r-prio" type="number" value={edit.priority} onChange={e => setEdit({ ...edit, priority: Number(e.target.value) || 0 })} className={inpCls + ' w-full font-mono'} />
               </div>
             </div>
 
-            <form onSubmit={handleSaveRule} className="space-y-4">
-              {/* Category Name & Selector */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Category or Sub-Category Name <span className="text-rose-500">*</span>
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Blog, Blog > Engineering, Pricing, Features..."
-                    value={categoryName}
-                    onChange={e => setCategoryName(e.target.value)}
-                    className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-blue-500"
-                  />
-                  <select
-                    onChange={e => {
-                      if (e.target.value) setCategoryName(e.target.value);
-                    }}
-                    value=""
-                    className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-semibold text-slate-700 focus:outline-none"
-                  >
-                    <option value="">Existing...</option>
-                    {existingCategories.map(c => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-slate-900">Conditions</span>
+                <label className="inline-flex items-center gap-1.5 text-slate-700">Include when
+                  <select value={edit.matchAll ? 'all' : 'any'} onChange={e => setEdit({ ...edit, matchAll: e.target.value === 'all' })} aria-label="Include when" className={inpCls}>
+                    <option value="any">any include condition matches</option>
+                    <option value="all">all include conditions match</option>
                   </select>
-                </div>
-              </div>
-
-              {/* Rule Name */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Rule Name / Label <span className="text-rose-500">*</span>
                 </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Technical tutorials & deep dives"
-                  value={ruleName}
-                  onChange={e => setRuleName(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-blue-500"
-                />
               </div>
-
-              {/* Target Type & Match Operator */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Target Scope
-                  </label>
-                  <select
-                    value={targetType}
-                    onChange={e => setTargetType(e.target.value as any)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-500"
-                  >
-                    <option value="url">URL Path (Pages)</option>
-                    <option value="keyword">Tracked Keyword</option>
-                    <option value="query">Search Console Query</option>
+              {(edit.conditions || []).map((c, i) => (
+                <div key={i} className="flex items-center gap-1.5 flex-wrap" data-testid="cond-row">
+                  <select value={c.mode} onChange={e => setCond(i, { mode: e.target.value as RuleCondition['mode'] })} aria-label="Include or exclude" className={inpCls + (c.mode === 'exclude' ? ' text-rose-700 font-semibold' : ' text-emerald-700 font-semibold')}>
+                    <option value="include">Include</option>
+                    <option value="exclude">Exclude</option>
                   </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Match Expression Type
-                  </label>
-                  <select
-                    value={matchType}
-                    onChange={e => {
-                      setMatchType(e.target.value as any);
-                      setPatternError('');
-                    }}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-500"
-                  >
-                    <option value="starts_with">Starts with prefix (e.g. /blog/)</option>
-                    <option value="contains">Contains text anywhere</option>
-                    <option value="exact">Exact match</option>
-                    <option value="glob">Wildcard Glob (e.g. /blog/*/guide)</option>
-                    <option value="ends_with">Ends with suffix (e.g. .html)</option>
-                    <option value="regex">Regular Expression (RegEx)</option>
-                    <option value="query_param">URL Query Parameter</option>
+                  {(edit.targetType || 'url') === 'url' && (
+                    <select value={c.field} onChange={e => setCond(i, { field: e.target.value as RuleCondition['field'] })} aria-label="Field" className={inpCls}>
+                      <option value="url">URL</option>
+                      <option value="sitemap">Sitemap file</option>
+                    </select>
+                  )}
+                  <select value={c.matchType} onChange={e => setCond(i, { matchType: e.target.value as MatchType })} aria-label="Match type" className={inpCls}>
+                    {(Object.keys(MATCH_LABELS) as MatchType[]).map(m => <option key={m} value={m}>{MATCH_LABELS[m]}</option>)}
                   </select>
+                  <input value={c.pattern} onChange={e => setCond(i, { pattern: e.target.value })} aria-label="Pattern" placeholder={c.field === 'sitemap' ? 'post-sitemap' : '/services/'} className={inpCls + ' flex-1 min-w-[140px] font-mono'} />
+                  <button type="button" onClick={() => setEdit({ ...edit, conditions: (edit.conditions || []).filter((_, j) => j !== i) })} className="p-1 text-slate-500 hover:text-rose-700" aria-label="Remove condition"><X className="w-3.5 h-3.5" /></button>
                 </div>
+              ))}
+              <div className="flex gap-3">
+                <button type="button" onClick={() => setEdit({ ...edit, conditions: [...(edit.conditions || []), inc('')] })} className="text-[12px] font-semibold text-emerald-700 hover:underline">+ Include condition</button>
+                <button type="button" onClick={() => setEdit({ ...edit, conditions: [...(edit.conditions || []), exc('')] })} className="text-[12px] font-semibold text-rose-700 hover:underline" data-testid="add-exclude">+ Exclude condition</button>
               </div>
+              {edit.urls?.length ? <p className="text-[12px] text-amber-800">Also {edit.urls.length} page{edit.urls.length === 1 ? '' : 's'} picked by hand (change them in "Pick pages by hand").</p> : null}
+            </div>
 
-              {/* Expression / Pattern */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Pattern / Expression Value <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder={
-                    matchType === 'starts_with' ? '/blog/' :
-                    matchType === 'glob' ? '/blog/tutorials/*' :
-                    matchType === 'exact' ? '/pricing' :
-                    matchType === 'regex' ? '^/(blog|articles)/.*' :
-                    matchType === 'query_param' ? 'utm_medium=blog' :
-                    'pricing'
-                  }
-                  value={pattern}
-                  onChange={e => {
-                    setPattern(e.target.value);
-                    setPatternError('');
-                  }}
-                  onBlur={() => matchType === 'regex' && pattern.trim() && setPatternError(regexError(pattern))}
-                  aria-invalid={!!patternError}
-                  aria-describedby={patternError ? `${ruleModalTitleId}-pattern-error` : undefined}
-                  className={`w-full bg-slate-50 border rounded-xl px-3.5 py-2 text-xs font-mono text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white ${
-                    patternError ? 'border-rose-400 focus:border-rose-500' : 'border-slate-300 focus:border-blue-500'
-                  }`}
-                />
-                {patternError && (
-                  <p id={`${ruleModalTitleId}-pattern-error`} role="alert" className="mt-1 text-[12px] font-semibold text-rose-700">
-                    {patternError}
-                  </p>
-                )}
+            {(preview || kwPreview) && (
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl" data-testid="rule-preview">
+                <div className="font-semibold text-slate-800">Matches {fmt((preview || kwPreview)!.count)} {preview ? 'known pages' : 'tracked keywords'}</div>
+                {(preview || kwPreview)!.sample.length > 0 && <div className="text-[11px] font-mono text-slate-600 break-all">{(preview || kwPreview)!.sample.join(', ')}</div>}
               </div>
-
-              {/* Priority & Status */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Evaluation Priority (Lower = Evaluated First)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="1000"
-                    value={priority}
-                    onChange={e => setPriority(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-
-                <div className="flex items-center gap-2 pt-6">
-                  <input
-                    type="checkbox"
-                    id="ruleActiveCheck"
-                    checked={isActive}
-                    onChange={e => setIsActive(e.target.checked)}
-                    className="rounded border-slate-300 text-blue-600 focus:ring-0"
-                  />
-                  <label htmlFor="ruleActiveCheck" className="text-xs font-semibold text-slate-700 cursor-pointer">
-                    Enable this rule immediately
-                  </label>
-                </div>
-              </div>
-
-              {/* Footer Buttons */}
-              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-xl transition shadow-xs"
-                >
-                  {editingRule ? 'Save Changes' : 'Create Rule'}
-                </button>
-              </div>
-            </form>
+            )}
+            <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={edit.isActive !== false} onChange={e => setEdit({ ...edit, isActive: e.target.checked })} />Rule is on</label>
+            {formErr && <div role="alert" className="p-2 bg-rose-50 border border-rose-200 rounded-lg text-rose-800 font-semibold">{formErr}</div>}
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setEdit(null)} className="px-4 py-2 bg-slate-100 rounded-xl font-semibold text-slate-700">Cancel</button>
+              <button type="submit" className="px-4 py-2 bg-blue-600 text-white rounded-xl font-bold" data-testid="rule-save">Save rule</button>
+            </div>
+          </form>
         </Modal>
       )}
-
     </div>
   );
 };

@@ -29,6 +29,7 @@ import {
 import { storage, cleanBranding } from './storage';
 import { logActivity } from './activityLog';
 import { computeDecliningPages, resolvePageCategory } from './decliningPagesEngine';
+import { inScope, pathKey } from './pageClassify';
 import { computeOptimizationPipeline } from './optimizationPipelineEngine';
 import { aiService } from './aiService';
 import { hasBusiness } from './businessAi';
@@ -749,7 +750,11 @@ export async function generateReportSnapshot(
   /* ---------- Top pages ---------- */
   type PageAcc = ReportPageRow & { posW: number; impW: number; pPosW: number; pImpW: number; fallbackCat: string };
   const pages = new Map<string, PageAcc>();
-  const page = (path: string, cat = 'General') => {
+  const outOfScope: PageAcc = { path: '', category: '', sessions: 0, prevSessions: 0, clicks: 0, prevClicks: 0, impressions: 0, position: 0, prevPosition: 0, posW: 0, impW: 0, pPosW: 0, pImpW: 0, fallbackCat: '' };
+  const page = (raw: string, cat = 'General') => {
+    // One row per page (no trailing-slash or query variants); checkout, archive, file and non-sitemap URLs are left out.
+    const path = pathKey(raw);
+    if (!inScope(siteId, raw).inScope) return outOfScope;
     let p = pages.get(path);
     if (!p) {
       p = { path, category: '', sessions: 0, prevSessions: 0, clicks: 0, prevClicks: 0, impressions: 0, position: 0, prevPosition: 0, posW: 0, impW: 0, pPosW: 0, pImpW: 0, fallbackCat: cat };
@@ -933,7 +938,7 @@ export async function generateReportSnapshot(
     .slice(0, 15);
 
   /* ---------- Declining pages (this month vs previous) ---------- */
-  const declining: ReportDecliningRow[] = hasGa
+  const declining: ReportDecliningRow[] = hasGa || hasGsc
     ? computeDecliningPages(siteId, {
         period: 'custom',
         customStartDate: from,

@@ -1,3 +1,5 @@
+import { rangeLabel, resolvePeriod, useCompare } from '../services/comparePeriod';
+import { PeriodBar } from './ui/PeriodBar';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   Bot,
@@ -45,11 +47,6 @@ interface AiVisibilityViewProps {
   onNavigateToConnections: () => void;
 }
 
-const PERIODS: { days: number; label: string }[] = [
-  { days: 7, label: '7 days' },
-  { days: 28, label: '28 days' },
-  { days: 90, label: '3 months' }
-];
 
 const KEY_HEADER: Record<GscAiDimension, string> = {
   date: 'Date',
@@ -377,7 +374,6 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
   const canSync = can('sync');
   const canConnect = can('connections');
   const [rev, setRev] = useState(0);
-  const [days, setDays] = useState(28);
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState<{ ok: boolean; text: string; errors: string[] } | null>(null);
   const [importError, setImportError] = useState('');
@@ -398,6 +394,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
   const hasGsc = !!gsc?.siteUrl && gsc.status !== 'disconnected';
   const connected = hasGa || hasGsc;
 
+  const { cmp, setCmp } = useCompare('');
   const hasSynced = !!(
     extras &&
     (extras.syncedAt || extras.aiReferrals || extras.searchTypes || extras.branded || extras.aiReferralsError || extras.searchTypesError || extras.brandedError)
@@ -414,10 +411,11 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
     if (!dates.length && extras?.aiOverview?.dimension === 'date') extras.aiOverview.rows.forEach(r => /^\d{4}-\d{2}-\d{2}$/.test(r.key) && dates.push(r.key));
     let end = dates.length ? dataEndDate(dates) : extras?.endDate || dataEndDate([]);
     if (end > today()) end = today();
-    const [from, to, pFrom, pTo] = rollingWindow(days, end);
+    const per = resolvePeriod(cmp, end);
+    const [from, to, pFrom, pTo] = [per.from, per.to, per.prevFrom, per.prevTo];
     const earliest = dates.length ? dates.reduce((m, d) => (d < m ? d : m), dates[0]) : extras?.startDate || '';
     return { from, to, pFrom, pTo, prevPartial: !!earliest && earliest > pFrom };
-  }, [extras, days]);
+  }, [extras, cmp]);
 
   const runSync = async () => {
     setSyncing(true);
@@ -599,7 +597,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
             </div>
           )}
         </div>
-        <Capsules label="Period" options={PERIODS.map(p => ({ id: p.days, label: p.label }))} value={days} onChange={setDays} />
+        <PeriodBar cmp={cmp} setCmp={setCmp} period={resolvePeriod(cmp, win.to)} id="ai-compare" />
         {!connected && (
           <Note tone="warn">
             Google isn&rsquo;t connected for this website yet, so AI assistant visits and Search Console data can&rsquo;t be fetched.{' '}
@@ -774,7 +772,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Kpi
-                label={aiView.scope === 'period' ? `Clicks · ${PERIODS.find(p => p.days === days)?.label}` : 'Clicks · whole import'}
+                label={aiView.scope === 'period' ? `Clicks · ${rangeLabel(win.from, win.to)}` : 'Clicks · whole import'}
                 value={fmt(aiView.cur.clicks)}
                 pill={aiView.prev ? <DeltaPill pct={pctChange(aiView.cur.clicks, aiView.prev.clicks)} /> : undefined}
                 sub={aiView.prev ? `${fmt(aiView.prev.clicks)} in the previous period` : undefined}
