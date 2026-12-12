@@ -607,6 +607,56 @@ function ga4_report_url(string $propertyId): string
  * Drop tracking parameters (utm_*, click ids) and the fragment, so /page/?utm_source=chatgpt.com counts as /page/.
  * Other query parameters are kept: they can be real, different pages.
  */
+/**
+ * Search Console clicks per page and day (no query dimension, so anonymised queries are counted): the numbers the
+ * Pages report shows. Rows: [date, path, clicks, impressions, position]; the path has no host, query or hash and no
+ * trailing slash (except "/"), and variants of one path are added up. Returns ['rows' => ...] or ['error' => ...].
+ */
+function gsc_page_daily(string $site, string $start, string $end): array
+{
+    $acc = [];
+    for ($startRow = 0; $startRow < 200000; $startRow += 25000) {
+        [$status, $json] = gsc_query($site, ['startDate' => $start, 'endDate' => $end, 'dimensions' => ['date', 'page'], 'type' => 'web', 'dataState' => 'all', 'rowLimit' => 25000, 'startRow' => $startRow]);
+        if ($status !== 200) {
+            if ($startRow === 0) {
+                return ['error' => google_error($status, $json, 'Google Search Console API')];
+            }
+            break;
+        }
+        foreach (($json['rows'] ?? []) as $r) {
+            $path = page_path_key((string) $r['keys'][1]);
+            $k = $r['keys'][0] . "\0" . $path;
+            $imp = (int) $r['impressions'];
+            $pos = (float) ($r['position'] ?? 0);
+            if (!isset($acc[$k])) {
+                $acc[$k] = [$r['keys'][0], $path, 0, 0, 0.0];
+            }
+            $acc[$k][2] += (int) $r['clicks'];
+            $acc[$k][3] += $imp;
+            $acc[$k][4] += $pos * max(1, $imp);
+        }
+        if (count($json['rows'] ?? []) < 25000) {
+            break;
+        }
+    }
+    $rows = [];
+    foreach ($acc as $a) {
+        $rows[] = [$a[0], $a[1], $a[2], $a[3], $a[4] > 0 ? round($a[4] / max(1, $a[3]), 1) : null];
+    }
+    return ['rows' => $rows];
+}
+
+/** "/path" of a URL: no host, query or hash, decoded, without a trailing slash (except "/"). */
+function page_path_key(string $url): string
+{
+    $p = preg_match('#^https?://[^/?\#]+([^?\#]*)#i', $url, $m) ? $m[1] : preg_replace('/[?#].*$/s', '', $url);
+    $p = rawurldecode((string) $p);
+    if ($p === '' || $p[0] !== '/') {
+        $p = '/' . $p;
+    }
+    return strlen($p) > 1 ? (rtrim($p, '/') ?: '/') : $p;
+}
+
 function strip_tracking_params(string $url): string
 {
     $url = preg_replace('/#.*$/s', '', $url);
@@ -913,6 +963,7 @@ function google_extras_data(array $b): array
             }
             $out['webDaily'] = ['rows' => $list];
         }
+        $out['pageDaily'] = gsc_page_daily($site, $start, $end);
         $out['searchTypes'] = [];
         $typeErrors = [];
         foreach ($types as $t) {

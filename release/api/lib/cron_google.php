@@ -718,6 +718,21 @@ function cron_extras_store(array $site, array $data): array
                 $patch['webDailyError'] = CG_UNDEF;
             }
         }
+        if (cg_truthy($siteUrl) && cg_truthy($data['pageDaily'] ?? null)) {
+            $pd = $data['pageDaily'];
+            if (cg_truthy($pd['error'] ?? null)) {
+                $patch['pageDailyError'] = cg_or($pd['error']['message'] ?? null, 'Search Console request failed.');
+                $errors[] = 'Clicks per page (Search Console): ' . cg_str($patch['pageDailyError']);
+            } else {
+                $rows = [];
+                foreach ((array) ($pd['rows'] ?? []) as $r) {
+                    $r = array_values((array) $r);
+                    $rows[] = [cg_str($r[0] ?? null), cg_str($r[1] ?? null), cg_number_or_zero($r[2] ?? null), cg_number_or_zero($r[3] ?? null), isset($r[4]) && is_numeric($r[4]) ? (float) $r[4] : null];
+                }
+                $patch['pageDaily'] = ['from' => $from, 'to' => $to, 'rows' => $rows];
+                $patch['pageDailyError'] = CG_UNDEF;
+            }
+        }
         if (cg_truthy($propertyId) && cg_truthy($data['channelDaily'] ?? null)) {
             $cd = $data['channelDaily'];
             if (cg_truthy($cd['error'] ?? null)) {
