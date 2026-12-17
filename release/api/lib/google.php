@@ -646,6 +646,87 @@ function gsc_page_daily(string $site, string $start, string $end): array
     return ['rows' => $rows];
 }
 
+/**
+ * Search Console RE2 pattern for every URL of one page: any host of the property, the path with or without a
+ * trailing slash, percent-encoded or not, with any query string or fragment.
+ */
+function gsc_page_regex(string $path): string
+{
+    $q = fn(string $s) => preg_replace('/[^A-Za-z0-9_\/%~ \x80-\xff]/', '\\\\$0', $s);
+    if ($path === '/') {
+        return '^https?://[^/]+/?([?#].*)?$';
+    }
+    $alts = [$q($path)];
+    $enc = implode('/', array_map('rawurlencode', explode('/', $path)));
+    if ($enc !== $path) {
+        $alts[] = $q($enc);
+    }
+    return '^https?://[^/]+(' . implode('|', $alts) . ')/?([?#].*)?$';
+}
+
+/**
+ * One page's Search Console numbers for two periods, read live: page totals (every query, anonymised ones
+ * included) and the per-query rows Google reports for the page. The difference between the two is what
+ * Google leaves out of query rows (anonymised and very rare queries).
+ * Returns ['cur' => side, 'prev' => side]; side: clicks, impressions, position, queries [[query, clicks, impressions, position]], truncated.
+ */
+function google_page_queries_data(array $b): array
+{
+    $site = trim((string) (is_string($b['siteUrl'] ?? null) ? $b['siteUrl'] : ''));
+    $page = trim((string) (is_string($b['page'] ?? null) ? $b['page'] : ''));
+    if ($site === '' || strlen($site) > 300) {
+        return ['__error' => [422, 'MISSING_SOURCE', 'Choose a Search Console property for this website first.']];
+    }
+    if ($page === '' || strlen($page) > 2000) {
+        return ['__error' => [422, 'BAD_REQUEST', 'page is required.']];
+    }
+    $win = [];
+    foreach (['cur', 'prev'] as $k) {
+        $w = $b[$k] ?? null;
+        if (!is_array($w) || count($w) !== 2 || !is_string($w[0] ?? null) || !is_string($w[1] ?? null) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $w[0]) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $w[1]) || $w[0] > $w[1]) {
+            return ['__error' => [422, 'BAD_REQUEST', "{$k} must be [from, to] dates (YYYY-MM-DD)."]];
+        }
+        $win[$k] = $w;
+    }
+    try {
+        google_access_token();
+    } catch (Throwable $e) {
+        return ['error' => ['message' => $e->getMessage()]];
+    }
+    $url = gsc_query_url($site);
+    $filter = [['filters' => [['dimension' => 'page', 'operator' => 'includingRegex', 'expression' => gsc_page_regex(page_path_key($page))]]]];
+    $reqs = [];
+    foreach ($win as $k => [$from, $to]) {
+        $base = ['startDate' => $from, 'endDate' => $to, 'type' => 'web', 'dataState' => 'all', 'dimensionFilterGroups' => $filter];
+        $reqs[$k . ':t'] = ['POST', $url, $base + ['dimensions' => ['page'], 'rowLimit' => 1000], 120];
+        $reqs[$k . ':q'] = ['POST', $url, $base + ['dimensions' => ['query'], 'rowLimit' => 25000], 120];
+    }
+    $res = google_api_multi($reqs);
+    $out = [];
+    foreach (array_keys($win) as $k) {
+        foreach (['t', 'q'] as $part) {
+            [$status, $json] = $res["{$k}:{$part}"] ?? [0, null];
+            if ($status !== 200) {
+                return ['error' => google_error((int) $status, $json, 'Google Search Console API')];
+            }
+        }
+        $c = 0;
+        $i = 0;
+        $pw = 0.0;
+        foreach (($res["{$k}:t"][1]['rows'] ?? []) as $r) {
+            $c += (int) $r['clicks'];
+            $i += (int) $r['impressions'];
+            $pw += (float) ($r['position'] ?? 0) * max(1, (int) $r['impressions']);
+        }
+        $qs = [];
+        foreach (($res["{$k}:q"][1]['rows'] ?? []) as $r) {
+            $qs[] = [(string) $r['keys'][0], (int) $r['clicks'], (int) $r['impressions'], round((float) ($r['position'] ?? 0), 1)];
+        }
+        $out[$k] = ['clicks' => $c, 'impressions' => $i, 'position' => $i > 0 ? round($pw / $i, 1) : null, 'queries' => $qs, 'truncated' => count($qs) >= 25000];
+    }
+    return $out;
+}
+
 /** "/path" of a URL: no host, query or hash, decoded, without a trailing slash (except "/"). */
 function page_path_key(string $url): string
 {

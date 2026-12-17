@@ -613,6 +613,13 @@ switch ($r0) {
         if ($r1 === 'extras' && $method === 'POST') {
             google_extras(body());
         }
+        if ($r1 === 'page-queries' && $method === 'POST') {
+            $out = google_page_queries_data(body());
+            if (isset($out['__error'])) {
+                json_error(...$out['__error']);
+            }
+            json_out($out);
+        }
         break;
 
     /* ---------------------------- Scheduler ---------------------------- */
@@ -916,10 +923,10 @@ function oauth_callback_project(array $cfg, string $state, array $pending): void
  */
 function google_check_scope(array $me, string $r1, string $method, string $siteCtx): void
 {
-    if ($method === 'POST' && ($r1 === 'fetch' || $r1 === 'extras')) {
+    if ($method === 'POST' && in_array($r1, ['fetch', 'extras', 'page-queries'], true)) {
         throttle('gfetch:' . ($me['id'] ?? ''), 900, 3600);
     }
-    if (user_scope($me) === null || !in_array($r1, ['properties', 'test', 'fetch', 'extras'], true)) {
+    if (user_scope($me) === null || !in_array($r1, ['properties', 'test', 'fetch', 'extras', 'page-queries'], true)) {
         return;
     }
     if ($siteCtx === '') {
