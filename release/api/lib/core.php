@@ -97,6 +97,7 @@ function json_send(string $json, int $status = 200): void
         && preg_match('/(^|[\s,])gzip($|[\s,;])/i', (string) ($_SERVER['HTTP_ACCEPT_ENCODING'] ?? ''))) {
         $gz = gzencode($json, 5);
         if ($gz !== false) {
+            header('X-Sitelift-Size: ' . strlen($json));
             header('Content-Encoding: gzip');
             header('Vary: Accept-Encoding');
             header('Content-Length: ' . strlen($gz));
@@ -127,6 +128,11 @@ function json_send_gzip(string $gz, bool $isFile = false): void
     header('Content-Encoding: gzip');
     header('Vary: Accept-Encoding');
     header('Content-Length: ' . ($isFile ? (int) filesize($gz) : strlen($gz)));
+    // Unpacked size (gzip trailer), so the app can show download progress.
+    $tail = $isFile ? (string) @file_get_contents($gz, false, null, max(0, (int) filesize($gz) - 4), 4) : substr($gz, -4);
+    if (strlen($tail) === 4) {
+        header('X-Sitelift-Size: ' . unpack('V', $tail)[1]);
+    }
     if ($isFile) {
         readfile($gz);
     } else {
