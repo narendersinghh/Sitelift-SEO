@@ -335,7 +335,7 @@ function cron_run(array $opts): array
         'deferred' => 0,
         'records' => 0,
         'didWork' => false,
-        'gsc' => null,
+        'gsc' => [], // Search Console rows per project, read once per run
     ];
     $status = cron_status_update(function (array $s) use ($trigger, $startMs) {
         $s['lastStartedAt'] = cron_iso($startMs);
@@ -839,10 +839,10 @@ function cron_check_keyword_ranks(array $site, array $keywords, array &$ctx): ar
 
     // Built-in engine (always on): Search Console estimates for every keyword when no live provider is set up,
     // and as the fallback when the live provider fails or a keyword ranks deeper than the live results.
-    if ($ctx['gsc'] === null) {
-        $ctx['gsc'] = (array) (state_read('sitelift_gsc_metrics') ?? []);
+    if (!isset($ctx['gsc'][$id])) {
+        $ctx['gsc'][$id] = array_values(array_filter((array) (state_read_site('sitelift_gsc_metrics', $id) ?? []), fn($r) => is_array($r) && ($r['websiteId'] ?? null) === $id));
     }
-    $rows = array_values(array_filter($ctx['gsc'], fn($r) => is_array($r) && ($r['websiteId'] ?? null) === $id));
+    $rows = $ctx['gsc'][$id];
     $siteEnd = '';
     foreach ($rows as $r) {
         $d = (string) ($r['date'] ?? '');
@@ -850,7 +850,7 @@ function cron_check_keyword_ranks(array $site, array $keywords, array &$ctx): ar
             $siteEnd = $d;
         }
     }
-    $extras = state_read('sitelift_search_extras');
+    $extras = state_read_site('sitelift_search_extras', $id);
     $seg = is_array($extras) && is_array($extras[$id] ?? null) ? ($extras[$id]['rankSegments'] ?? null) : null;
     $estimate = function (array $k) use ($seg, $rows, $siteEnd): ?array {
         if ($siteEnd === '') {
@@ -1023,16 +1023,21 @@ function cron_prune_retention(): int
         $days = (int) ($st[$setting] ?? 0);
         $cut = gmdate('Y-m-d', time() - max(30, $days ?: 365) * 86400);
         $keep = fn($r) => substr((string) ((is_array($r) ? ($r[$field] ?? '') : '') ?: ''), 0, 10) >= $cut;
-        $list = state_read($key);
-        if (!is_array($list) || !array_is_list($list) || count(array_filter($list, $keep)) === count($list)) {
-            continue; // nothing to prune: don't rewrite the file
-        }
-        state_update($key, function ($cur) use ($keep, &$removed) {
+        $prune = function ($cur) use ($keep, &$removed) {
             $cur = is_array($cur) && array_is_list($cur) ? $cur : [];
             $kept = array_values(array_filter($cur, $keep));
             $removed += count($cur) - count($kept);
             return $kept;
-        });
+        };
+        // Per-project collections are pruned one project at a time (smaller files, shorter locks).
+        foreach (state_is_site_key($key) ? state_site_list($key) : [null] as $site) {
+            $list = $site === null ? state_read($key) : state_read_site($key, $site);
+            if (!is_array($list) || !array_is_list($list) || count(array_filter($list, $keep)) === count($list)) {
+                continue; // nothing to prune: don't rewrite the file
+            }
+            unset($list);
+            $site === null ? state_update($key, $prune) : state_update_site($key, $site, $prune);
+        }
     }
     return $removed;
 }

@@ -263,7 +263,7 @@ function cron_google_store(array $site, array $data, int $days = 90, ?string $st
                 ];
             }
             unset($byPage, $pagesIn);
-            state_update('sitelift_submitted_pages', function ($map) use ($sid, $pages) {
+            state_update_site('sitelift_submitted_pages', $sid, function ($map) use ($sid, $pages) {
                 $map = is_array($map) ? $map : [];
                 $map[$sid] = $pages;
                 return $map;
@@ -333,7 +333,7 @@ function cron_google_store(array $site, array $data, int $days = 90, ?string $st
             $count = count($list);
             cg_save_site_rows('sitelift_page_metrics', $wid, $list);
             $result['ga4Rows'] = $count;
-            state_update('sitelift_submitted_pages', function ($map) use ($wid, $sid, $list, $sessionMap) {
+            state_update_site('sitelift_submitted_pages', $sid, function ($map) use ($wid, $sid, $list, $sessionMap) {
                 $map = is_array($map) ? $map : [];
                 $current = cg_submitted_pages($map, $wid, $list);
                 if ($current) {
@@ -405,7 +405,7 @@ function cg_error_with_message(array $err, string $message): array
 /** storage.saveGscQueries / savePageMetrics: replace one website's rows, keep every other website's. */
 function cg_save_site_rows(string $key, $wid, array &$list): void
 {
-    state_update($key, function ($all) use ($wid, &$list) {
+    state_update_site($key, (string) $wid, function ($all) use ($wid, &$list) {
         $out = [];
         foreach (is_array($all) ? $all : [] as $m) {
             if (!is_array($m) || ($m['websiteId'] ?? null) !== $wid) {
@@ -504,7 +504,7 @@ function cg_submitted_pages(array $map, $wid, array $pageMetrics): array
         }
         $urlMap[$url]['sessions'] += cg_float_or_int($m['sessions'] ?? 0);
     }
-    $gscAll = state_read('sitelift_gsc_metrics');
+    $gscAll = state_read_site('sitelift_gsc_metrics', $sid);
     foreach (is_array($gscAll) ? $gscAll : [] as $g) {
         if (!is_array($g) || ($g['websiteId'] ?? null) !== $wid) {
             continue;
@@ -612,7 +612,7 @@ function cron_extras_store(array $site, array $data): array
     $to = $data['endDate'] ?? null;
     $errors = [];
 
-    $next = state_update('sitelift_search_extras', function ($all) use ($sid, $wid, $data, $from, $to, $siteUrl, $propertyId, &$errors) {
+    $next = state_update_site('sitelift_search_extras', $sid, function ($all) use ($sid, $wid, $data, $from, $to, $siteUrl, $propertyId, &$errors) {
         $all = is_array($all) ? $all : [];
         $prev = is_array($all[$sid] ?? null) ? $all[$sid] : null;
         $patch = ['syncedAt' => cg_iso_now()];

@@ -867,7 +867,7 @@ function logs_state_labels(): array
 }
 
 const LOGS_MACHINE_KEYS = ['sitelift_page_metrics', 'sitelift_gsc_metrics', 'sitelift_sync_jobs', 'sitelift_rank_snapshots', 'sitelift_search_extras'];
-const LOGS_SILENT_KEYS = ['sitelift_insights', 'sitelift_version_state', 'sitelift_installer_state', 'sitelift_active_website_id'];
+const LOGS_SILENT_KEYS = ['sitelift_insights', 'sitelift_version_state', 'sitelift_installer_state', 'sitelift_active_website_id', 'sitelift_project_summaries'];
 
 function logs_record_name($item): string
 {
