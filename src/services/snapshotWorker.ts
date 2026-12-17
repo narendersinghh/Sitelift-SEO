@@ -4,9 +4,11 @@
 // page changes meanwhile. Long lists come back as fingerprints only, in load order (the page has their ids).
 import { Snapshot, fingerprint, snapshotOf } from './fingerprint';
 
-self.onmessage = (e: MessageEvent<{ bytes: ArrayBuffer; packedKeys: string[] }>) => {
+self.onmessage = (e: MessageEvent<{ bytes: ArrayBuffer; packedKeys: string[]; key?: string }>) => {
   try {
-    const state = JSON.parse(new TextDecoder().decode(e.data.bytes))?.state || {};
+    const body = JSON.parse(new TextDecoder().decode(e.data.bytes));
+    // the workspace answer is {state:{key:value…}}; one project's part of a collection is {value}
+    const state = e.data.key ? { [e.data.key]: body?.value } : body?.state || {};
     const packedKeys = new Set(e.data.packedKeys || []);
     const out: Record<string, Snapshot | null> = {};
     const packed: Record<string, Float64Array> = {};

@@ -202,7 +202,7 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
   // ---- Data: recomputed only when the stored data changes (never per row or per keystroke) ----
   const gscConn = storage.getGscConnections()[website.id];
   const gaConn = storage.getGaConnections()[website.id];
-  const ga4All = storage.getSeoPageMetrics();
+  const ga4All = storage.getSeoPageMetrics(website.id);
   const ga4Ref = ga4All.length ? ga4All : EMPTY_ROWS; // the stored array keeps its identity until a sync replaces it
   const hidden = storage.getHiddenPagePaths(website.id);
   const hiddenStamp = `${hidden.length}|${hidden[hidden.length - 1] || ''}`;

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   TrendingUp,
   TrendingDown,
@@ -14,7 +14,12 @@ import {
 } from 'lucide-react';
 import { Website, DecliningPageItem } from '../types';
 import { storage } from '../services/storage';
-import { computeDecliningPages, peekDecliningPages } from '../services/decliningPagesEngine';
+import { computeDecliningPages } from '../services/decliningPagesEngine';
+import { recordSummary, refreshSummaries, storedPeriod } from '../services/projectSummaries';
+
+/** A portfolio cell whose project is still being summarized (or could not be). */
+const pending = (failed: boolean) =>
+  failed ? <span className="text-[12px] text-slate-400" title="This project's data could not be loaded">n/a</span> : <span className="text-[12px] text-slate-400" aria-label="Working out" title="Working out this project's numbers">...</span>;
 import { getEffectiveTimezone } from '../data/geoConstants';
 import { fmt, signed, StackCell, th, td } from './ui/metrics';
 import { can } from '../services/permissions';
@@ -58,45 +63,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const latest = [lastData.ga, lastData.gsc].filter(Boolean).sort().pop() || '';
   const { cmp, setCmp, period } = useCompare(latest);
   const dOpts = declineOptions(period);
-  const dKey = JSON.stringify(dOpts);
 
-  // computeDecliningPages is expensive (all GA4 + GSC rows per site), so compute it once per site and
-  // only again when the site list or the stored metrics change. The stored arrays are replaced or grown
-  // on every sync, so their identity + length act as the data revision.
-  const allPageMetricsRef = storage.getPageMetrics();
-  const allGscMetricsRef = storage.getGscMetrics();
-  const declineSiteIds = Array.from(new Set([...(website ? [website.id] : []), ...allWebsites.map(w => w.id)])).join('|');
-  // The open project is worked out now; the other projects (portfolio table) right after the screen is shown,
-  // one per idle slot, so the dashboard appears without waiting for every project. Results are cached.
-  const [declineTick, setDeclineTick] = useState(0);
-  const declineBySite = useMemo(() => {
-    const map: Record<string, ReturnType<typeof computeDecliningPages>['summary'] | undefined> = {};
-    declineSiteIds
-      .split('|')
-      .filter(Boolean)
-      .forEach(id => {
-        map[id] = id === website?.id ? computeDecliningPages(id, dOpts).summary : peekDecliningPages(id, dOpts)?.summary;
-      });
-    return map;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [declineSiteIds, website?.id, declineTick, dKey, allPageMetricsRef, allPageMetricsRef.length, allGscMetricsRef, allGscMetricsRef.length]);
+  // Only the open project's data is in the browser. Other projects show their kept summaries (see
+  // projectSummaries.ts); outdated ones are worked out again in the background, one project at a time.
+  const [versions, setVersions] = useState<Record<string, string> | null>(null);
+  const [sumTick, setSumTick] = useState(0);
+  const recorded = useRef('');
+  const [failed, setFailed] = useState<Record<string, boolean>>({});
   useEffect(() => {
-    const todo = declineSiteIds.split('|').filter(id => id && !declineBySite[id]);
-    if (!todo.length) return;
     let stop = false;
-    const idle = (fn: () => void) => ((window as any).requestIdleCallback ? (window as any).requestIdleCallback(fn, { timeout: 500 }) : setTimeout(fn, 16));
-    const next = () => {
-      if (stop) return;
-      const id = todo.shift();
-      if (!id) return setDeclineTick(t => t + 1);
-      computeDecliningPages(id, dOpts);
-      idle(next);
-    };
-    idle(next);
+    storage.fetchSiteVersions().then(v => !stop && setVersions(v), () => !stop && setVersions({}));
     return () => {
       stop = true;
     };
-  }, [declineBySite, declineSiteIds]);
+  }, []);
+  const otherIds = allWebsites.map(w => w.id).filter(id => id !== website?.id);
+  const periodSig = `${period.from}|${period.to}|${period.prevFrom}|${period.prevTo}`;
+  useEffect(() => {
+    if (!versions) return;
+    const todo = otherIds.filter(id => !storedPeriod(id, period, versions));
+    if (!todo.length) return;
+    return refreshSummaries(todo, period, (id, ok) => {
+      if (!ok) setFailed(f => ({ ...f, [id]: true }));
+      setSumTick(t => t + 1);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [versions, periodSig, otherIds.join('|')]);
 
   if (!website) {
     return (
@@ -131,7 +123,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const gaConn = gaConnections[website.id];
   const gscConn = gscConnections[website.id];
 
-  const declineSummary = declineBySite[website.id] || computeDecliningPages(website.id, dOpts).summary;
+  const declineSummary = computeDecliningPages(website.id, dOpts).summary;
 
   // Totals for the open project over the chosen period (organic sessions only; exact Google totals once synced).
   const gaCur = gaTotals(website.id, period.from, period.to);
@@ -156,14 +148,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const rankGains = keywords.filter(k => k.currentRank && k.previousRank && k.currentRank < k.previousRank);
   const rankDrops = keywords.filter(k => k.currentRank && k.previousRank && k.currentRank > k.previousRank);
 
+  // The open project's numbers, kept so the other users' overview does not have to download this project.
+  const ownNumbers = {
+    sessions: totalSessions,
+    sessionsPrev: gaPrev.has ? gaPrev.sessions : null,
+    clicks: totalClicks,
+    clicksPrev: scPrev.has ? scPrev.clicks : null,
+    declining: declineSummary ? declineSummary.totalDecliningPages : null,
+    loss: declineSummary ? declineSummary.totalTrafficLoss : null
+  };
+  const ownSig = `${website.id}|${periodSig}|${JSON.stringify(ownNumbers)}`;
+  if (recorded.current !== ownSig) {
+    recorded.current = ownSig;
+    const id = website.id;
+    const p = period;
+    setTimeout(() => recordSummary(id, p, ownNumbers), 0); // after this render (saving updates other components)
+  }
+
   // Compute summary metrics across all projects for the portfolio overview
+  void sumTick;
   const allProjectsSummary = allWebsites.map(site => {
     const siteKeywords = storage.getKeywords(site.id);
-    const siteSummary = declineBySite[site.id];
-    const sGa = gaTotals(site.id, period.from, period.to);
-    const sGaPrev = gaTotals(site.id, period.prevFrom, period.prevTo);
-    const sSc = gscTotals(site.id, period.from, period.to);
-    const sScPrev = gscTotals(site.id, period.prevFrom, period.prevTo);
+    const n = site.id === website.id ? ownNumbers : storedPeriod(site.id, period, versions);
+    const unknown = !n && !!failed[site.id];
     const siteTop3 = siteKeywords.filter(k => k.currentRank && k.currentRank <= 3).length;
     const siteTop10 = siteKeywords.filter(k => k.currentRank && k.currentRank <= 10).length;
 
@@ -171,15 +178,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     return {
       site,
-      sessions: sGa.sessions,
-      sessionsChange: sGaPrev.has ? pctChange(sGa.sessions, sGaPrev.sessions) : null,
-      clicks: sSc.clicks,
-      clicksChange: sScPrev.has ? pctChange(sSc.clicks, sScPrev.clicks) : null,
+      unknown,
+      sessions: n ? n.sessions : null,
+      sessionsChange: n && n.sessionsPrev !== null ? pctChange(n.sessions, n.sessionsPrev) : null,
+      clicks: n ? n.clicks : null,
+      clicksChange: n && n.clicksPrev !== null ? pctChange(n.clicks, n.clicksPrev) : null,
       totalKeywords: siteKeywords.length,
       top3: siteTop3,
       top10: siteTop10,
-      decliningCount: siteSummary ? siteSummary.totalDecliningPages : null,
-      trafficLoss: siteSummary ? siteSummary.totalTrafficLoss : null,
+      decliningCount: n ? n.declining : null,
+      trafficLoss: n ? n.loss : null,
       effectiveTimezone: effTz,
       gaStatus: gaConnections[site.id]?.propertyId ? gaConnections[site.id]?.status || 'connected' : 'disconnected',
       gscStatus: gscConnections[site.id]?.siteUrl ? gscConnections[site.id]?.status || 'connected' : 'disconnected'
@@ -410,12 +418,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </div>
                       </div>
                     </td>
-                    <td className={td}><StackCell main={fmt(item.sessions)} sub={item.sessionsChange !== null ? signed(item.sessionsChange, 1, '%') : undefined} /></td>
-                    <td className={td + ' hidden sm:table-cell'}><StackCell main={fmt(item.clicks)} sub={item.clicksChange !== null ? signed(item.clicksChange, 1, '%') : undefined} /></td>
+                    <td className={td}><StackCell main={item.sessions === null ? pending(item.unknown) : fmt(item.sessions)} sub={item.sessionsChange !== null ? signed(item.sessionsChange, 1, '%') : undefined} /></td>
+                    <td className={td + ' hidden sm:table-cell'}><StackCell main={item.clicks === null ? pending(item.unknown) : fmt(item.clicks)} sub={item.clicksChange !== null ? signed(item.clicksChange, 1, '%') : undefined} /></td>
                     <td className={td + ' hidden md:table-cell'}><StackCell main={fmt(item.totalKeywords)} sub={item.totalKeywords ? `${item.top3} in top 3` : undefined} /></td>
                     <td className={td + ' text-right whitespace-nowrap'}>
                       {item.decliningCount === null ? (
-                        <span className="text-[12px] text-slate-400" aria-label="Working out">...</span>
+                        pending(item.unknown)
                       ) : item.decliningCount > 0 ? (
                         <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200 text-[12px] font-bold">
                           <AlertTriangle className="w-3 h-3 text-rose-600" />{item.decliningCount}

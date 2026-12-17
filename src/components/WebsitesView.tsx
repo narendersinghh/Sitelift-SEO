@@ -16,6 +16,7 @@ import { can } from '../services/permissions';
 import { BusinessProfileEditor } from './projects/BusinessProfileEditor';
 import { hasBusiness } from '../services/businessAi';
 import { storage } from '../services/storage';
+import { storedTotals } from '../services/projectSummaries';
 import { googleApi } from '../services/google';
 import { ALL_TIMEZONES } from '../data/geoConstants';
 import { Modal } from './ui/Modal';
@@ -258,10 +259,10 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
           {websites.map(site => {
             const kwCount = storage.getKeywords(site.id).length;
             const isActive = activeWebsite?.id === site.id;
-            const pageMetrics = storage.getSeoPageMetrics(site.id);
-            const gscMetrics = storage.getGscMetrics(site.id);
-            const sessions = pageMetrics.reduce((acc, m) => acc + m.sessions, 0);
-            const clicks = gscMetrics.reduce((acc, m) => acc + m.clicks, 0);
+            // the open project from its data; the others from their kept summary (n/a before the first one)
+            const kept = storage.isSiteLoaded(site.id) ? null : storedTotals(site.id, null);
+            const sessions = kept ? kept.sessions : storage.isSiteLoaded(site.id) ? storage.getSeoPageMetrics(site.id).reduce((acc, m) => acc + m.sessions, 0) : null;
+            const clicks = kept ? kept.clicks : storage.isSiteLoaded(site.id) ? storage.getGscMetrics(site.id).reduce((acc, m) => acc + m.clicks, 0) : null;
 
             return (
               <div
@@ -318,7 +319,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                   <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
                     <div className="text-[11px] text-slate-500 uppercase font-bold" title="Totals of all GA4 sessions and Search Console clicks synced for this project">Sessions & Clicks (all data)</div>
                     <div className="font-bold text-blue-700 mt-0.5 font-mono">
-                      {sessions > 0 ? sessions.toLocaleString() : "0"} / {clicks > 0 ? clicks.toLocaleString() : "0"}
+                      {sessions === null ? 'n/a' : sessions.toLocaleString()} / {clicks === null ? 'n/a' : clicks.toLocaleString()}
                     </div>
                   </div>
                   <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">

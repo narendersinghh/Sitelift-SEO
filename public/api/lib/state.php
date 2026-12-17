@@ -240,8 +240,187 @@ function require_full_admin(): array
     return $u;
 }
 
+/* --------------------------- Per-project collections --------------------------- */
+// The large synced collections are stored per project (state/site/<project id>/<key>.json), each file holding
+// that project's part of the collection in the same shape: a list of its rows, or a map with only its own key.
+// The app downloads a project's part when the project is opened, not at sign-in.
+const STATE_SITE_KEYS = ['sitelift_gsc_metrics', 'sitelift_page_metrics', 'sitelift_search_extras', 'sitelift_submitted_pages'];
+/** Rows that belong to no project (should not happen) are kept here instead of being dropped. */
+const STATE_NO_SITE = '_none';
+
+function state_is_site_key(string $key): bool
+{
+    return in_array($key, STATE_SITE_KEYS, true);
+}
+
+function state_valid_site_id(string $site): bool
+{
+    return (bool) preg_match('/^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,79}$/', $site) && !str_contains($site, '..');
+}
+
+/** Relative path (from the data folder) of one project's part of a collection. */
+function state_site_rel(string $key, string $site): string
+{
+    return 'state/site/' . $site . '/' . $key . '.json';
+}
+
+/** Project ids that have stored data for $key. */
+function state_site_list(string $key): array
+{
+    state_split_legacy($key);
+    $ids = [];
+    foreach (glob(data_dir() . '/state/site/*/' . $key . '.json') ?: [] as $f) {
+        $ids[] = basename(dirname($f));
+    }
+    return $ids;
+}
+
+/** One project's part of a collection (null when there is none). */
+function state_read_site(string $key, string $site)
+{
+    state_split_legacy($key);
+    $f = data_dir() . '/' . state_site_rel($key, $site);
+    return is_file($f) ? json_decode((string) file_get_contents($f), true) : null;
+}
+
+/** Read-modify-write one project's part (same lock as the app's saves of that part). */
+function state_update_site(string $key, string $site, callable $fn)
+{
+    if (!state_is_site_key($key) || !state_valid_site_id($site)) {
+        throw new InvalidArgumentException('Invalid project collection.');
+    }
+    state_split_legacy($key);
+    return with_lock('state-' . $key . '@' . $site, function () use ($key, $site, $fn) {
+        $next = $fn(state_read_site($key, $site));
+        state_write_site($key, $site, $next);
+        return $next;
+    });
+}
+
+function state_write_site(string $key, string $site, $value): void
+{
+    $dir = data_dir() . '/state/site/' . $site;
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0700, true);
+    }
+    write_raw(state_site_rel($key, $site), json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+}
+
+/**
+ * Version of a project's stored data: changes whenever one of its per-project files is written (each write
+ * replaces the file, so the inode changes too). Cheap: stat calls only.
+ */
+function state_site_version(string $site): string
+{
+    clearstatcache();
+    $sig = '';
+    foreach (STATE_SITE_KEYS as $k) {
+        $st = @stat(data_dir() . '/' . state_site_rel($k, $site));
+        $sig .= $k . ':' . ($st ? $st['ino'] . '.' . $st['mtime'] . '.' . $st['size'] : '-') . ';';
+    }
+    return substr(md5($sig), 0, 12);
+}
+
+/** Split a collection value into per-project parts, in the stored shape. */
+function state_group_by_site($value): array
+{
+    $groups = [];
+    if (!is_array($value)) {
+        return $groups;
+    }
+    if (array_is_list($value)) {
+        foreach ($value as $row) {
+            $site = is_array($row) && is_scalar($row['websiteId'] ?? null) && state_valid_site_id((string) $row['websiteId']) ? (string) $row['websiteId'] : STATE_NO_SITE;
+            $groups[$site][] = $row;
+        }
+        return $groups;
+    }
+    foreach ($value as $k => $v) {
+        $site = state_valid_site_id((string) $k) ? (string) $k : STATE_NO_SITE;
+        $groups[$site][(string) $k] = $v;
+    }
+    return $groups;
+}
+
+/**
+ * One-time move of a collection from the single legacy file to per-project files. The legacy file is kept in
+ * backups/. Parts already split are kept; legacy rows are added to them when their id (or map key) is new.
+ */
+function state_split_legacy(string $key): void
+{
+    static $done = [];
+    if (isset($done[$key]) || !state_is_site_key($key)) {
+        return;
+    }
+    $legacy = data_dir() . '/state/' . $key . '.json';
+    if (!is_file($legacy)) {
+        $done[$key] = true;
+        return;
+    }
+    @ini_set('memory_limit', '1536M');
+    @set_time_limit(300);
+    with_lock('state-' . $key, function () use ($key, $legacy) {
+        if (!is_file($legacy)) {
+            return;
+        }
+        $value = json_decode((string) file_get_contents($legacy), true);
+        foreach (state_group_by_site($value) as $site => $part) {
+            with_lock('state-' . $key . '@' . $site, function () use ($key, $site, $part) {
+                $f = data_dir() . '/' . state_site_rel($key, $site);
+                $cur = is_file($f) ? json_decode((string) file_get_contents($f), true) : null;
+                if (is_array($cur) && $cur) {
+                    if (array_is_list($part)) {
+                        $seen = [];
+                        foreach ($cur as $r) {
+                            if (is_array($r) && isset($r['id'])) {
+                                $seen[(string) $r['id']] = true;
+                            }
+                        }
+                        foreach ($part as $r) {
+                            if (!is_array($r) || !isset($r['id']) || !isset($seen[(string) $r['id']])) {
+                                $cur[] = $r;
+                            }
+                        }
+                        $part = $cur;
+                    } else {
+                        $part = $cur + $part;
+                    }
+                }
+                state_write_site($key, $site, $part);
+            });
+        }
+        unset($value);
+        $bk = data_dir() . '/backups/before-project-split';
+        @mkdir($bk, 0700, true);
+        if (!@rename($legacy, $bk . '/' . $key . '-' . gmdate('Ymd-His') . '.json')) {
+            @unlink($legacy);
+        }
+    });
+    $done[$key] = true;
+}
+
+/** Split every legacy collection (sign-in does this once after the update). */
+function state_split_all(): void
+{
+    foreach (STATE_SITE_KEYS as $k) {
+        state_split_legacy($k);
+    }
+}
+
 function state_read(string $key)
 {
+    if (state_is_site_key($key)) {
+        // Whole collection (every project): only for rare server-side readers; prefer state_read_site().
+        $all = null;
+        foreach (state_site_list($key) as $site) {
+            $part = state_read_site($key, $site);
+            if (!is_array($part)) {
+                continue;
+            }
+            $all = is_array($all) ? (array_is_list($part) ? array_merge($all, $part) : $all + $part) : $part;
+        }
+        return $all;
+    }
     $f = data_dir() . '/state/' . $key . '.json';
     return is_file($f) ? json_decode((string) file_get_contents($f), true) : null;
 }
@@ -255,6 +434,9 @@ function state_update(string $key, callable $fn)
 {
     if (!preg_match('/^sitelift_[a-z0-9_]{1,60}$/', $key)) {
         throw new InvalidArgumentException('Invalid state key.');
+    }
+    if (state_is_site_key($key)) {
+        throw new LogicException($key . ' is stored per project: use state_update_site().');
     }
     return with_lock('state-' . $key, function () use ($key, $fn) {
         $next = $fn(state_read($key));
@@ -535,14 +717,152 @@ function state_cache_store(string $file, string $gz): void
     }
 }
 
+/**
+ * Save one collection (or, with $site, one project's part of a per-project collection): merge the incoming
+ * records under the collection's lock and answer with the merged copy when it differs.
+ */
+function state_save(string $r1, ?string $site, array $me, ?array $scope): void
+{
+    if (isset(STATE_KEY_PERMS[$r1])) {
+        require_perm($me, ...STATE_KEY_PERMS[$r1]);
+    }
+    $raw = state_collect_parts($site === null ? $r1 : $r1 . '@' . $site, $me) ?? raw_body();
+    if (strlen($raw) > 160 * 1024 * 1024) {
+        json_error(413, 'TOO_LARGE', 'This data set is too large to save.');
+    }
+    if (strlen($raw) > 8 * 1024 * 1024) {
+        $ml = trim((string) ini_get('memory_limit'));
+        $n = (int) $ml * (['g' => 1073741824, 'm' => 1048576, 'k' => 1024][strtolower(substr($ml, -1))] ?? 1);
+        if ($ml !== '-1' && $n < 1024 * 1048576) {
+            @ini_set('memory_limit', '1024M');
+        }
+    }
+    $body = json_decode($raw, true);
+    if (json_last_error() !== JSON_ERROR_NONE) {
+        json_error(400, 'BAD_JSON', 'Invalid JSON payload.');
+    }
+    // v2 clients send {"__sl":2,"value":…,"deleted":[…],"replace":bool}; older clients send the bare value.
+    $envelope = is_array($body) && ($body['__sl'] ?? null) === 2;
+    $value = $envelope ? ($body['value'] ?? null) : $body;
+    $deleted = $envelope && is_array($body['deleted'] ?? null) ? $body['deleted'] : [];
+    $replace = $envelope ? !empty($body['replace']) : $scope === null;
+    // "patch" saves carry only the changed records ("list" or "map"); the rest stays as stored.
+    $patch = $envelope && in_array($body['patch'] ?? null, ['list', 'map'], true) ? $body['patch'] : null;
+    $front = $patch && is_array($body['front'] ?? null) ? $body['front'] : [];
+    $order = $patch && is_array($body['order'] ?? null) ? $body['order'] : [];
+    unset($body, $raw);
+    if ($r1 === STATE_WEBSITES_KEY) {
+        state_check_websites($me, state_read($r1), $value, $deleted, (bool) $patch);
+    }
+    if ($r1 === 'sitelift_ga_connections' || $r1 === 'sitelift_gsc_connections') {
+        state_check_connections($me, $r1, state_read($r1), $value, $deleted);
+    }
+    $before = null;
+    $stored = null;
+    $size = 0;
+    $merged = with_lock('state-' . $r1 . ($site === null ? '' : '@' . $site), function () use ($r1, $site, $value, $deleted, $replace, $patch, $front, $order, $scope, &$before, &$stored, &$size) {
+        $siteIds = state_site_ids();
+        $before = $site === null ? state_read($r1) : state_read_site($r1, $site);
+        $merged = $patch ? state_patch($r1, $before, $value, $deleted, $patch, $front, $order, $scope, $siteIds) : state_merge($r1, $before, $value, $deleted, $replace, $scope, $siteIds);
+        $merged = state_restore_secrets($r1, $merged, $before);
+        $json = json_encode($merged, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $size = strlen((string) $json);
+        if ($site === null) {
+            write_raw('state/' . $r1 . '.json', $json);
+        } else {
+            $d = data_dir() . '/state/site/' . $site;
+            if (!is_dir($d)) {
+                @mkdir($d, 0700, true);
+            }
+            write_raw(state_site_rel($r1, $site), $json);
+        }
+        unset($json);
+        $stored = $merged;
+        return state_filter($r1, $merged, $scope, $r1 === STATE_WEBSITES_KEY ? state_site_ids() : $siteIds);
+    });
+    $merged = state_mask_secrets($r1, $merged);
+    // Activity Log: one human-readable summary per save (no-op saves and machine data are skipped or condensed).
+    if (function_exists('log_state_save')) {
+        log_state_save($r1, $before, $stored, $me);
+    }
+    // Only send the merged copy back when it differs from what the browser sent (saves bandwidth on big collections).
+    // Small collections come back merged (they include changes saved meanwhile by others); big ones stay where they are.
+    json_out(['success' => true] + ($site === null ? [] : ['version' => state_site_version($site)]) + ($merged === $value || ($patch && $size > 2 * 1024 * 1024) ? [] : ['value' => $merged]));
+}
+
+/** GET / PUT / DELETE one project's part of a per-project collection: /state/<key>@<projectId>. */
+function state_site_route(string $key, string $site, string $method, array $me, ?array $scope): void
+{
+    if (!state_is_site_key($key) || !state_valid_site_id($site)) {
+        json_error(400, 'BAD_KEY', 'Invalid project collection.');
+    }
+    if (!state_allowed($site, $scope)) {
+        json_error(403, 'FORBIDDEN', 'You do not have access to this project.');
+    }
+    state_split_legacy($key);
+    $f = data_dir() . '/' . state_site_rel($key, $site);
+    if ($method === 'GET') {
+        $raw = is_file($f) ? (string) file_get_contents($f) : '';
+        if (function_exists('logs_flush_deferred')) {
+            logs_flush_deferred(200, []);
+        }
+        $ver = ',"version":"' . state_site_version($site) . '"}';
+        if (state_valid_json($raw)) {
+            if (strlen($raw) > 65536 && gzip_accepted()) {
+                $gz = gzencode('{"value":' . $raw . $ver, 5);
+                if ($gz !== false) {
+                    unset($raw);
+                    json_send_gzip($gz);
+                }
+            }
+            json_send('{"value":' . $raw . $ver);
+        }
+        json_send('{"value":null' . $ver);
+    }
+    if ($method === 'PUT' || $method === 'POST') {
+        // Only this project's rows can be written here, whoever saves.
+        state_save($key, $site, $me, [$site]);
+    }
+    if ($method === 'DELETE') {
+        require_full_admin();
+        with_lock('state-' . $key . '@' . $site, fn() => @unlink($f));
+        json_out(['success' => true]);
+    }
+    json_error(405, 'METHOD', 'Method not allowed.');
+}
+
 function state_route(string $r1, string $method): void
 {
     $me = require_user();
     $scope = user_scope($me);
     $dir = data_dir() . '/state';
+    if ($r1 !== '' && preg_match('/^(sitelift_[a-z0-9_]{1,60})(?:@|%40)(.+)$/i', $r1, $m)) {
+        state_site_route($m[1], rawurldecode($m[2]), $method, $me, $scope);
+    }
+    if ($r1 === 'versions' && $method === 'GET') {
+        state_split_all();
+        $out = [];
+        $ids = state_site_ids();
+        foreach (glob($dir . '/site/*', GLOB_ONLYDIR) ?: [] as $d) {
+            $ids[basename($d)] = true;
+        }
+        foreach (array_keys($ids) as $site) {
+            $site = (string) $site;
+            if (state_valid_site_id($site) && $site !== STATE_NO_SITE && state_allowed($site, $scope)) {
+                $out[$site] = state_site_version($site);
+            }
+        }
+        json_out(['versions' => (object) $out]);
+    }
+    if (state_is_site_key($r1)) {
+        // A browser tab still running the previous version (it loaded every project at sign-in).
+        json_error(409, 'APP_UPDATED', 'Sitelift was updated. Reload the page to continue.');
+    }
     if ($r1 === '' && $method === 'GET') {
+        // Per-project collections are not part of the sign-in download: the app fetches a project's part when it opens it.
+        state_split_all();
         $siteIds = $scope === null ? [] : state_site_ids();
-        $files = glob($dir . '/*.json') ?: [];
+        $files = array_values(array_filter(glob($dir . '/*.json') ?: [], fn($f) => !state_is_site_key(basename($f, '.json'))));
         // Users with every project get the same body until a state file changes: keep it compressed on disk, so a
         // sign-in reads one small file instead of reading, checking and compressing every collection again.
         $cacheFile = '';
@@ -596,6 +916,13 @@ function state_route(string $r1, string $method): void
             @copy($f, $bk . '/' . basename($f));
             @unlink($f);
         }
+        foreach (glob($dir . '/site/*/*.json') ?: [] as $f) {
+            $sd = $bk . '/site/' . basename(dirname($f));
+            @mkdir($sd, 0700, true);
+            @copy($f, $sd . '/' . basename($f));
+            @unlink($f);
+            @rmdir(dirname($f));
+        }
         log_activity('workspace_reset', 'Deleted all workspace data (a backup was kept on the server)', null, $me);
         json_out(['success' => true]);
     }
@@ -611,63 +938,7 @@ function state_route(string $r1, string $method): void
         json_out(['value' => state_mask_secrets($r1, state_filter($r1, $raw === '' ? null : json_decode($raw, true), $scope, state_site_ids()))]);
     }
     if ($method === 'PUT' || $method === 'POST') {
-        if (isset(STATE_KEY_PERMS[$r1])) {
-            require_perm($me, ...STATE_KEY_PERMS[$r1]);
-        }
-        $raw = state_collect_parts($r1, $me) ?? raw_body();
-        if (strlen($raw) > 160 * 1024 * 1024) {
-            json_error(413, 'TOO_LARGE', 'This data set is too large to save.');
-        }
-        if (strlen($raw) > 8 * 1024 * 1024) {
-            $ml = trim((string) ini_get('memory_limit'));
-            $n = (int) $ml * (['g' => 1073741824, 'm' => 1048576, 'k' => 1024][strtolower(substr($ml, -1))] ?? 1);
-            if ($ml !== '-1' && $n < 1024 * 1048576) {
-                @ini_set('memory_limit', '1024M');
-            }
-        }
-        $body = json_decode($raw, true);
-        if (json_last_error() !== JSON_ERROR_NONE) {
-            json_error(400, 'BAD_JSON', 'Invalid JSON payload.');
-        }
-        // v2 clients send {"__sl":2,"value":…,"deleted":[…],"replace":bool}; older clients send the bare value.
-        $envelope = is_array($body) && ($body['__sl'] ?? null) === 2;
-        $value = $envelope ? ($body['value'] ?? null) : $body;
-        $deleted = $envelope && is_array($body['deleted'] ?? null) ? $body['deleted'] : [];
-        $replace = $envelope ? !empty($body['replace']) : $scope === null;
-        // "patch" saves carry only the changed records ("list" or "map"); the rest stays as stored.
-        $patch = $envelope && in_array($body['patch'] ?? null, ['list', 'map'], true) ? $body['patch'] : null;
-        $front = $patch && is_array($body['front'] ?? null) ? $body['front'] : [];
-        $order = $patch && is_array($body['order'] ?? null) ? $body['order'] : [];
-        unset($body, $raw);
-        if ($r1 === STATE_WEBSITES_KEY) {
-            state_check_websites($me, state_read($r1), $value, $deleted, (bool) $patch);
-        }
-        if ($r1 === 'sitelift_ga_connections' || $r1 === 'sitelift_gsc_connections') {
-            state_check_connections($me, $r1, state_read($r1), $value, $deleted);
-        }
-        $before = null;
-        $stored = null;
-        $size = 0;
-        $merged = with_lock('state-' . $r1, function () use ($r1, $value, $deleted, $replace, $patch, $front, $order, $scope, &$before, &$stored, &$size) {
-            $siteIds = state_site_ids();
-            $before = state_read($r1);
-            $merged = $patch ? state_patch($r1, $before, $value, $deleted, $patch, $front, $order, $scope, $siteIds) : state_merge($r1, $before, $value, $deleted, $replace, $scope, $siteIds);
-            $merged = state_restore_secrets($r1, $merged, $before);
-            $json = json_encode($merged, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-            $size = strlen((string) $json);
-            write_raw('state/' . $r1 . '.json', $json);
-            unset($json);
-            $stored = $merged;
-            return state_filter($r1, $merged, $scope, $r1 === STATE_WEBSITES_KEY ? state_site_ids() : $siteIds);
-        });
-        $merged = state_mask_secrets($r1, $merged);
-        // Activity Log: one human-readable summary per save (no-op saves and machine data are skipped or condensed).
-        if (function_exists('log_state_save')) {
-            log_state_save($r1, $before, $stored, $me);
-        }
-        // Only send the merged copy back when it differs from what the browser sent (saves bandwidth on big collections).
-        // Small collections come back merged (they include changes saved meanwhile by others); big ones stay where they are.
-        json_out(['success' => true] + ($merged === $value || ($patch && $size > 2 * 1024 * 1024) ? [] : ['value' => $merged]));
+        state_save($r1, null, $me, $scope);
     }
     if ($method === 'DELETE') {
         require_full_admin();

@@ -186,7 +186,12 @@ export interface SyncResult {
  * Fetch live GA4 + Search Console data for a website and store it.
  * Only sources with a saved property are synced.
  */
-export async function syncWebsiteGoogleData(website: Website, days = 90): Promise<SyncResult> {
+/** Sync GA4 + Search Console for a project (its stored data is downloaded first if it is not open). */
+export function syncWebsiteGoogleData(website: Website, days = 90): Promise<SyncResult> {
+  return storage.withSite(website.id, () => syncGoogleData(website, days));
+}
+
+async function syncGoogleData(website: Website, days: number): Promise<SyncResult> {
   const gaConn = storage.getGaConnections()[website.id];
   const gscConn = storage.getGscConnections()[website.id];
   const siteUrl = gscConn?.siteUrl || website.gscSiteUrl || '';
@@ -405,7 +410,11 @@ const dailyRows = (rows: any[]): SearchDaily[] =>
  * and merge them into the stored SearchExtras (older history is kept; the fetched window is replaced).
  * The user-imported aiOverview is never touched.
  */
-export async function syncSearchExtras(website: Website, days = 90): Promise<{ ok: boolean; errors: string[] }> {
+export function syncSearchExtras(website: Website, days = 90): Promise<{ ok: boolean; errors: string[] }> {
+  return storage.withSite(website.id, () => syncExtras(website, days));
+}
+
+async function syncExtras(website: Website, days: number): Promise<{ ok: boolean; errors: string[] }> {
   const gaConn = storage.getGaConnections()[website.id];
   const gscConn = storage.getGscConnections()[website.id];
   const siteUrl = gscConn?.siteUrl || website.gscSiteUrl || '';

@@ -127,7 +127,32 @@ export async function runCronJobs(
 
   try {
     ensureSession();
+    // Is anything due for a project whose data is not open? (Its data is downloaded only then.)
+    const dueWithoutData = (site: (typeof websites)[number]): boolean => {
+      if (!serverHandlesData && (taskType === 'all' || taskType === 'daily_sync')) {
+        const ga = storage.getGaConnections()[site.id];
+        const gsc = storage.getGscConnections()[site.id];
+        const configured = (ga?.propertyId && ga.status !== 'disconnected') || (gsc?.siteUrl && gsc.status !== 'disconnected');
+        const last = [ga?.lastSyncedAt, gsc?.lastSyncedAt].filter(Boolean).sort()[0];
+        if (configured && (force || hoursSince(last) >= 20)) return true;
+      }
+      if (!serverHandlesData && isModuleEnabled('keywords') && (taskType === 'all' || taskType === 'keyword_tracking')) {
+        const cadence = site.rankTrackingCadence || 'weekly';
+        const keywords = storage.getKeywords(site.id).filter(k => k.status === 'active');
+        const lastTracked = keywords.map(k => k.lastTrackedAt).filter(Boolean).sort()[0] as string | undefined;
+        if (keywords.length && (force || (cadence !== 'on_demand' && hoursSince(lastTracked) >= (cadence === 'monthly' ? 24 * 30 : 24 * 7)))) return true;
+      }
+      if ((taskType === 'all' || taskType === 'activity_gen') && isModuleEnabled('activities') && (taskType === 'activity_gen' || !hasGeneratedActivitiesForMonth(site.id, currentMonth()))) return true;
+      if (isModuleEnabled('reports') && (taskType === 'all' || taskType === 'report_gen') && !storage.getMonthlyReports(site.id).some(r => r.month === prevMonth())) return true;
+      return false;
+    };
+
     for (const site of websites) {
+      ensureSession();
+      // Projects that are not open are skipped unless a task is due for them; insights of a project are brought
+      // up to date whenever its data is open (here or when someone opens the project).
+      if (!storage.isSiteLoaded(site.id) && !dueWithoutData(site)) continue;
+      await storage.withSite(site.id, async () => {
       ensureSession();
       if (!serverHandlesData && (taskType === 'all' || taskType === 'daily_sync')) {
         const ga = storage.getGaConnections()[site.id];
@@ -209,6 +234,7 @@ export async function runCronJobs(
           }
         }
       }
+      });
     }
 
     if (taskType === 'all' && !websiteId && !serverHandlesData) {

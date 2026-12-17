@@ -7,6 +7,7 @@ import { LoginView } from './components/LoginView';
 import { AuthUser } from './types';
 import { installErrorReporter, setReporterAppVersion } from './services/errorReporter';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { getCurrentRoute } from './utils/router';
 
 // Report uncaught errors, failed API calls and failed saves to Logs → Errors.
 installErrorReporter();
@@ -28,8 +29,20 @@ function Root() {
   const [error, setError] = useState('');
   const [progress, setProgress] = useState('');
 
-  /** Download the workspace, retrying once by itself when the download stalls. */
+  /**
+   * Download the workspace (settings, projects, keywords…), then the open project's data (metrics, pages, AI and
+   * search data). Other projects are downloaded when they are opened. Retries once by itself when a download stalls.
+   */
   const loadWorkspace = async () => {
+    await withRetry('workspace data', (signal, onProgress) => storage.load({ signal, onProgress }));
+    // the project in the link (if any) is the one to open, otherwise the last one used
+    const route = getCurrentRoute().siteId;
+    if (route && storage.getWebsites().some(w => w.id === route)) storage.setActiveWebsiteId(route);
+    const site = storage.getWebsites().find(w => w.id === storage.getActiveWebsiteId());
+    if (site) await withRetry(`${site.name} data`, (signal, onProgress) => storage.ensureSite(site.id, { signal, onProgress }));
+  };
+
+  const withRetry = async (what: string, run: (signal: AbortSignal, onProgress: (loaded: number, total: number, done: boolean) => void) => Promise<void>) => {
     for (let attempt = 1; ; attempt++) {
       const ctl = new AbortController();
       let last = Date.now();
@@ -39,21 +52,19 @@ function Root() {
         if (Date.now() - last > (started ? STALL_MS : FIRST_BYTE_MS)) ctl.abort();
       }, 2000);
       try {
-        await storage.load({
-          signal: ctl.signal,
-          onProgress: (loaded, total, done) => {
-            last = Date.now();
-            started = true;
-            if (done) return setProgress('Preparing your data…');
-            if (last - lastPaint < 250) return;
-            lastPaint = last;
-            setProgress(`Downloading workspace data: ${mb(loaded)}${total ? ` of ${mb(total)}` : ''} MB${attempt > 1 ? ' (second try)' : ''}`);
-          }
+        setProgress(`Downloading ${what}…`);
+        await run(ctl.signal, (loaded, total, done) => {
+          last = Date.now();
+          started = true;
+          if (done) return setProgress('Preparing your data…');
+          if (last - lastPaint < 250) return;
+          lastPaint = last;
+          setProgress(`Downloading ${what}: ${mb(loaded)}${total ? ` of ${mb(total)}` : ''} MB${attempt > 1 ? ' (second try)' : ''}`);
         });
         return;
       } catch (e: any) {
         if (!ctl.signal.aborted) throw e;
-        if (attempt >= 2) throw new Error('Loading the workspace data stopped responding twice. Check your connection and try again; if it keeps happening, the workspace data may be too large for this device.');
+        if (attempt >= 2) throw new Error(`Downloading ${what} stopped responding twice.`.replace(/^./, c => c.toUpperCase()) + ' Check your connection and try again; if it keeps happening, the workspace data may be too large for this device.');
         setProgress('The download stalled. Trying again…');
       } finally {
         clearInterval(timer);

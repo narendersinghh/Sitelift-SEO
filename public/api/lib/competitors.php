@@ -518,8 +518,9 @@ function cmp_is_brand(string $q, array $terms): bool
 function cmp_gsc_agg(array $site, int $days, array $want = [], ?array &$rowsCache = null): array
 {
     $sid = (string) $site['id'];
-    $file = data_dir() . '/state/sitelift_gsc_metrics.json';
-    if (!is_file($file)) {
+    state_split_legacy('sitelift_gsc_metrics');
+    $file = state_valid_site_id($sid) ? data_dir() . '/' . state_site_rel('sitelift_gsc_metrics', $sid) : '';
+    if ($file === '' || !is_file($file)) {
         return ['queries' => [], 'buckets' => [], 'rows' => 0, 'from' => null, 'to' => null];
     }
     $terms = cmp_brand_terms($site);
@@ -530,7 +531,7 @@ function cmp_gsc_agg(array $site, int $days, array $want = [], ?array &$rowsCach
     if (is_array($cached) && ($cached['ver'] ?? '') === $ver) {
         return $cached;
     }
-    $all = $rowsCache ?? (array) (state_read('sitelift_gsc_metrics') ?? []);
+    $all = $rowsCache ?? (array) (state_read_site('sitelift_gsc_metrics', $sid) ?? []);
     $to = '';
     foreach ($all as $r) {
         if (is_array($r) && ($r['websiteId'] ?? null) === $sid && (string) ($r['date'] ?? '') > $to) {
@@ -1730,7 +1731,7 @@ function competitors_cron_task(array $site, array &$b, array &$ctx): void
         $failedAt = (int) strtotime((string) ($b['cmpFailedAt'] ?? '1970-01-01'));
         $due = $last === null || time() - (int) strtotime((string) $last) >= 30 * 86400;
         if ($prov['live'] && $due && (time() - $failedAt) > 86400 && ($s['competitors'] || $last !== null)) {
-            $rows = $ctx['gsc'] ?? null;
+            $rows = $ctx['gsc'][(string) $site['id']] ?? null;
             $res = cmp_run_start($site, 'cron', null, $rows);
             if (isset($res['error'])) {
                 $b['cmpFailedAt'] = gmdate('c');

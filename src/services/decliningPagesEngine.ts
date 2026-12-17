@@ -608,7 +608,7 @@ const declineCache = new Map<string, DecliningResult>();
  * Callers must not modify the returned items.
  */
 const declineKey = (websiteId: string, options: DecliningPagesFilterOptions) =>
-  [websiteId, storage.dataVersion('sitelift_page_metrics'), storage.dataVersion('sitelift_gsc_metrics'), storage.dataVersion('sitelift_category_rules'), storage.dataVersion('sitelift_websites'), storage.dataVersion('sitelift_search_extras'), scopeVersion(), (storage.getSettings().seoChannels || []).join(','), JSON.stringify(options)].join('|');
+  [websiteId, storage.siteDataVersion(websiteId), storage.dataVersion('sitelift_category_rules'), storage.dataVersion('sitelift_websites'), scopeVersion(), (storage.getSettings().seoChannels || []).join(','), JSON.stringify(options)].join('|');
 
 /** The cached result when there is one (nothing is computed). */
 export const peekDecliningPages = (websiteId: string, options: DecliningPagesFilterOptions): DecliningResult | undefined => declineCache.get(declineKey(websiteId, options));

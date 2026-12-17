@@ -132,8 +132,42 @@ const STORAGE_KEYS = {
   COMPANY_PROFILE: 'sitelift_company_profile',
   COMPANY_PROFILES: 'sitelift_company_profiles',
   REPORT_DESIGNS: 'sitelift_report_designs',
-  SEARCH_EXTRAS: 'sitelift_search_extras'
+  SEARCH_EXTRAS: 'sitelift_search_extras',
+  PROJECT_SUMMARIES: 'sitelift_project_summaries'
 };
+
+/**
+ * The large collections are stored per project on the server and downloaded when a project is opened
+ * (see ensureSite), not at sign-in. In the cache each project's part sits under "<key>@<projectId>",
+ * in the stored shape: the project's rows, or a map with only the project's own key.
+ */
+const SITE_KEYS = [STORAGE_KEYS.PAGE_METRICS, STORAGE_KEYS.GSC_METRICS, STORAGE_KEYS.SEARCH_EXTRAS, STORAGE_KEYS.SUBMITTED_PAGES];
+const SITE_KEY_SET = new Set(SITE_KEYS);
+const MAP_SITE_KEYS = new Set([STORAGE_KEYS.SEARCH_EXTRAS, STORAGE_KEYS.SUBMITTED_PAGES]);
+const siteKey = (key: string, siteId: string) => key + '@' + siteId;
+const baseKey = (key: string) => {
+  const i = key.indexOf('@');
+  return i < 0 ? key : key.slice(0, i);
+};
+
+/** What the overview shows for a project that is not open (kept on the server, see projectSummaries.ts). */
+export interface ProjectSummaryPeriod {
+  sessions: number;
+  sessionsPrev: number | null;
+  clicks: number;
+  clicksPrev: number | null;
+  declining: number | null;
+  loss: number | null;
+}
+export interface ProjectSummary {
+  /** Server version of the project's data the numbers were worked out from. */
+  version: string;
+  at: string;
+  /** All stored organic sessions and Search Console clicks (Projects page). */
+  totalSessions: number;
+  totalClicks: number;
+  periods: Record<string, ProjectSummaryPeriod>;
+}
 
 // Keys that are kept per-browser / in memory only and never written to the server.
 const LOCAL_KEYS = new Set([STORAGE_KEYS.ACTIVE_WEBSITE_ID]);
@@ -152,6 +186,8 @@ type SaveListener = (status: SaveStatus, message?: string) => void;
 
 /** Website records completed with default status / timezone / brand terms (see getWebsites). */
 const normalizedSites = new WeakMap<Website, Website>();
+/** Shared empty result for a project without rows (never modified). */
+const EMPTY_LIST: any[] = Object.freeze([]) as unknown as any[];
 
 class StorageService {
   private cache: Record<string, any> = {};
@@ -176,6 +212,13 @@ class StorageService {
   private epoch = 0;
   private siteViews = new Map<string, { epoch: number; gen: number; src: any[]; groups: Map<string, any[]> }>();
   private defaults = new Map<string, { fb: unknown; epoch: number; gen: number; v: any }>();
+  // Projects whose large collections are in the cache, downloads in progress, and fingerprints still being made.
+  private loadedSites = new Set<string>();
+  private siteLoads = new Map<string, Promise<void>>();
+  private siteSnaps = new Map<string, Promise<void>>();
+  private siteListeners = new Set<() => void>();
+  /** Server version of each project's data (changes whenever any of its large collections is written). */
+  private siteVers = new Map<string, string>();
 
   private snapshot(v: any): Snapshot | null {
     return snapshotOf(v);
@@ -186,8 +229,16 @@ class StorageService {
     return this.epoch + ':' + (this.gens.get(key) || 0);
   }
 
+  /** Changes whenever one project's large collections change (other projects loading or saving leave it alone). */
+  public siteDataVersion(siteId: string): string {
+    return this.epoch + ':' + SITE_KEYS.map(k => this.gens.get(siteKey(k, siteId)) || 0).join('.');
+  }
+
   private touch(key: string) {
     this.gens.set(key, (this.gens.get(key) || 0) + 1);
+    // a project's part changing also changes the collection's version (derived data is keyed on it)
+    const b = baseKey(key);
+    if (b !== key) this.gens.set(b, (this.gens.get(b) || 0) + 1);
   }
 
   /**
@@ -244,9 +295,9 @@ class StorageService {
   }
 
   /** Send a save, in parts when it is large (each request stays well below the server's upload limits). */
-  private async put(key: string, body: string): Promise<{ value?: any }> {
+  private async put(key: string, body: string): Promise<{ value?: any; version?: string }> {
     const size = 4_000_000;
-    if (body.length <= size) return api<{ value?: any }>('state/' + key, { method: 'PUT', raw: body });
+    if (body.length <= size) return api<{ value?: any; version?: string }>('state/' + key, { method: 'PUT', raw: body });
     const parts: string[] = [];
     for (let i = 0; i < body.length;) {
       let end = Math.min(i + size, body.length);
@@ -289,8 +340,10 @@ class StorageService {
         this.synced.set(key, this.snapshot(value));
         localStorage.removeItem(lk);
         n++;
-      } catch {
-        /* keep it for the next attempt */
+      } catch (e: any) {
+        // saves of a whole per-project collection made by the previous version can no longer be applied
+        if (e?.status === 409 && SITE_KEY_SET.has(key)) localStorage.removeItem(lk);
+        /* otherwise keep it for the next attempt */
       }
     }
     return n;
@@ -341,7 +394,7 @@ class StorageService {
     this.touch(key);
     if (MEMORY_KEYS.has(key)) return;
     // Collections this user's access level may not change stay local (the API would refuse them).
-    if (this.writeGuard && !this.writeGuard(key)) return;
+    if (this.writeGuard && !this.writeGuard(baseKey(key))) return;
     this.versions.set(key, (this.versions.get(key) || 0) + 1);
     this.schedule(key);
   }
@@ -357,6 +410,8 @@ class StorageService {
     this.pending.delete(key);
     this.inflight++;
     if (this.snapsReady) await this.snapsReady;
+    const siteSnap = this.siteSnaps.get(key);
+    if (siteSnap) await siteSnap;
     const { body, snap } = this.envelope(key);
     const version = this.versions.get(key) || 0;
     try {
@@ -369,6 +424,7 @@ class StorageService {
         this.touch(key);
       }
       this.synced.set(key, adopt ? this.snapshot(res.value) : snap);
+      if (res?.version) this.siteVers.set(key.slice(key.indexOf('@') + 1), res.version);
       this.failed.delete(key);
       try { localStorage.removeItem(this.unsavedKey(key)); } catch { /* ignore */ }
       this.lastSaveError = this.failed.size ? this.lastSaveError : '';
@@ -421,8 +477,14 @@ class StorageService {
   public async load(opts: { onProgress?: ApiProgress; signal?: AbortSignal } = {}): Promise<void> {
     let bytes: ArrayBuffer | null = null;
     const res = await api<{ state: Record<string, any> }>('state', { onBody: b => (bytes = b), onProgress: opts.onProgress, signal: opts.signal });
+    SITE_KEYS.forEach(k => delete res.state?.[k]); // never part of this download (a server not yet updated)
+    // projects that were open stay open: their data is downloaded again below
+    const reopen = Array.from(this.loadedSites);
     this.cache = { ...(res.state || {}), [STORAGE_KEYS.AUTH_USER]: this.cache[STORAGE_KEYS.AUTH_USER], [STORAGE_KEYS.USERS]: this.cache[STORAGE_KEYS.USERS] };
     this.epoch++;
+    this.loadedSites.clear();
+    this.siteLoads.clear();
+    this.siteSnaps.clear();
     this.siteViews.clear();
     this.synced.clear();
     this.snapsReady = null;
@@ -462,9 +524,179 @@ class StorageService {
       this.set(STORAGE_KEYS.GLOBAL_SETTINGS, { ...initialGlobalSettings, cronSecretToken: 'sl_' + randomToken() });
     }
     this.init();
+    const known = new Set(this.getWebsites().map(w => w.id));
+    await Promise.all(reopen.filter(id => known.has(id)).map(id => this.ensureSite(id)));
+    this.emitSites();
   }
 
-  private startSnapshotWorker(bytes: ArrayBuffer, packedKeys: string[]): Promise<{ out: Record<string, Snapshot | null>; packed: Record<string, Float64Array> }> {
+  /* ------------------------- Per-project data (loaded on demand) ------------------------- */
+
+  /** True when the project's large collections are in memory (or there is no project). */
+  public isSiteLoaded(siteId: string | null | undefined): boolean {
+    return !siteId || this.loadedSites.has(siteId);
+  }
+
+  /** Called whenever a project's data finishes loading or is let go. */
+  public onSitesChange(fn: () => void): () => void {
+    this.siteListeners.add(fn);
+    return () => this.siteListeners.delete(fn);
+  }
+
+  private emitSites() {
+    this.siteListeners.forEach(l => l());
+  }
+
+  /** Download a project's large collections once (later calls wait for the same download). */
+  public ensureSite(siteId: string, opts: { onProgress?: ApiProgress; signal?: AbortSignal } = {}): Promise<void> {
+    if (!siteId || this.loadedSites.has(siteId)) return Promise.resolve();
+    let p = this.siteLoads.get(siteId);
+    if (!p) {
+      p = this.fetchSite(siteId, opts).finally(() => {
+        if (this.siteLoads.get(siteId) === p) this.siteLoads.delete(siteId);
+      });
+      this.siteLoads.set(siteId, p);
+    }
+    return p;
+  }
+
+  private async fetchSite(siteId: string, opts: { onProgress?: ApiProgress; signal?: AbortSignal }): Promise<void> {
+    const epoch = this.epoch;
+    const prog = new Map<string, [number, number]>();
+    const report = (k: string, loaded: number, total: number) => {
+      prog.set(k, [loaded, total]);
+      let l = 0;
+      let t = 0;
+      prog.forEach(([a, b]) => { l += a; t += b; });
+      opts.onProgress?.(l, prog.size === SITE_KEYS.length ? t : 0, false);
+    };
+    const parts = await Promise.all(
+      SITE_KEYS.map(async k => {
+        let bytes: ArrayBuffer | null = null;
+        const res = await api<{ value: any; version?: string }>('state/' + encodeURIComponent(siteKey(k, siteId)), {
+          onBody: b => (bytes = b),
+          onProgress: (l, t) => report(k, l, t),
+          signal: opts.signal
+        });
+        return { k, value: res.value, version: res.version, bytes: bytes as ArrayBuffer | null };
+      })
+    );
+    opts.onProgress?.(0, 0, true);
+    if (epoch !== this.epoch) return; // the workspace was loaded again meanwhile (it reopens what it needs)
+    for (const { k, value, version, bytes } of parts) {
+      const ck = siteKey(k, siteId);
+      const v = value ?? (MAP_SITE_KEYS.has(k) ? {} : []);
+      this.cache[ck] = v;
+      this.touch(ck);
+      if (version) this.siteVers.set(siteId, version);
+      const long = Array.isArray(v) && v.length >= PACKED_MIN_ROWS;
+      if (bytes && (bytes as ArrayBuffer).byteLength >= WORKER_MIN_BYTES && long && typeof Worker !== 'undefined') {
+        // fingerprint off the main thread, from the bytes the server sent; saves of this part wait for it
+        const ids = (v as any[]).map(x => String(x?.id));
+        this.synced.delete(ck);
+        const done = this.startSnapshotWorker(bytes, [k], k).then(
+          ({ packed }) => {
+            const fps = packed[k];
+            if (!fps || fps.length !== ids.length) throw new Error('fingerprints do not match');
+            const h = new Map<string, number>();
+            for (let i = 0; i < ids.length; i++) h.set(ids[i], fps[i]);
+            this.synced.set(ck, { kind: 'list', h });
+          }
+        ).catch(() => {
+          if (this.cache[ck] === v) this.synced.set(ck, this.snapshot(v));
+        }).finally(() => this.siteSnaps.delete(ck));
+        this.siteSnaps.set(ck, done);
+      } else this.synced.set(ck, this.snapshot(v));
+    }
+    this.loadedSites.add(siteId);
+    this.emitSites();
+  }
+
+  /**
+   * Let go of a project's large collections (another project is open, or a background task is done with it).
+   * Changes still waiting to be saved are sent first. The open project is never let go.
+   */
+  public async releaseSite(siteId: string): Promise<void> {
+    if (!this.loadedSites.has(siteId) || siteId === this.getActiveWebsiteId() || this.pins.has(siteId)) return;
+    const keys = SITE_KEYS.map(k => siteKey(k, siteId));
+    const waiting = keys.filter(k => this.pending.has(k));
+    waiting.forEach(k => clearTimeout(this.pending.get(k)!));
+    await Promise.all(waiting.map(k => this.flushKey(k)));
+    if (keys.some(k => this.failed.has(k) || this.pending.has(k)) || siteId === this.getActiveWebsiteId() || this.pins.has(siteId)) return; // keep unsaved changes
+    keys.forEach(k => {
+      delete this.cache[k];
+      this.synced.delete(k);
+      this.touch(k);
+    });
+    this.loadedSites.delete(siteId);
+    this.emitSites();
+  }
+
+  /**
+   * Work with a project's data that may not be open (background tasks): it is downloaded if needed, kept while
+   * fn runs, and let go afterwards unless it is the open project.
+   */
+  public async withSite<T>(siteId: string, fn: () => Promise<T> | T): Promise<T> {
+    this.pins.set(siteId, (this.pins.get(siteId) || 0) + 1);
+    try {
+      await this.ensureSite(siteId);
+      return await fn();
+    } finally {
+      const n = (this.pins.get(siteId) || 1) - 1;
+      if (n) this.pins.set(siteId, n);
+      else {
+        this.pins.delete(siteId);
+        this.releaseSite(siteId);
+      }
+    }
+  }
+  private pins = new Map<string, number>();
+
+  /** Let go of every project but the open one (keeps memory low after switching projects). */
+  public releaseOtherSites(): void {
+    const active = this.getActiveWebsiteId();
+    Array.from(this.loadedSites).filter(id => id !== active).forEach(id => { this.releaseSite(id); });
+  }
+
+  /** Server version of each project's data (cheap; used to tell whether a kept summary is still current). */
+  public async fetchSiteVersions(): Promise<Record<string, string>> {
+    const res = await api<{ versions: Record<string, string> }>('state/versions');
+    Object.entries(res.versions || {}).forEach(([id, v]) => this.siteVers.set(id, v));
+    return res.versions || {};
+  }
+
+  public siteVersion(siteId: string): string {
+    return this.siteVers.get(siteId) || '';
+  }
+
+  public getProjectSummary(siteId: string): ProjectSummary | null {
+    return this.get<Record<string, ProjectSummary>>(STORAGE_KEYS.PROJECT_SUMMARIES, {})[siteId] || null;
+  }
+
+  public saveProjectSummary(siteId: string, summary: ProjectSummary): void {
+    const all = { ...this.get<Record<string, ProjectSummary>>(STORAGE_KEYS.PROJECT_SUMMARIES, {}) };
+    all[siteId] = summary;
+    this.set(STORAGE_KEYS.PROJECT_SUMMARIES, all);
+  }
+
+  /** Remove a project's large collections on the server (project deleted permanently). */
+  private clearSiteData(siteId: string): void {
+    SITE_KEYS.forEach(k => {
+      const ck = siteKey(k, siteId);
+      const empty = MAP_SITE_KEYS.has(k) ? {} : [];
+      const t = this.pending.get(ck);
+      if (t) clearTimeout(t);
+      this.pending.delete(ck);
+      this.cache[ck] = empty;
+      this.touch(ck);
+      if (this.writeGuard && !this.writeGuard(k)) return;
+      // replace: the server drops every stored row of the project
+      api('state/' + encodeURIComponent(ck), { method: 'PUT', raw: JSON.stringify({ __sl: 2, value: empty, deleted: [], replace: true }) })
+        .then(() => this.synced.set(ck, this.snapshot(empty)))
+        .catch(() => { /* reported by the API hook */ });
+    });
+  }
+
+  private startSnapshotWorker(bytes: ArrayBuffer, packedKeys: string[], key?: string): Promise<{ out: Record<string, Snapshot | null>; packed: Record<string, Float64Array> }> {
     return new Promise((resolve, reject) => {
       let w: Worker;
       try {
@@ -483,7 +715,7 @@ class StorageService {
         reject(e);
       };
       const copy = bytes.slice(0); // the worker takes its own copy; the page keeps the original
-      w.postMessage({ bytes: copy, packedKeys }, [copy]);
+      w.postMessage({ bytes: copy, packedKeys, key }, [copy]);
     });
   }
 
@@ -501,6 +733,9 @@ class StorageService {
     const users = this.cache[STORAGE_KEYS.USERS];
     this.cache = { [STORAGE_KEYS.AUTH_USER]: auth, [STORAGE_KEYS.USERS]: users };
     this.epoch++;
+    this.loadedSites.clear();
+    this.siteLoads.clear();
+    this.emitSites();
     this.set(STORAGE_KEYS.GLOBAL_SETTINGS, { ...initialGlobalSettings, cronSecretToken: 'sl_' + randomToken() });
     this.setActiveWebsiteId('');
   }
@@ -519,8 +754,11 @@ class StorageService {
         this.set(key, kept);
       }
     };
-    prune<PageMetricDaily>(STORAGE_KEYS.PAGE_METRICS, 'date', st.defaultRetentionDaysDailyMetrics);
-    prune<GscQueryMetricDaily>(STORAGE_KEYS.GSC_METRICS, 'date', st.defaultRetentionDaysGscQueries);
+    // open projects only (the server scheduler prunes every project)
+    this.loadedSites.forEach(id => {
+      prune<PageMetricDaily>(siteKey(STORAGE_KEYS.PAGE_METRICS, id), 'date', st.defaultRetentionDaysDailyMetrics);
+      prune<GscQueryMetricDaily>(siteKey(STORAGE_KEYS.GSC_METRICS, id), 'date', st.defaultRetentionDaysGscQueries);
+    });
     prune<KeywordRankSnapshot>(STORAGE_KEYS.RANK_SNAPSHOTS, 'snapshotDate', st.defaultRetentionDaysRankSnapshots);
     prune<SyncJob>(STORAGE_KEYS.SYNC_JOBS, 'startedAt', st.defaultRetentionDaysSyncLogs);
     return removed;
@@ -606,17 +844,12 @@ class StorageService {
       const snapshots = this.get<KeywordRankSnapshot[]>(STORAGE_KEYS.RANK_SNAPSHOTS, initialRankSnapshots);
       this.set(STORAGE_KEYS.RANK_SNAPSHOTS, snapshots.filter(s => s.websiteId !== siteId));
 
-      // 3. Clean metrics
-      const pageMetrics = this.get<PageMetricDaily[]>(STORAGE_KEYS.PAGE_METRICS, []);
-      this.set(STORAGE_KEYS.PAGE_METRICS, pageMetrics.filter(m => m.websiteId !== siteId));
-
-      const gscMetrics = this.get<GscQueryMetricDaily[]>(STORAGE_KEYS.GSC_METRICS, []);
-      this.set(STORAGE_KEYS.GSC_METRICS, gscMetrics.filter(m => m.websiteId !== siteId));
-
-      const extras = { ...this.get<Record<string, SearchExtras>>(STORAGE_KEYS.SEARCH_EXTRAS, {}) };
-      if (extras[siteId]) {
-        delete extras[siteId];
-        this.set(STORAGE_KEYS.SEARCH_EXTRAS, extras);
+      // 3. Clean metrics, pages and AI / search visibility data (stored per project)
+      this.clearSiteData(siteId);
+      const summaries = { ...this.get<Record<string, ProjectSummary>>(STORAGE_KEYS.PROJECT_SUMMARIES, {}) };
+      if (summaries[siteId]) {
+        delete summaries[siteId];
+        this.set(STORAGE_KEYS.PROJECT_SUMMARIES, summaries);
       }
 
       // 4. Clean insights, activities, reports, sync jobs
@@ -759,7 +992,7 @@ class StorageService {
   public getSeoPageMetrics(websiteId?: string): PageMetricDaily[] {
     const all = this.getPageMetrics(websiteId);
     const chans = seoChannelSet(this.getGlobalSettings().seoChannels);
-    const key = (websiteId || '*') + '|' + this.dataVersion(STORAGE_KEYS.PAGE_METRICS) + '|' + Array.from(chans).join(',');
+    const key = (websiteId || '*') + '|' + (websiteId ? this.dataVersion(siteKey(STORAGE_KEYS.PAGE_METRICS, websiteId)) : this.dataVersion(STORAGE_KEYS.PAGE_METRICS)) + '|' + Array.from(chans).join(',');
     const hit = this.seoRows.get(key);
     if (hit && hit.src === all) return hit.rows;
     const rows = all.filter(m => chans.has(m.channelGroup || 'Unassigned'));
@@ -769,66 +1002,71 @@ class StorageService {
   }
   private seoRows = new Map<string, { src: PageMetricDaily[]; rows: PageMetricDaily[] }>();
 
-  public getPageMetrics(websiteId?: string): PageMetricDaily[] {
-    const metrics = this.get<PageMetricDaily[]>(STORAGE_KEYS.PAGE_METRICS, []);
-    if (websiteId) {
-      return this.bySite(STORAGE_KEYS.PAGE_METRICS, metrics, websiteId);
-    }
-    return metrics;
+  /**
+   * Rows of every open project in one list (memoized until one of them changes). Only projects whose data is
+   * loaded are included: screens about one project pass its id.
+   */
+  private allSites<T>(key: string): T[] {
+    const ver = this.dataVersion(key);
+    const hit = this.allViews.get(key);
+    if (hit && hit.ver === ver) return hit.rows;
+    const rows: T[] = [];
+    this.loadedSites.forEach(id => {
+      const part = this.cache[siteKey(key, id)];
+      if (Array.isArray(part)) for (const r of part) rows.push(r);
+    });
+    this.allViews.set(key, { ver, rows });
+    return rows;
   }
-  public savePageMetricsList(newMetrics: PageMetricDaily[]): void {
-    const all = this.get<PageMetricDaily[]>(STORAGE_KEYS.PAGE_METRICS, []);
-    all.push(...newMetrics);
-    this.set(STORAGE_KEYS.PAGE_METRICS, all);
+  private allViews = new Map<string, { ver: string; rows: any[] }>();
+
+  /** Writes to a project whose data is not loaded would lose rows: they are made only after ensureSite(). */
+  private siteWritable(websiteId: string): boolean {
+    if (this.loadedSites.has(websiteId)) return true;
+    console.warn('[storage] project data not loaded; write skipped for', websiteId);
+    return false;
+  }
+
+  public getPageMetrics(websiteId?: string): PageMetricDaily[] {
+    if (!websiteId) return this.allSites<PageMetricDaily>(STORAGE_KEYS.PAGE_METRICS);
+    return this.get<PageMetricDaily[]>(siteKey(STORAGE_KEYS.PAGE_METRICS, websiteId), EMPTY_LIST as PageMetricDaily[]);
   }
   public savePageMetrics(websiteId: string, metrics: PageMetricDaily[]): void {
-    const all = this.get<PageMetricDaily[]>(STORAGE_KEYS.PAGE_METRICS, []);
-    const others = all.filter(m => m.websiteId !== websiteId);
-    this.set(STORAGE_KEYS.PAGE_METRICS, [...others, ...metrics]);
+    if (!this.siteWritable(websiteId)) return;
+    this.set(siteKey(STORAGE_KEYS.PAGE_METRICS, websiteId), metrics.filter(m => !m.websiteId || m.websiteId === websiteId));
   }
 
   // GSC Metrics Daily
   public getGscMetrics(websiteId?: string): GscQueryMetricDaily[] {
-    const metrics = this.get<GscQueryMetricDaily[]>(STORAGE_KEYS.GSC_METRICS, []);
-    if (websiteId) {
-      return this.bySite(STORAGE_KEYS.GSC_METRICS, metrics, websiteId);
-    }
-    return metrics;
+    if (!websiteId) return this.allSites<GscQueryMetricDaily>(STORAGE_KEYS.GSC_METRICS);
+    return this.get<GscQueryMetricDaily[]>(siteKey(STORAGE_KEYS.GSC_METRICS, websiteId), EMPTY_LIST as GscQueryMetricDaily[]);
   }
   public getGscQueries(websiteId?: string): GscQueryMetricDaily[] {
     return this.getGscMetrics(websiteId);
   }
-  public saveGscMetricsList(newMetrics: GscQueryMetricDaily[]): void {
-    const all = this.get<GscQueryMetricDaily[]>(STORAGE_KEYS.GSC_METRICS, []);
-    all.push(...newMetrics);
-    this.set(STORAGE_KEYS.GSC_METRICS, all);
-  }
   public saveGscQueries(websiteId: string, queries: GscQueryMetricDaily[]): void {
-    const all = this.get<GscQueryMetricDaily[]>(STORAGE_KEYS.GSC_METRICS, []);
-    const others = all.filter(m => m.websiteId !== websiteId);
-    this.set(STORAGE_KEYS.GSC_METRICS, [...others, ...queries]);
+    if (!this.siteWritable(websiteId)) return;
+    this.set(siteKey(STORAGE_KEYS.GSC_METRICS, websiteId), queries.filter(m => !m.websiteId || m.websiteId === websiteId));
   }
 
-
-  // AI & search visibility data, one entry per website (a site-keyed map, merged per site on the server)
+  // AI & search visibility data, one entry per website (stored per project)
   public getSearchExtras(websiteId: string): SearchExtras | null {
-    return this.get<Record<string, SearchExtras>>(STORAGE_KEYS.SEARCH_EXTRAS, {})[websiteId] || null;
+    return this.get<Record<string, SearchExtras>>(siteKey(STORAGE_KEYS.SEARCH_EXTRAS, websiteId), {})[websiteId] || null;
   }
 
   /** Merge a partial update into a website's entry. */
   public saveSearchExtras(websiteId: string, patch: Partial<SearchExtras>): SearchExtras {
-    const all = { ...this.get<Record<string, SearchExtras>>(STORAGE_KEYS.SEARCH_EXTRAS, {}) };
+    const ck = siteKey(STORAGE_KEYS.SEARCH_EXTRAS, websiteId);
+    const all = this.get<Record<string, SearchExtras>>(ck, {});
     const next: SearchExtras = { ...(all[websiteId] || {}), ...patch, websiteId };
-    all[websiteId] = next;
-    this.set(STORAGE_KEYS.SEARCH_EXTRAS, all);
+    if (this.siteWritable(websiteId)) this.set(ck, { [websiteId]: next });
     return next;
   }
 
   // Stored / Synced Submitted Pages
   public saveSubmittedPages(websiteId: string, pages: SubmittedPageItem[]): void {
-    const storedMap = this.get<Record<string, SubmittedPageItem[]>>(STORAGE_KEYS.SUBMITTED_PAGES, {});
-    storedMap[websiteId] = pages;
-    this.set(STORAGE_KEYS.SUBMITTED_PAGES, storedMap);
+    if (!this.siteWritable(websiteId)) return;
+    this.set(siteKey(STORAGE_KEYS.SUBMITTED_PAGES, websiteId), { [websiteId]: pages });
   }
 
   /** Paths removed from All Pages; they stay hidden after later syncs. */
@@ -864,7 +1102,7 @@ class StorageService {
     hidden[websiteId] = Array.from(new Set([...(hidden[websiteId] || []), ...deletePaths])).slice(-5000);
     this.set(STORAGE_KEYS.HIDDEN_PAGES, hidden);
 
-    const stored = this.get<Record<string, SubmittedPageItem[]>>(STORAGE_KEYS.SUBMITTED_PAGES, {})[websiteId];
+    const stored = this.get<Record<string, SubmittedPageItem[]>>(siteKey(STORAGE_KEYS.SUBMITTED_PAGES, websiteId), {})[websiteId];
     if (stored?.length) this.saveSubmittedPages(websiteId, stored.filter(p => !deletePaths.has(p.cleanPath) && !deleteUrls.has(p.pageUrl)));
 
     const pageRows = this.getPageMetrics(websiteId);
@@ -881,7 +1119,7 @@ class StorageService {
     const hidden = this.hiddenPages(websiteId);
     const visible = (list: SubmittedPageItem[]) => (hidden.size ? list.filter(p => !hidden.has(p.cleanPath)) : list);
     // 1. Pages saved by the last Search Console sync
-    const storedMap = this.get<Record<string, SubmittedPageItem[]>>(STORAGE_KEYS.SUBMITTED_PAGES, {});
+    const storedMap = this.get<Record<string, SubmittedPageItem[]>>(siteKey(STORAGE_KEYS.SUBMITTED_PAGES, websiteId), {});
     const explicitPages = storedMap[websiteId];
     if (explicitPages && explicitPages.length > 0) {
       return visible(explicitPages);
@@ -1273,6 +1511,10 @@ class StorageService {
     }
     this.cache = {};
     this.epoch++;
+    this.loadedSites.clear();
+    this.siteLoads.clear();
+    this.siteSnaps.clear();
+    this.pins.clear();
   }
 
   // User Management (stored securely on the server)

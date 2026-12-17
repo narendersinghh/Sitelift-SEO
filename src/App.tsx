@@ -6,7 +6,7 @@ import { Website, DecliningPageItem, NavTab } from './types';
 import { storage } from './services/storage';
 import { initAutomationRunner } from './services/automationRunner';
 import { can } from './services/permissions';
-import { isTabEnabled, moduleOfTab, moduleLabel } from './services/modules';
+import { isTabEnabled, isModuleEnabled, moduleOfTab, moduleLabel } from './services/modules';
 import { getCurrentRoute, navigateToRoute, AppTab } from './utils/router';
 import { SaveIndicator } from './components/ui/SaveIndicator';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
@@ -82,6 +82,9 @@ const ResearchScope = lazy(() => screenLoaders.ResearchScope().then(m => ({ defa
 const PageDetailModal = lazy(() => screenLoaders.PageDetailModal().then(m => ({ default: m.PageDetailModal })));
 
 
+/** Projects whose insights were brought up to date in this visit. */
+const insightsRefreshed = new Set<string>();
+
 export function App({ onLogout }: { onLogout: () => void }) {
   
   // Initialize tab and website from URL route
@@ -117,6 +120,50 @@ export function App({ onLogout }: { onLogout: () => void }) {
 
   const viewTab: AppTab | null = isTabEnabled(activeTab) ? activeTab : null;
   const activeWebsite = websites.find(w => w.id === activeSiteId) || websites[0];
+
+  // The open project's data (metrics, pages, AI and search data) is downloaded when the project is opened.
+  const [, setSitesTick] = useState(0);
+  const [siteLoad, setSiteLoad] = useState<{ progress: string; error: string; retry: number }>({ progress: '', error: '', retry: 0 });
+  useEffect(() => storage.onSitesChange(() => setSitesTick(t => t + 1)), []);
+  const activeId = activeWebsite?.id || '';
+  const siteReady = storage.isSiteLoaded(activeId);
+  useEffect(() => {
+    if (activeId && storage.getActiveWebsiteId() !== activeId) storage.setActiveWebsiteId(activeId);
+    if (storage.isSiteLoaded(activeId)) {
+      storage.releaseOtherSites();
+      return;
+    }
+    let stop = false;
+    let paint = 0;
+    setSiteLoad(s => ({ ...s, progress: '', error: '' }));
+    storage
+      .ensureSite(activeId, {
+        onProgress: (l, t, done) => {
+          if (stop || (!done && Date.now() - paint < 250)) return;
+          paint = Date.now();
+          const mb = (n: number) => (n / 1048576).toFixed(n >= 10485760 ? 0 : 1);
+          setSiteLoad(s => ({ ...s, progress: done ? 'Preparing the data…' : `${mb(l)}${t ? ` of ${mb(t)}` : ''} MB` }));
+        }
+      })
+      .then(() => {
+        if (stop) return;
+        storage.releaseOtherSites();
+        setSitesTick(t => t + 1);
+        // insights of a project are brought up to date when it is opened (the daily automation covers open projects only)
+        if (!insightsRefreshed.has(activeId) && storage.getGlobalSettings().autoCronEnabled !== false && (isModuleEnabled('insights') || isModuleEnabled('activities'))) {
+          insightsRefreshed.add(activeId);
+          import('./services/insightEngine').then(m => m.runInsightEngine(activeId)).catch(() => { /* reported by the error hook */ });
+        }
+      })
+      .catch((e: any) => {
+        if (!stop) setSiteLoad(s => ({ ...s, error: e?.message || 'Could not load this project.' }));
+      });
+    return () => {
+      stop = true;
+    };
+  }, [activeId, siteLoad.retry]);
+  // Screens that need the open project's data wait for it; workspace screens do not.
+  const needsSite = !!viewTab && !['settings', 'users', 'deployment'].includes(viewTab as string);
 
   // URL Sync Handler
   const handleNavigateToTab = useCallback((tab: AppTab, siteId?: string) => {
@@ -242,6 +289,24 @@ export function App({ onLogout }: { onLogout: () => void }) {
           {/* One boundary per screen (reset when the screen changes): a broken screen keeps the menu and header working. */}
           <ErrorBoundary key={activeTab} label="This screen">
           <Suspense fallback={<div className="py-24 flex justify-center text-slate-400" role="status" aria-label="Loading"><Loader2 className="w-6 h-6 animate-spin" /></div>}>
+          {needsSite && activeWebsite && !siteReady ? (
+            <div className="py-24 flex flex-col items-center gap-3 text-slate-500 text-sm" role="status" data-testid="project-loading">
+              {siteLoad.error ? (
+                <>
+                  <AlertCircle className="w-6 h-6 text-rose-600" />
+                  <span className="font-semibold text-slate-800">Could not load {activeWebsite.name}</span>
+                  <span className="text-xs text-slate-500 max-w-md text-center">{siteLoad.error}</span>
+                  <button onClick={() => setSiteLoad(s => ({ ...s, retry: s.retry + 1 }))} className="px-3.5 py-2 rounded-xl text-xs font-bold bg-[#101ec5] hover:bg-blue-800 text-white transition">Try again</button>
+                </>
+              ) : (
+                <>
+                  <Loader2 className="w-6 h-6 animate-spin text-[#101ec5]" />
+                  <span>Loading {activeWebsite.name}…</span>
+                  {siteLoad.progress && <span className="text-xs text-slate-400">{siteLoad.progress}</span>}
+                </>
+              )}
+            </div>
+          ) : <>
           {!viewTab && (
             <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs max-w-xl mx-auto text-center space-y-3">
               <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-500 flex items-center justify-center mx-auto"><PowerOff className="w-6 h-6" /></div>
@@ -403,6 +468,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
           {viewTab === 'audit' && <ResearchScope module="audit" title="Site audit" project={activeWebsite}>{w => <AuditView website={w} />}</ResearchScope>}
           {viewTab === 'competitors' && <ResearchScope module="competitors" title="Competitor analysis" project={activeWebsite}>{w => <CompetitorsView website={w} />}</ResearchScope>}
           {viewTab === 'market' && <ResearchScope module="market" title="Market analysis" project={activeWebsite}>{w => <MarketView website={w} />}</ResearchScope>}
+          </>}
           </Suspense>
           </ErrorBoundary>
         </main>

@@ -91,7 +91,8 @@ export async function analyzeBusinessDetailed(
   if (!domain) throw new Error('Enter the project domain first, e.g. example.com.');
   onStage?.('reading');
   const scan = await scanSite(domain);
-  const signals = searchSignals(input.websiteId);
+  // the project's Search Console queries (its data is downloaded for this if the project is not open)
+  const signals = input.websiteId ? await storage.withSite(input.websiteId, () => searchSignals(input.websiteId)).catch(() => searchSignals()) : searchSignals();
   const scanWarning = scan.ok
     ? undefined
     : `The website ${domain} could not be read${scan.status ? ` (HTTP ${scan.status})` : ''}: ${String(scan.reason || '').replace(/\.$/, '')}. The profile was written from the name, domain${signals.queries.length ? ', Search Console queries' : ''} and the AI's general knowledge, so it is less precise. Please check it.`;
