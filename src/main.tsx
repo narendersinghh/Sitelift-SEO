@@ -18,14 +18,60 @@ const App = lazy(loadApp);
 
 type Phase = 'loading' | 'setup' | 'login' | 'ready' | 'error';
 
+const mb = (n: number) => (n / 1048576).toFixed(n >= 10485760 ? 0 : 1);
+/** No data for this long while downloading the workspace counts as stuck (the first byte may take a while: the server prepares it). */
+const STALL_MS = 45000;
+const FIRST_BYTE_MS = 120000;
+
 function Root() {
   const [phase, setPhase] = useState<Phase>('loading');
   const [error, setError] = useState('');
+  const [progress, setProgress] = useState('');
+
+  /** Download the workspace, retrying once by itself when the download stalls. */
+  const loadWorkspace = async () => {
+    for (let attempt = 1; ; attempt++) {
+      const ctl = new AbortController();
+      let last = Date.now();
+      let started = false;
+      let lastPaint = 0;
+      const timer = setInterval(() => {
+        if (Date.now() - last > (started ? STALL_MS : FIRST_BYTE_MS)) ctl.abort();
+      }, 2000);
+      try {
+        await storage.load({
+          signal: ctl.signal,
+          onProgress: (loaded, total, done) => {
+            last = Date.now();
+            started = true;
+            if (done) return setProgress('Preparing your data…');
+            if (last - lastPaint < 250) return;
+            lastPaint = last;
+            setProgress(`Downloading workspace data: ${mb(loaded)}${total ? ` of ${mb(total)}` : ''} MB${attempt > 1 ? ' (second try)' : ''}`);
+          }
+        });
+        return;
+      } catch (e: any) {
+        if (!ctl.signal.aborted) throw e;
+        if (attempt >= 2) throw new Error('Loading the workspace data stopped responding twice. Check your connection and try again; if it keeps happening, the workspace data may be too large for this device.');
+        setProgress('The download stalled. Trying again…');
+      } finally {
+        clearInterval(timer);
+      }
+    }
+  };
 
   const enter = async (user: AuthUser) => {
     storage.setAuthUser(user);
-    await Promise.all([storage.load(), storage.loadUsers().catch(() => []), loadApp()]);
-    setPhase('ready');
+    setProgress('');
+    setPhase('loading');
+    try {
+      await Promise.all([loadWorkspace(), storage.loadUsers().catch(() => []), loadApp()]);
+      setPhase('ready');
+    } catch (e: any) {
+      setError(e?.message || 'Could not load the workspace.');
+      setPhase('error');
+    }
   };
 
   const boot = async () => {
@@ -55,6 +101,7 @@ function Root() {
       <div className="flex flex-col items-center gap-3 text-slate-500 text-sm">
         <div className="w-9 h-9 border-[3px] border-blue-600 border-t-transparent rounded-full animate-spin" />
         <span>Loading your workspace…</span>
+        {progress && <span className="text-xs text-slate-400" data-testid="load-progress">{progress}</span>}
       </div>
     </div>
   );

@@ -26,7 +26,7 @@ import {
   ReportDesign
 } from '../types';
 
-import { api } from './api';
+import { api, ApiProgress } from './api';
 
 const randomToken = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
 
@@ -418,9 +418,9 @@ class StorageService {
   }
 
   /** Load the full workspace state from the server. */
-  public async load(): Promise<void> {
+  public async load(opts: { onProgress?: ApiProgress; signal?: AbortSignal } = {}): Promise<void> {
     let bytes: ArrayBuffer | null = null;
-    const res = await api<{ state: Record<string, any> }>('state', { onBody: b => (bytes = b) });
+    const res = await api<{ state: Record<string, any> }>('state', { onBody: b => (bytes = b), onProgress: opts.onProgress, signal: opts.signal });
     this.cache = { ...(res.state || {}), [STORAGE_KEYS.AUTH_USER]: this.cache[STORAGE_KEYS.AUTH_USER], [STORAGE_KEYS.USERS]: this.cache[STORAGE_KEYS.USERS] };
     this.epoch++;
     this.siteViews.clear();
@@ -455,7 +455,9 @@ class StorageService {
     }).finally(() => { this.snapsReady = null; });
     else Object.entries(state).forEach(([k, v]) => this.synced.set(k, this.snapshot(v)));
     this.failed.clear();
-    await this.replayUnsaved();
+    // Saves left over from the last visit go first, but never hold up the start for long: what has not been
+    // sent after 20 seconds stays on this device for the next attempt.
+    await Promise.race([this.replayUnsaved(), new Promise(r => setTimeout(r, 20000))]);
     if (!this.cache[STORAGE_KEYS.GLOBAL_SETTINGS]) {
       this.set(STORAGE_KEYS.GLOBAL_SETTINGS, { ...initialGlobalSettings, cronSecretToken: 'sl_' + randomToken() });
     }
