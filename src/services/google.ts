@@ -77,8 +77,13 @@ export const googleApi = {
     await api<ProjectGoogleStatus>(`google/site/${encodeURIComponent(websiteId)}`, { method: 'DELETE', body: {} });
     return googleApi.status(true);
   },
-  projectOAuthUrl: (websiteId: string) => `api/google/site/${encodeURIComponent(websiteId)}/oauth-start`
+  projectOAuthUrl: (websiteId: string) => `api/google/site/${encodeURIComponent(websiteId)}/oauth-start`,
+  /** One page's Search Console totals and query rows for two periods, read live. */
+  pageQueries: (websiteId: string, siteUrl: string, page: string, cur: [string, string], prev: [string, string]) =>
+    api<{ error?: GoogleApiError; cur?: PageQuerySide; prev?: PageQuerySide }>('google/page-queries', { body: { websiteId, siteUrl, page, cur, prev } })
 };
+
+export interface PageQuerySide { clicks: number; impressions: number; position: number | null; queries: [string, number, number, number][]; truncated: boolean }
 
 /** Open the Google consent screen in a popup; resolves when the popup reports back. */
 export function startGoogleOAuthPopup(url = 'api/google/oauth/start'): Promise<{ ok: boolean; message: string }> {

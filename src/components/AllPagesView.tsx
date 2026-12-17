@@ -22,9 +22,13 @@ import {
   X,
   Check,
   Trash2,
-  Map as MapIcon
+  Map as MapIcon,
+  SplitSquareVertical
 } from 'lucide-react';
-import { Website, SubmittedPageItem, Activity, ActivityType, PageMetricDaily } from '../types';
+import { Website, SubmittedPageItem, Activity, ActivityType, PageMetricDaily, DecliningPageItem } from '../types';
+import { computePageItem } from '../services/decliningPagesEngine';
+import { currentPeriod } from '../services/comparePeriod';
+import { lastDataDate } from '../services/siteTotals';
 import { storage } from '../services/storage';
 import { addDays, currentMonth, dataEndDate, today } from '../utils/dates';
 import { fmt, compact, StackCell, PositionCell, th, td } from './ui/metrics';
@@ -89,6 +93,8 @@ interface AllPagesViewProps {
   onNavigateToConnections?: () => void;
   onNavigateToKeywords?: () => void;
   onOpenCategories?: () => void;
+  /** Opens the period comparison (clicks, impressions, brand vs non-brand) for one page. */
+  onOpenPageDetail?: (item: DecliningPageItem) => void;
 }
 
 type PageFilter =
@@ -146,7 +152,8 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
   onOpenActivityPlanner,
   onNavigateToConnections,
   onNavigateToKeywords,
-  onOpenCategories
+  onOpenCategories,
+  onOpenPageDetail
 }) => {
   const scopeVer = useSyncExternalStore(subscribeScope, scopeVersion, scopeVersion);
   const [showOutOfScope, setShowOutOfScope] = useState(false);
@@ -905,7 +912,27 @@ export const AllPagesView: React.FC<AllPagesViewProps> = ({
 
             {/* Modal Body */}
             <div className="p-4 sm:p-6 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-6">
-              
+              {onOpenPageDetail && (() => {
+                const ld = lastDataDate(website.id);
+                const per = currentPeriod([ld.ga, ld.gsc].filter(Boolean).sort().pop() || '');
+                const open = () => {
+                  const pg = selectedPageForModal;
+                  const it = computePageItem(website.id, pg.cleanPath, [per.from, per.to], [per.prevFrom, per.prevTo], { fullUrl: pg.pageUrl, queryMode: 'top' });
+                  setSelectedPageForModal(null);
+                  setSelectedRow(null);
+                  onOpenPageDetail(it);
+                };
+                return (
+                  <button type="button" onClick={open} data-testid="open-page-compare" className="w-full p-3.5 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl text-left flex items-center gap-3 transition-colors">
+                    <SplitSquareVertical className="w-5 h-5 text-blue-700 shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-bold text-blue-900">Compare {per.label} vs {per.prevLabel}: clicks, impressions, branded vs non-branded</span>
+                      <span className="block text-[12px] text-blue-800/80">Page totals from Search Console, split by query type, including what Google does not attribute to a query.</span>
+                    </span>
+                  </button>
+                );
+              })()}
+
               {/* Metrics Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl">

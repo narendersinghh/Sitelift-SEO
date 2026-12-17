@@ -447,6 +447,8 @@ export interface DecliningPageItem {
   lossMetric?: 'sessions' | 'clicks';
   /** Organic sessions and Search Console clicks both met the decline thresholds. */
   declinedBoth?: boolean;
+  /** The compared windows: current from, current to, previous from, previous to (YYYY-MM-DD). */
+  windows?: [string, string, string, string];
   currentSessions: number;
   previousSessions: number;
   sessionChange: number;

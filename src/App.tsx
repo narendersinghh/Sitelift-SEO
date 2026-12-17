@@ -325,6 +325,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
           {viewTab === 'all_pages' && activeWebsite && (
             <AllPagesView
               website={activeWebsite}
+              onOpenPageDetail={item => setSelectedDecliningItem(item)}
               onOpenCategories={() => handleNavigateToTab('category_rules')}
               onOpenActivityPlanner={() => handleNavigateToTab('activities')}
               onNavigateToConnections={() => handleNavigateToTab('connections')}

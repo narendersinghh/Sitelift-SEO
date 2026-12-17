@@ -23,6 +23,7 @@ import { fmt, signed, ChangeCell, PositionCell, th, td } from './ui/metrics';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs, capsuleTabPanelProps } from './ui/CapsuleTabs';
 import { can } from '../services/permissions';
+import { usePageSplit, analyseSplit, SplitQuery, SplitSeg } from '../services/pageBrandSplit';
 
 interface PageDetailModalProps {
   item: DecliningPageItem | null;
@@ -60,6 +61,8 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
   const [, setScheduledVersion] = useState(0);
   const titleId = useId();
   const tabBase = `pd-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const { split, loading: splitLoading, error: splitError } = usePageSplit(website, item);
+  const [showAllQ, setShowAllQ] = useState(false);
 
   if (!item) return null;
 
@@ -74,7 +77,11 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
   };
 
   const research = item.research;
-  const hasGsc = item.currentImpressions > 0 || item.previousImpressions > 0;
+  const totC = split?.total.clicks ?? item.currentClicks;
+  const totPC = split?.total.prevClicks ?? item.previousClicks;
+  const totI = split?.total.imp ?? item.currentImpressions;
+  const totPI = split?.total.prevImp ?? item.previousImpressions;
+  const hasGsc = totI > 0 || totPI > 0 || totC > 0 || totPC > 0;
   /** "4.2%" or "—" when there were no impressions (CTR undefined). */
   const pctOrDash = (v: number, impressions: number) => (impressions > 0 ? `${fmt(v, 2)}%` : 'n/a');
   const posOrDash = (v: number) => (v > 0 ? `#${fmt(v, 1)}` : 'n/a');
@@ -173,8 +180,91 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
     }
   };
 
-  const brandedQueries = item.topLosingQueries.filter(q => (q as any).isBranded);
-  const nonBrandedQueries = item.topLosingQueries.filter(q => !(q as any).isBranded);
+  const allQ = split?.queries || [];
+  const brandedQueries = allQ.filter(q => q.isBranded);
+  const nonBrandedQueries = allQ.filter(q => !q.isBranded);
+  const analysis = split ? analyseSplit(split) : null;
+  const pctOf = (c: number, i: number) => (i > 0 ? (c / i) * 100 : 0);
+  const trendBadge = (t: 'declining' | 'growing' | 'stable') => (
+    <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[11px] font-bold px-2 py-0.5 rounded-full border normal-case tracking-normal ${t === 'declining' ? 'bg-rose-50 text-rose-700 border-rose-200' : t === 'growing' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-50 text-slate-600 border-slate-200'}`}>{t === 'stable' ? 'steady' : t}</span>
+  );
+  const sourceNote = (
+    <span className="text-[12px] text-slate-500" data-testid="split-source">
+      {splitLoading ? 'Reading this page live from Search Console…' : split?.source === 'live' ? 'Live from Search Console: every query Google reports for this page' : splitError ? `From the last sync (live read failed: ${splitError})` : 'From the last sync'}
+    </span>
+  );
+  /** KPI strip and query table for one segment (branded or non-branded). */
+  const segmentPanel = (kind: 'branded' | 'non_branded', seg: SplitSeg, list: SplitQuery[]) => {
+    const isB = kind === 'branded';
+    const label = isB ? 'Branded' : 'Non-brand';
+    const col = isB ? 'text-blue-700' : 'text-purple-700';
+    const shown = showAllQ ? list : list.slice(0, 25);
+    return (
+      <div {...capsuleTabPanelProps(tabBase, kind)} className="space-y-6 animate-in fade-in duration-150">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
+            <div className={`text-[11px] font-bold uppercase tracking-wider mb-1 ${col}`}>{label} Clicks</div>
+            <ChangeCell cur={seg.clicks} prev={seg.prevClicks} showPct />
+          </div>
+          <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
+            <div className={`text-[11px] font-bold uppercase tracking-wider mb-1 ${col}`}>{label} Impressions</div>
+            <ChangeCell cur={seg.imp} prev={seg.prevImp} showPct />
+          </div>
+          <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
+            <div className={`text-[11px] font-bold uppercase tracking-wider mb-1 ${col}`}>{label} CTR</div>
+            {ctrCell(pctOf(seg.clicks, seg.imp), pctOf(seg.prevClicks, seg.prevImp), seg.imp, seg.prevImp)}
+          </div>
+          <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
+            <div className={`text-[11px] font-bold uppercase tracking-wider mb-1 ${col}`}>{label} Avg Position</div>
+            <PositionCell cur={seg.pos} prev={seg.prevPos} />
+            <div className="text-[11px] text-slate-500 mt-1 text-right">{fmt(seg.queries)} queries (prev {fmt(seg.prevQueries)})</div>
+          </div>
+        </div>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <h4 className="min-w-0 text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
+              {isB ? <Sparkles className="w-4 h-4 text-purple-600 shrink-0" /> : <Search className="w-4 h-4 text-purple-600 shrink-0" />}
+              {isB ? 'Branded' : 'Non-branded'} queries: clicks and impressions
+            </h4>
+            {sourceNote}
+          </div>
+          {list.length === 0 ? (
+            <div className="p-8 bg-white rounded-2xl border border-slate-200 text-center text-xs text-slate-500 shadow-xs">
+              No {isB ? 'branded' : 'non-branded'} queries reported for this page in these periods.{split && (split.hidden.imp || split.hidden.prevImp) ? ' Google keeps some queries hidden (anonymised); they are in the "Not attributed to a query" column on the first tab.' : ''}
+            </div>
+          ) : (
+            <div className="border border-slate-200 rounded-2xl overflow-x-auto bg-white shadow-xs">
+              <table className="w-full text-left text-xs" data-testid={`${kind}-queries`}>
+                <thead className="bg-slate-100 border-b border-slate-200">
+                  <tr>
+                    <th className={th}>{isB ? 'Branded' : 'Non-branded'} query</th>
+                    <th className={`${th} text-right`}>Clicks</th>
+                    <th className={`${th} text-right`}>Impressions</th>
+                    <th className={`${th} text-right`}>Position</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {shown.map(q => (
+                    <tr key={q.query} className="hover:bg-slate-50 transition-colors">
+                      <td className={`${td} max-w-0 w-full`}><div className={`font-bold truncate ${isB ? 'text-blue-700' : 'text-slate-900'}`} title={q.query}>{q.query}</div></td>
+                      <td className={td}><ChangeCell cur={q.clicks} prev={q.prevClicks} /></td>
+                      <td className={td}><ChangeCell cur={q.imp} prev={q.prevImp} /></td>
+                      <td className={td}><PositionCell cur={q.pos} prev={q.prevPos} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {list.length > 25 && (
+                <button type="button" onClick={() => setShowAllQ(v => !v)} className="w-full px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-50 border-t border-slate-200">
+                  {showAllQ ? 'Show top 25' : `Show all ${list.length.toLocaleString()} queries`}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <Modal
@@ -244,78 +334,106 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
             <div {...capsuleTabPanelProps(tabBase, 'comparison')} className="space-y-6 animate-in fade-in duration-150">
               
               {/* Overall Summary Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
                   <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Organic Sessions</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{item.currentSessions.toLocaleString()}</div>
                   <div className={`text-xs font-bold mt-0.5 ${item.currentSessions < item.previousSessions ? 'text-rose-600' : 'text-emerald-700'}`}>
                     {item.previousSessions > 0 ? <>{signed(item.currentSessions - item.previousSessions)} ({signed(((item.currentSessions - item.previousSessions) / item.previousSessions) * 100,1,'%')})</> : 'n/a'}
                   </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">Prev: {item.previousSessions.toLocaleString()}</div>
                 </div>
 
-                <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total GSC Clicks</div>
-                  <div className="text-xl font-bold text-slate-900 mt-1">{hasGsc ? item.currentClicks.toLocaleString() : 'n/a'}</div>
+                <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs" data-testid="pd-clicks">
+                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">GSC Clicks</div>
+                  <div className="text-xl font-bold text-slate-900 mt-1">{hasGsc ? totC.toLocaleString() : 'n/a'}</div>
                   {hasGsc ? (
-                    <div className={`text-xs font-bold mt-0.5 ${item.clickChange < 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
-                      {signed(item.clickChange)} clicks
-                    </div>
+                    <>
+                      <div className={`text-xs font-bold mt-0.5 ${totC < totPC ? 'text-rose-600' : 'text-emerald-600'}`}>{signed(totC - totPC)} clicks</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">Prev: {totPC.toLocaleString()}</div>
+                    </>
                   ) : (
                     <div className="text-xs text-slate-500 mt-0.5">No Search Console data yet</div>
                   )}
                 </div>
 
+                <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs" data-testid="pd-impressions">
+                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">GSC Impressions</div>
+                  <div className="text-xl font-bold text-slate-900 mt-1">{hasGsc ? totI.toLocaleString() : 'n/a'}</div>
+                  {hasGsc && (
+                    <>
+                      <div className={`text-xs font-bold mt-0.5 ${totI < totPI ? 'text-rose-600' : 'text-emerald-600'}`}>{signed(totI - totPI)} impressions</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">Prev: {totPI.toLocaleString()}</div>
+                    </>
+                  )}
+                </div>
+
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
                   <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Overall CTR</div>
-                  <div className="text-xl font-bold text-slate-900 mt-1">{pctOrDash(item.currentCtr, item.currentImpressions)}</div>
-                  <div className="text-xs text-slate-500 mt-0.5">Prev: {pctOrDash(item.previousCtr, item.previousImpressions)}</div>
+                  <div className="text-xl font-bold text-slate-900 mt-1">{pctOrDash(pctOf(totC, totI), totI)}</div>
+                  <div className="text-xs text-slate-500 mt-0.5">Prev: {pctOrDash(pctOf(totPC, totPI), totPI)}</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
                   <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Avg SERP Position</div>
-                  <div className="text-xl font-bold text-slate-900 mt-1">{item.currentAvgPosition ? `#${item.currentAvgPosition}` : 'n/a'}</div>
-                  <div className="text-xs text-slate-500 mt-0.5">Prev: {item.previousAvgPosition ? `#${item.previousAvgPosition}` : 'n/a'}</div>
+                  <div className="text-xl font-bold text-slate-900 mt-1">{posOrDash(split?.total.pos ?? item.currentAvgPosition)}</div>
+                  <div className="text-xs text-slate-500 mt-0.5">Prev: {posOrDash(split?.total.prevPos ?? item.previousAvgPosition)}</div>
                 </div>
               </div>
 
               {/* Comprehensive Metric Comparison Matrix */}
-              <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-xs">
+              <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-xs" data-testid="brand-split">
                 <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                   <h4 className="min-w-0 text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
                     <SplitSquareVertical className="w-4 h-4 text-blue-600 shrink-0" />
-                    Granular Metric Comparison: Branded vs Non-Branded
+                    Branded vs Non-Branded: clicks and impressions
                   </h4>
-                  <span className="text-[12px] text-slate-500">All data directly computed from Google Search Console</span>
+                  {sourceNote}
                 </div>
 
-                {!hasGsc ? (
-                  <div className="p-6 text-center text-xs text-slate-500">No Search Console data for this page in these periods.</div>
+                {!hasGsc || !split ? (
+                  <div className="p-6 text-center text-xs text-slate-500">{!hasGsc ? 'No Search Console data for this page in these periods.' : 'Loading…'}</div>
                 ) : (
                 <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-100 border-b border-slate-200">
                     <tr>
                       <th className={th}>Metric</th>
-                      <th className={`${th} text-right text-blue-800`}>Branded</th>
-                      <th className={`${th} text-right text-purple-800`}>Non-branded</th>
+                      <th className={`${th} text-right text-blue-800`}><span className="inline-flex items-center gap-1.5">Branded {analysis && trendBadge(analysis.brand)}</span></th>
+                      <th className={`${th} text-right text-purple-800`}><span className="inline-flex items-center gap-1.5">Non-branded {analysis && trendBadge(analysis.non)}</span></th>
+                      <th className={`${th} text-right text-amber-800 bg-amber-50/60`} title="Clicks and impressions Search Console reports for the page but not for any query: anonymised and very rare searches. Lost when filtering by query, so they cannot be split into branded or non-branded.">Not attributed to a query</th>
+                      <th className={`${th} text-right text-slate-900 bg-slate-200/60`}>Page total</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white">
-                    <tr><td className={`${td} font-bold text-slate-800`}>Clicks</td><td className={td}><ChangeCell cur={research.brandClicks} prev={research.prevBrandClicks} showPct /></td><td className={td}><ChangeCell cur={research.nonBrandClicks} prev={research.prevNonBrandClicks} showPct /></td></tr>
-                    <tr><td className={`${td} font-bold text-slate-800`}>Impressions</td><td className={td}><ChangeCell cur={research.brandImpressions} prev={research.prevBrandImpressions} showPct /></td><td className={td}><ChangeCell cur={research.nonBrandImpressions} prev={research.prevNonBrandImpressions} showPct /></td></tr>
-                    <tr><td className={`${td} font-bold text-slate-800`}>CTR</td><td className={td}>{ctrCell(research.brandCtr, research.prevBrandCtr, research.brandImpressions, research.prevBrandImpressions)}</td><td className={td}>{ctrCell(research.nonBrandCtr, research.prevNonBrandCtr, research.nonBrandImpressions, research.prevNonBrandImpressions)}</td></tr>
-                    <tr><td className={`${td} font-bold text-slate-800`}>Avg position</td><td className={td}><PositionCell cur={Number(research.brandAvgPosition)} prev={Number(research.prevBrandAvgPosition)} /></td><td className={td}><PositionCell cur={Number(research.nonBrandAvgPosition)} prev={Number(research.prevNonBrandAvgPosition)} /></td></tr>
-                    <tr><td className={`${td} font-bold text-slate-800`}>Queries</td><td className={`${td} text-right font-mono font-bold`}>{fmt(research.brandQueriesCount)}</td><td className={`${td} text-right font-mono font-bold`}>{fmt(research.nonBrandQueriesCount)}</td></tr>
+                    <tr data-testid="split-clicks"><td className={`${td} font-bold text-slate-800`}>Clicks</td><td className={td}><ChangeCell cur={split.brand.clicks} prev={split.brand.prevClicks} showPct /></td><td className={td}><ChangeCell cur={split.non.clicks} prev={split.non.prevClicks} showPct /></td><td className={`${td} bg-amber-50/40`}><ChangeCell cur={split.hidden.clicks} prev={split.hidden.prevClicks} showPct /></td><td className={`${td} bg-slate-50`}><ChangeCell cur={split.total.clicks} prev={split.total.prevClicks} showPct /></td></tr>
+                    <tr data-testid="split-impressions"><td className={`${td} font-bold text-slate-800`}>Impressions</td><td className={td}><ChangeCell cur={split.brand.imp} prev={split.brand.prevImp} showPct /></td><td className={td}><ChangeCell cur={split.non.imp} prev={split.non.prevImp} showPct /></td><td className={`${td} bg-amber-50/40`}><ChangeCell cur={split.hidden.imp} prev={split.hidden.prevImp} showPct /></td><td className={`${td} bg-slate-50`}><ChangeCell cur={split.total.imp} prev={split.total.prevImp} showPct /></td></tr>
+                    <tr><td className={`${td} font-bold text-slate-800`}>CTR</td><td className={td}>{ctrCell(pctOf(split.brand.clicks, split.brand.imp), pctOf(split.brand.prevClicks, split.brand.prevImp), split.brand.imp, split.brand.prevImp)}</td><td className={td}>{ctrCell(pctOf(split.non.clicks, split.non.imp), pctOf(split.non.prevClicks, split.non.prevImp), split.non.imp, split.non.prevImp)}</td><td className={`${td} bg-amber-50/40`}>{ctrCell(pctOf(split.hidden.clicks, split.hidden.imp), pctOf(split.hidden.prevClicks, split.hidden.prevImp), split.hidden.imp, split.hidden.prevImp)}</td><td className={`${td} bg-slate-50`}>{ctrCell(pctOf(split.total.clicks, split.total.imp), pctOf(split.total.prevClicks, split.total.prevImp), split.total.imp, split.total.prevImp)}</td></tr>
+                    <tr><td className={`${td} font-bold text-slate-800`}>Avg position</td><td className={td}><PositionCell cur={split.brand.pos} prev={split.brand.prevPos} /></td><td className={td}><PositionCell cur={split.non.pos} prev={split.non.prevPos} /></td><td className={`${td} bg-amber-50/40 text-right text-slate-400 font-mono`} title="Google gives no position for queries it does not report">n/a</td><td className={`${td} bg-slate-50`}><PositionCell cur={split.total.pos} prev={split.total.prevPos} /></td></tr>
+                    <tr><td className={`${td} font-bold text-slate-800`}>Queries</td><td className={td}><ChangeCell cur={split.brand.queries} prev={split.brand.prevQueries} /></td><td className={td}><ChangeCell cur={split.non.queries} prev={split.non.prevQueries} /></td><td className={`${td} bg-amber-50/40 text-right text-slate-400 font-mono`}>n/a</td><td className={`${td} bg-slate-50`}><ChangeCell cur={split.total.queries} prev={split.total.prevQueries} /></td></tr>
                   </tbody>
                 </table>
                 </div>
                 )}
-                <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 text-[12px] text-slate-600">
-                  {research.brandLoss + research.nonBrandLoss > 0
-                    ? <>Most of the drop comes from <strong className="text-slate-900">{research.nonBrandLoss >= research.brandLoss ? 'non-branded' : 'branded'}</strong> searches ({fmt(Math.max(research.nonBrandLoss, research.brandLoss))} of {fmt(research.brandLoss + research.nonBrandLoss)} lost clicks).</>
-                    : hasGsc
-                      ? <>Search clicks are not down for this page; look at GA4 sessions from other channels.</>
-                      : <>No Search Console data for this page in these periods.</>}
+                {hasGsc && split && (
+                  <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 text-[12px] text-slate-500">
+                    Page total = branded + non-branded + not attributed to a query. "Not attributed to a query" is what Google reports for the page but leaves out of its query rows (anonymised and very rare searches), so it is lost when traffic is filtered into branded and non-branded.{split.truncated ? ' Google returned its maximum of 25,000 query rows, so some rare queries are also in that column.' : ''}
+                  </div>
+                )}
+                <div className="px-4 py-3 bg-white border-t border-slate-200 space-y-1.5" data-testid="split-analysis">
+                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">What changed (clicks and impressions; small ups and downs ignored)</div>
+                  {analysis ? (
+                    <ul className="space-y-1">
+                      {analysis.lines.map((l, i) => (
+                        <li key={i} className="flex items-start gap-2 text-[12px] text-slate-700">
+                          <span className={`mt-1.5 w-1.5 h-1.5 rounded-full shrink-0 ${l.tone === 'down' ? 'bg-rose-500' : l.tone === 'up' ? 'bg-emerald-500' : l.tone === 'flat' ? 'bg-slate-400' : 'bg-blue-500'}`} />
+                          <span>{l.text}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <div className="text-[12px] text-slate-500">Loading…</div>
+                  )}
                 </div>
               </div>
 
@@ -357,165 +475,9 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
             </div>
           )}
 
-          {/* TAB 2: BRANDED METRICS BREAKDOWN */}
-          {activeTab === 'branded' && research && (
-            <div {...capsuleTabPanelProps(tabBase, 'branded')} className="space-y-6 animate-in fade-in duration-150">
-              
-              {/* Branded KPI Strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[11px] font-bold text-blue-700 uppercase tracking-wider">Branded Clicks</div>
-                  <div className="text-xl font-bold text-slate-900 mt-1">{research.brandClicks.toLocaleString()}</div>
-                  <div className="text-xs text-amber-600 font-bold mt-0.5">
-                    {signed(-research.brandLoss)} ({signed(-Number(research.brandLossPct),1,'%')})
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-1">Prev: {research.prevBrandClicks.toLocaleString()} clicks</div>
-                </div>
-
-                <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[11px] font-bold text-blue-700 uppercase tracking-wider">Branded Impressions</div>
-                  <div className="text-xl font-bold text-slate-900 mt-1">{research.brandImpressions.toLocaleString()}</div>
-                  <div className="text-xs text-slate-700 font-medium mt-0.5">
-                    Prev: {research.prevBrandImpressions.toLocaleString()}
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-1">Impressions: {signed(-research.brandImpLoss)} ({signed(-Number(research.brandImpLossPct),1,'%')})</div>
-                </div>
-
-                <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[11px] font-bold text-blue-700 uppercase tracking-wider">Branded CTR</div>
-                  <div className="text-xl font-bold text-slate-900 mt-1">{pctOrDash(research.brandCtr, research.brandImpressions)}</div>
-                  <div className="text-xs text-slate-500 mt-0.5">Prev: {pctOrDash(research.prevBrandCtr, research.prevBrandImpressions)}</div>
-                  <div className="text-[11px] text-slate-500 mt-1">Brand navigation CTR</div>
-                </div>
-
-                <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[11px] font-bold text-blue-700 uppercase tracking-wider">Branded Avg Position</div>
-                  <div className="text-xl font-bold text-slate-900 mt-1">{posOrDash(research.brandAvgPosition)}</div>
-                  <div className="text-xs text-slate-500 mt-0.5">Prev: {posOrDash(research.prevBrandAvgPosition)}</div>
-                  <div className="text-[11px] text-slate-500 mt-1">{research.brandQueriesCount} active queries</div>
-                </div>
-              </div>
-
-              {/* Branded Losing Queries Table */}
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                  <h4 className="min-w-0 text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-purple-600 shrink-0" />
-                    Branded Search Queries Performance & Decline
-                  </h4>
-                  <span className="whitespace-nowrap text-[12px] text-slate-500">{brandedQueries.length} branded queries tracked</span>
-                </div>
-
-                {brandedQueries.length === 0 ? (
-                  <div className="p-8 bg-white rounded-2xl border border-slate-200 text-center text-xs text-slate-500 shadow-xs">
-                    No individual branded queries suffered significant drop over this period.
-                  </div>
-                ) : (
-                  <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-xs">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-100 border-b border-slate-200">
-                        <tr>
-                          <th className={th}>Branded query</th>
-                          <th className={`${th} text-right`}>Clicks</th>
-                          <th className={`${th} text-right`}>Position</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 bg-white">
-                        {brandedQueries.map((q, idx) => (
-                          <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                            <td className={`${td} max-w-0 w-full`}><div className="font-bold text-blue-700 truncate" title={q.query}>{q.query}</div></td>
-                            <td className={td}><ChangeCell cur={q.currentClicks} prev={q.previousClicks} /></td>
-                            <td className={td}><PositionCell cur={Number(q.currentPosition)} prev={Number(q.previousPosition)} /></td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-
-            </div>
-          )}
-
-          {/* TAB 3: NON-BRANDED METRICS BREAKDOWN */}
-          {activeTab === 'non_branded' && research && (
-            <div {...capsuleTabPanelProps(tabBase, 'non_branded')} className="space-y-6 animate-in fade-in duration-150">
-              
-              {/* Non-Branded KPI Strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[11px] font-bold text-purple-700 uppercase tracking-wider">Non-Brand Clicks</div>
-                  <div className="text-xl font-bold text-slate-900 mt-1">{research.nonBrandClicks.toLocaleString()}</div>
-                  <div className="text-xs text-rose-600 font-bold mt-0.5">
-                    {signed(-research.nonBrandLoss)} ({signed(-Number(research.nonBrandLossPct),1,'%')})
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-1">Prev: {research.prevNonBrandClicks.toLocaleString()} clicks</div>
-                </div>
-
-                <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[11px] font-bold text-purple-700 uppercase tracking-wider">Non-Brand Impressions</div>
-                  <div className="text-xl font-bold text-slate-900 mt-1">{research.nonBrandImpressions.toLocaleString()}</div>
-                  <div className="text-xs text-slate-700 font-medium mt-0.5">
-                    Prev: {research.prevNonBrandImpressions.toLocaleString()}
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-1">Impressions: {signed(-research.nonBrandImpLoss)} ({signed(-Number(research.nonBrandImpLossPct),1,'%')})</div>
-                </div>
-
-                <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[11px] font-bold text-purple-700 uppercase tracking-wider">Non-Brand CTR</div>
-                  <div className="text-xl font-bold text-slate-900 mt-1">{pctOrDash(research.nonBrandCtr, research.nonBrandImpressions)}</div>
-                  <div className="text-xs text-slate-500 mt-0.5">Prev: {pctOrDash(research.prevNonBrandCtr, research.prevNonBrandImpressions)}</div>
-                  <div className="text-[11px] text-slate-500 mt-1">Generic search CTR</div>
-                </div>
-
-                <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
-                  <div className="text-[11px] font-bold text-purple-700 uppercase tracking-wider">Non-Brand Avg Position</div>
-                  <div className="text-xl font-bold text-slate-900 mt-1">{posOrDash(research.nonBrandAvgPosition)}</div>
-                  <div className="text-xs text-slate-500 mt-0.5">Prev: {posOrDash(research.prevNonBrandAvgPosition)}</div>
-                  <div className="text-[11px] text-slate-500 mt-1">{research.nonBrandQueriesCount} active queries</div>
-                </div>
-              </div>
-
-              {/* Non-Branded Losing Queries Table */}
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                  <h4 className="min-w-0 text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
-                    <Search className="w-4 h-4 text-purple-600 shrink-0" />
-                    Non-Branded Search Queries Performance & SERP Displacement
-                  </h4>
-                  <span className="whitespace-nowrap text-[12px] text-slate-500">{nonBrandedQueries.length} generic queries tracked</span>
-                </div>
-
-                {nonBrandedQueries.length === 0 ? (
-                  <div className="p-8 bg-white rounded-2xl border border-slate-200 text-center text-xs text-slate-500 shadow-xs">
-                    No individual non-branded queries suffered significant drop over this period.
-                  </div>
-                ) : (
-                  <div className="border border-slate-200 rounded-2xl overflow-hidden bg-white shadow-xs">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-100 border-b border-slate-200">
-                        <tr>
-                          <th className={th}>Non-branded query</th>
-                          <th className={`${th} text-right`}>Clicks</th>
-                          <th className={`${th} text-right`}>Position</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 bg-white">
-                        {nonBrandedQueries.map((q, idx) => (
-                          <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                            <td className={`${td} max-w-0 w-full`}><div className="font-bold text-slate-900 truncate" title={q.query}>{q.query}</div></td>
-                            <td className={td}><ChangeCell cur={q.currentClicks} prev={q.previousClicks} /></td>
-                            <td className={td}><PositionCell cur={Number(q.currentPosition)} prev={Number(q.previousPosition)} /></td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-
-            </div>
-          )}
+          {/* TAB 2 and 3: BRANDED / NON-BRANDED */}
+          {activeTab === 'branded' && split && segmentPanel('branded', split.brand, brandedQueries)}
+          {activeTab === 'non_branded' && split && segmentPanel('non_branded', split.non, nonBrandedQueries)}
 
           {/* TAB 4: REMEDIATION ROADMAP */}
           {activeTab === 'action_plan' && (

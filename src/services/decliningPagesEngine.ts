@@ -1,3 +1,4 @@
+import { segmentTrend } from '../utils/trafficMove';
 import { addDays, dataEndDate, rollingWindow } from '../utils/dates';
 import { PageMetricDaily, GscQueryMetricDaily, DecliningPageItem, DecliningPriority, PageResearchBreakdown } from '../types';
 import { storage } from './storage';
@@ -248,7 +249,7 @@ const pct = (num: number, den: number, d = 1) => (den > 0 ? Number(((num / den) 
 function buildPageItem(
   p: PageAgg,
   gscData: GscAgg,
-  labels: { dateRangeLabel: string; comparisonPeriodLabel: string },
+  labels: { dateRangeLabel: string; comparisonPeriodLabel: string; windows?: [string, string, string, string] },
   queryMode: 'losing' | 'top' = 'losing'
 ): DecliningPageItem {
   // Page-level Search Console totals (the Pages report) replace the sums of the query rows, which leave out anonymised queries.
@@ -463,8 +464,9 @@ function buildPageItem(
     prevNonBrandAvgPosition,
     nonBrandQueriesCount,
 
-    isBrandDeclining: brandLossPct > 15,
-    isNonBrandDeclining: nonBrandLossPct > 10,
+    // Clicks and impressions together; small ups and downs do not count.
+    isBrandDeclining: segmentTrend({ clicks: gscData.curBrandClicks, prevClicks: gscData.prevBrandClicks, imp: gscData.curBrandImp, prevImp: gscData.prevBrandImp }) === 'declining',
+    isNonBrandDeclining: segmentTrend({ clicks: gscData.curNonBrandClicks, prevClicks: gscData.prevNonBrandClicks, imp: gscData.curNonBrandImp, prevImp: gscData.prevNonBrandImp }) === 'declining',
     ctrStatus,
     impressionsStatus,
     rankingStatus,
@@ -503,7 +505,8 @@ function buildPageItem(
     topLosingQueries: queryList,
     research,
     dateRangeLabel: labels.dateRangeLabel,
-    comparisonPeriodLabel: labels.comparisonPeriodLabel
+    comparisonPeriodLabel: labels.comparisonPeriodLabel,
+    windows: labels.windows
   };
 }
 
@@ -533,7 +536,7 @@ export function computePageItem(
     p.pt = emptyTotals();
     for (const r of pd) if (r[1] === key) addTotalsRow(p.pt, r, w);
   }
-  return buildPageItem(p, g, { dateRangeLabel: `${w.curStart} to ${w.curEnd}`, comparisonPeriodLabel: `${w.prevStart} to ${w.prevEnd}` }, opts.queryMode || 'top');
+  return buildPageItem(p, g, { dateRangeLabel: `${w.curStart} to ${w.curEnd}`, comparisonPeriodLabel: `${w.prevStart} to ${w.prevEnd}`, windows: [w.curStart, w.curEnd, w.prevStart, w.prevEnd] }, opts.queryMode || 'top');
 }
 
 const addTotalsRow = (t: PageTotals, r: [string, string, number, number, number | null], w: Windows) => {
@@ -780,7 +783,7 @@ function computeDecliningPagesNow(
     if (!declining || otherCategory.has(p.pagePath)) return;
     const g = emptyGscAgg();
     (gscByKey.get(p.pagePath) || []).forEach(r => addGscRow(g, r, w));
-    const item = buildPageItem(p, g, { dateRangeLabel, comparisonPeriodLabel }, 'losing');
+    const item = buildPageItem(p, g, { dateRangeLabel, comparisonPeriodLabel, windows: [curStartStr, curEndStr, prevStartStr, prevEndStr] }, 'losing');
     item.declinedBoth = bySessions && byClicks;
     if (basis === 'clicks' || (!bySessions && byClicks)) {
       item.lossMetric = 'clicks';
