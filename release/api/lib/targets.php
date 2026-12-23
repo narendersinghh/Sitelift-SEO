@@ -336,7 +336,7 @@ function target_audit_info(string $id): ?array
         $st = json_decode((string) @file_get_contents(data_dir() . '/modules/audit/' . $id . '/' . $cur['runId'] . '/state.json'), true);
         $running = ($st['status'] ?? '') === 'running';
     }
-    $full = array_values(array_filter($runs, fn($r) => ($r['mode'] ?? 'site') !== 'list' && isset($r['score'])))[0] ?? $runs[0] ?? null;
+    $full = array_values(array_filter($runs, fn($r) => ($r['mode'] ?? 'site') !== 'list' && empty($r['listKey']) && isset($r['score'])))[0] ?? $runs[0] ?? null;
     return $full || $running ? ['count' => count($runs), 'score' => isset($full['score']) ? (int) $full['score'] : null, 'at' => $full['finishedAt'] ?? null, 'running' => $running] : null;
 }
 

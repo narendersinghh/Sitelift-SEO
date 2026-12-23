@@ -256,11 +256,18 @@ function audit_phase_init(array &$state, array $site, float $deadline): void
         return;
     }
 
-    // Seed the crawl with the homepage and the sitemap queue.
-    $hid = audit_url_add($urls, $home, 0, -1, AUDIT_F_LINK | AUDIT_F_QUEUED);
+    // Seed the crawl with the homepage and the sitemap queue. A sitemap audit checks only the sitemap's URLs.
+    $only = ($state['mode'] ?? 'site') === 'sitemap';
+    $q = $only ? [] : [audit_url_add($urls, $home, 0, -1, AUDIT_F_LINK | AUDIT_F_QUEUED)];
     audit_urls_save($dir, $urls);
-    audit_queue_save($dir, ['q' => [$hid], 'qs' => [], 'retry' => []]);
+    audit_queue_save($dir, ['q' => $q, 'qs' => [], 'retry' => []]);
     $sm = [];
+    if ($only && ($state['sitemapUrl'] ?? '') !== '') {
+        $abs = audit_url_resolve($state['origin'] . '/', $state['sitemapUrl']) ?? $state['sitemapUrl'];
+        $state['sitemaps'] = ['queue' => [['url' => $abs, 'source' => 'given']], 'files' => [], 'urlCount' => 0, 'overCap' => 0, 'inRobots' => count($rob['sitemaps']) > 0];
+        $state['phase'] = 'sitemaps';
+        return;
+    }
     foreach ($rob['sitemaps'] as $s) {
         $abs = audit_url_resolve($state['origin'] . '/', $s);
         if ($abs !== null) {
@@ -332,7 +339,27 @@ function audit_phase_sitemaps(array &$state, float $deadline): void
     audit_write_file($dir . '/smalt.json', $alts);
     if (!$state['sitemaps']['queue']) {
         $state['phase'] = 'crawl';
+        if (($state['mode'] ?? 'site') === 'sitemap' && !$queue['qs'] && !$queue['q']) {
+            audit_fail($state, audit_no_sitemap_reason($state));
+        }
     }
+}
+
+/** Why a sitemap audit has nothing to check. */
+function audit_no_sitemap_reason(array $state): string
+{
+    $files = array_values(array_filter($state['sitemaps']['files'], fn($f) => $f['kind'] !== 'absent'));
+    $read = array_filter($files, fn($f) => in_array($f['kind'], ['urlset', 'index'], true));
+    if ($read) {
+        if ($state['sitemaps']['urlCount'] > 0) {
+            return 'The page filters in the settings skip every URL of the sitemap.';
+        }
+        $other = array_values(array_filter(array_map(fn($f) => (string) (audit_url_parts((string) ($f['foreignSamples'][0] ?? ''))['host'] ?? ''), $read)))[0] ?? '';
+        return 'The sitemap lists no pages of this website' . ($other !== '' ? ', only of ' . $other : '') . '.';
+    }
+    $given = ($state['sitemapUrl'] ?? '') !== '';
+    $why = $files ? ' ' . $files[0]['url'] . ': ' . rtrim($files[0]['errors'][0] ?? 'it could not be read', '.') . '.' : '';
+    return ($given ? 'This sitemap could not be read.' : 'No sitemap was found in robots.txt or at /sitemap.xml.') . $why . ' Enter another sitemap address, or audit the whole website instead';
 }
 
 /** Max known URLs for a run (keeps memory and files bounded). */

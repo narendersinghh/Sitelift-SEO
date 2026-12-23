@@ -22,6 +22,34 @@ function audit_is_list(array $run): bool
     return ($run['mode'] ?? 'site') === 'list';
 }
 
+/** Did this audit look for all pages by itself (not a URL list, not the sitemap only)? */
+function audit_is_whole(array $run): bool
+{
+    return ($run['mode'] ?? 'site') === 'site';
+}
+
+/** Does this audit cover only a chosen part of the website: a URL list, or one sitemap that was named? */
+function audit_is_part(array $run): bool
+{
+    return audit_is_list($run) || (($run['mode'] ?? 'site') === 'sitemap' && ($run['listKey'] ?? '') !== '');
+}
+
+/** Address of a sitemap as typed: '' (find it), a path, or a full URL. Null when it is none of these. */
+function audit_parse_sitemap_url(string $v): ?string
+{
+    $v = trim($v);
+    if ($v === '' || ($v[0] === '/' && !str_starts_with($v, '//') && !preg_match('/\s/', $v))) {
+        return mb_substr($v, 0, 1000);
+    }
+    if (!preg_match('~^https?://~i', $v)) {
+        if (!preg_match('~^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?/~i', $v)) {
+            return null;
+        }
+        $v = 'https://' . $v;
+    }
+    return preg_match('/\s/', $v) || strlen($v) > 1000 ? null : audit_url_norm($v);
+}
+
 /** Audits that can be compared automatically: full audits with full audits, list audits with the same list. */
 function audit_same_kind(array $a, array $b): bool
 {
@@ -190,7 +218,7 @@ function audit_delete_runs(string $siteId, array $ids): int
         // The schedule counts from the last full audit, also when that audit is deleted.
         $last = (string) (module_read('audit', $siteId, 'last_start', [])['at'] ?? '');
         foreach ($gone as $r) {
-            if (!audit_is_list($r) && (string) $r['startedAt'] > $last) {
+            if (audit_is_whole($r) && (string) $r['startedAt'] > $last) {
                 $last = (string) $r['startedAt'];
             }
         }
@@ -205,6 +233,9 @@ function audit_delete_runs(string $siteId, array $ids): int
         }
         foreach ($gone as $r) {
             audit_rmdir(audit_run_dir($siteId, (string) $r['id']));
+        }
+        if (!$left) {
+            audit_shots_clear($siteId);
         }
         return count($gone);
     });
@@ -345,8 +376,9 @@ function audit_compare_runs(string $siteId, string $a, string $b): array
         'errors' => $s['counts']['error'], 'warnings' => $s['counts']['warning'], 'notices' => $s['counts']['notice'], 'avgTtfb' => $s['stats']['avgTtfb'] ?? null, 'psiMobile' => $s['cwv']['psiMobile'] ?? null, 'extBroken' => $s['links']['extBroken'] ?? null];
     $catA = array_column($sa['categories'], 'score', 'id');
     $notes = [];
-    if (($sa['mode'] ?? 'site') !== ($sb['mode'] ?? 'site')) {
-        $notes[] = 'One of these audits covers the whole website and the other a list of URLs, so many pages count as added or gone.';
+    if (!audit_same_kind($sa, $sb) && (($sa['mode'] ?? 'site') !== ($sb['mode'] ?? 'site') || isset($sa['listKey'], $sb['listKey']))) {
+        $name = fn(array $s) => ['list' => 'a list of URLs', 'sitemap' => empty($s['listKey']) ? 'the pages in the sitemap' : 'the pages in one sitemap'][$s['mode'] ?? 'site'] ?? 'the whole website';
+        $notes[] = 'The older audit covers ' . $name($sa) . ' and the newer one ' . $name($sb) . ($name($sa) === $name($sb) ? ', but not the same one' : '') . ', so many pages count as added or gone.';
     }
     if (!empty($sa['partial']) || !empty($sb['partial']) || !empty($sa['crawl']['limitHit']) || !empty($sb['crawl']['limitHit'])) {
         $notes[] = 'At least one audit did not crawl the whole website (stopped early or page limit), so "New page" and "Page gone" may only mean that the crawler took another route.';
