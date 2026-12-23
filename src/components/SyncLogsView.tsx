@@ -6,6 +6,7 @@ import { fmt, StackCell, th, td } from './ui/metrics';
 import { triggerAutomatedRun, fetchServerCronStatus, serverCron, ServerCronStatus as BaseCronStatus, ServerCronRun, ServerCronTrigger } from '../services/automationRunner';
 import { api } from '../services/api';
 import { can, isFullAdmin } from '../services/permissions';
+import { dateTimeText } from '../utils/dates';
 import { aiConfigured } from '../services/aiService';
 
 /** Scheduling layers reported by the server (GET /api/cron/status → scheduling). */
@@ -623,7 +624,6 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
                 const ok = (job.status as string) === 'success' || job.status === 'completed';
                 const bad = !skippedJob && ((job.status as string) === 'error' || job.status === 'failed');
                 const secs = job.endedAt ? Math.max(0, (new Date(job.endedAt).getTime() - new Date(job.startedAt).getTime()) / 1000) : null;
-                const when = new Date(job.startedAt);
                 return (
                   <tr key={job.id} className="hover:bg-slate-50 transition-colors">
                     <td className={td + ' max-w-0 w-full'}>
@@ -631,7 +631,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
                       {job.errorMessage ? (
                         <div className={`text-[12px] mt-0.5 line-clamp-2 ${skippedJob ? 'text-amber-700' : 'text-rose-700'}`} title={job.errorMessage}>{job.errorMessage}</div>
                       ) : (
-                        <div className="text-[11px] text-slate-400 mt-0.5 md:hidden">{when.toLocaleString()}</div>
+                        <div className="text-[11px] text-slate-400 mt-0.5 md:hidden">{dateTimeText(job.startedAt)}</div>
                       )}
                     </td>
                     <td className={td + ' whitespace-nowrap'}>
@@ -642,7 +642,7 @@ export const SyncLogsView: React.FC<SyncLogsViewProps> = ({ website: _website, o
                     </td>
                     <td className={td + ' hidden sm:table-cell'}><StackCell main={job.recordsProcessed != null ? fmt(job.recordsProcessed) : 'n/a'} /></td>
                     <td className={td + ' hidden md:table-cell'}>
-                      <StackCell main={<span className="font-sans font-medium text-slate-700">{when.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, {when.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>} sub={secs !== null ? (secs < 60 ? `${fmt(secs, 1)}s` : `${fmt(secs / 60, 1)} min`) : undefined} />
+                      <StackCell main={<span className="font-sans font-medium text-slate-700">{dateTimeText(job.startedAt)}</span>} sub={secs !== null ? (secs < 60 ? `${fmt(secs, 1)}s` : `${fmt(secs / 60, 1)} min`) : undefined} />
                     </td>
                   </tr>
                 );

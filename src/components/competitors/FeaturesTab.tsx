@@ -39,7 +39,7 @@ export const FeaturesTab: React.FC<TabProps> = (props: TabProps) => {
                   <tr key={o.domain} className={o.isSite ? 'bg-blue-50/40' : ''}>
                     <td className={tdc}>
                       <span className="inline-flex items-center gap-1.5">
-                        {tracked.has(o.domain) && <span className="w-2 h-2 rounded-full" style={{ background: color(o.domain) }} aria-hidden="true" />}
+                        {tracked.has(o.domain) && <span className="w-2 h-2 rounded-full shrink-0" style={{ background: color(o.domain) }} aria-hidden="true" />}
                         <span className="font-semibold text-slate-900">{o.domain}</span>
                         {o.isSite && <Pill tone="blue">You</Pill>}
                         {o.isCompetitor && <Pill>Competitor</Pill>}
@@ -63,7 +63,7 @@ export const FeaturesTab: React.FC<TabProps> = (props: TabProps) => {
               <tbody className="divide-y divide-slate-100">
                 {a.features.snippetOpportunities.map(o => (
                   <tr key={o.keyword}>
-                    <td className={`${tdc} font-semibold text-slate-900`}>{o.keyword}</td>
+                    <td className={`${tdc} min-w-[150px] font-semibold text-slate-900`}>{o.keyword}</td>
                     <td className={`${tdc} text-right`}><PosCell p={o.sitePos} /></td>
                     <td className={tdc}>{o.owner || 'n/a'}</td>
                     <td className={`${tdc} text-right font-mono`}>{num(o.weight)}</td>

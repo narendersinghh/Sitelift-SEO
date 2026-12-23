@@ -174,6 +174,7 @@ export function useAudit(siteId: string): UseAudit {
       const s = kind === 'start' ? await auditApi.start(siteId, o) : await auditApi[kind](siteId);
       setStatus(s);
       if (kind === 'start') setStalled(null);
+      if (kind === 'stop' && status?.run?.pausedUntil) setLoopKey(k => k + 1); // do not wait for the pause to end
       return null;
     } catch (e) {
       const msg = errorMessage(e, 'The request failed.');

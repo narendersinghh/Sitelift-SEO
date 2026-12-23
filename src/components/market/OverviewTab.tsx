@@ -53,10 +53,10 @@ export const OverviewTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
           label={`${demandLabel} impressions`}
           source="measured"
           value={ti ? compact(ti.last.total) : 'n/a'}
-          pill={<ChangePill pct={ti?.levelChangePct} title={`Last ${ti?.days ?? ''} days vs the ${ti?.days ?? ''} days before`} />}
+          pill={ti && ti.levelChangePct !== null ? <ChangePill pct={ti.levelChangePct} title={`Last ${ti.days} days vs the ${ti.days} days before`} /> : null}
           sub={ti ? `${fmtRange(ti.last.from, ti.last.to)}${ti.prev ? ` vs ${compact(ti.prev.total)} before` : ''}` : 'n/a'}
         />
-        <Kpi label={`${demandLabel} clicks`} source="measured" value={tc ? compact(tc.last.total) : 'n/a'} pill={<ChangePill pct={tc?.levelChangePct} />} sub={tc ? `Last ${tc.days} days` : 'n/a'} />
+        <Kpi label={`${demandLabel} clicks`} source="measured" value={tc ? compact(tc.last.total) : 'n/a'} pill={tc && tc.levelChangePct !== null ? <ChangePill pct={tc.levelChangePct} /> : null} sub={tc ? `Last ${tc.days} days` : 'n/a'} />
         <Kpi
           label="Year over year"
           source="measured"
@@ -70,6 +70,7 @@ export const OverviewTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
           sub={ti?.last.slopePctPer30d !== null && ti?.last.slopePctPer30d !== undefined ? `Impressions per 30 days, ${ti.direction}${ti.prev?.slopePctPer30d !== null && ti.prev?.slopePctPer30d !== undefined ? `; ${fmtSigned(ti.prev.slopePctPer30d, 1)} in the 90 days before` : ''}` : 'n/a'}
         />
         <Kpi
+          className="col-span-2 lg:col-span-1"
           label="Brand share"
           source="measured"
           value={fmtPct(a.brand?.brandShareClicks, 1)}

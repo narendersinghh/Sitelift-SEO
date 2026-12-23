@@ -68,7 +68,7 @@ export const PagesTab: React.FC<{
   const exportCsv = async () => {
     setExporting(true);
     try {
-      await auditApi.download(siteId, 'pages', { run });
+      await auditApi.download(siteId, 'pages', { ...query, offset: undefined, limit: undefined, run });
     } catch (e) {
       setError(errorMessage(e, 'Export failed.'));
     } finally {
@@ -77,6 +77,7 @@ export const PagesTab: React.FC<{
   };
 
   const facets = data?.facets;
+  const filtered = !!(query.q || query.cls || query.indexable || query.issue || query.sev || query.sitemap || query.folder);
   return (
     <div className="space-y-4">
       <div className="inline-flex rounded-xl border border-slate-200 overflow-hidden" role="group" aria-label="View">
@@ -121,7 +122,7 @@ export const PagesTab: React.FC<{
             <option value="yes">In sitemap</option>
             <option value="no">Not in sitemap</option>
           </select>
-          <button type="button" className={btnGhost} onClick={exportCsv} disabled={exporting}>
+          <button type="button" className={btnGhost} onClick={exportCsv} disabled={exporting || !data?.total} title={filtered ? `Download the ${fmtN(data?.total ?? 0)} pages that match the filters` : 'Download all pages'}>
             {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
             CSV
           </button>
@@ -167,7 +168,7 @@ export const PagesTab: React.FC<{
                 <SortTh k="ls" label="Link score" {...sortProps} className="text-right" title="1 to 100: how strongly the internal links of the website point to this page" />
                 <SortTh k="ttfb" label="TTFB" {...sortProps} className="text-right" />
                 <SortTh k="bytes" label="Size" {...sortProps} className="text-right" />
-                {showClicks && <SortTh k="clicks" label="Clicks" {...sortProps} className="text-right" title="Search Console clicks, last 30 days" />}
+                {showClicks && <SortTh k="clicks" label="Clicks" {...sortProps} className="text-right" title="Search Console clicks, last 28 days" />}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -292,7 +293,7 @@ const Folders: React.FC<{ siteId: string; run?: string; version: number; onOpen:
               <th className={thCls + ' text-right'} title="Average link score of the pages, 1 to 100">
                 Link score
               </th>
-              {clicks && <th className={thCls + ' text-right'}>Clicks (30 days)</th>}
+              {clicks && <th className={thCls + ' text-right'}>Clicks (28 days)</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">

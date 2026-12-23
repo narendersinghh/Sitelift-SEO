@@ -30,7 +30,7 @@ export interface TabProps {
 }
 
 /** Drives a run while the screen is open: one ~40 s batch after another, with back-off on errors. */
-function useRunDriver(siteId: string, state: CmpRunState | undefined, canRun: boolean, onState: (s: CmpRunState) => void, onDone: () => void) {
+function useRunDriver(siteId: string, state: CmpRunState | undefined, canRun: boolean, onState: (s: CmpRunState) => void, onDone: (s: CmpRunState) => void) {
   const [paused, setPaused] = useState(false);
   const [stepError, setStepError] = useState('');
   const alive = useRef(true);
@@ -51,7 +51,7 @@ function useRunDriver(siteId: string, state: CmpRunState | undefined, canRun: bo
           fails = 0;
           setStepError('');
           onState(s);
-          if (s.status !== 'running') { onDone(); return; }
+          if (s.status !== 'running') { onDone(s); return; }
           if (s.busy || !canRun) await new Promise(r => setTimeout(r, canRun ? 4000 : 10000));
         } catch (e) {
           fails++;
@@ -74,7 +74,7 @@ export const CompetitorsView: React.FC<{ website: Website }> = ({ website }: { w
   const [error, setError] = useState('');
   const [tab, setTab] = useState<TabId>('overview');
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -105,9 +105,10 @@ export const CompetitorsView: React.FC<{ website: Website }> = ({ website }: { w
   }, [data, website.id]);
 
   const onState = useCallback((s: CmpRunState) => setData(d => (d ? { ...d, state: s } : d)), []);
-  const onDone = useCallback(() => {
+  const onDone = useCallback((s: CmpRunState) => {
     reload();
-    setNotice('The run finished. The analysis below is up to date.');
+    // A failed or stopped run says so in the run card.
+    setNotice(s.status === 'done' ? { tone: 'ok', text: `The run finished.${s.failed ? ` ${s.failed} of ${s.total} searches failed.` : ''} The analysis below is up to date.` } : null);
   }, [reload]);
   const driver = useRunDriver(website.id, data?.state, !!data?.canRun, onState, onDone);
 
@@ -135,12 +136,13 @@ export const CompetitorsView: React.FC<{ website: Website }> = ({ website }: { w
 
   const act = async (fn: () => Promise<CmpRunState>) => {
     setBusy(true);
+    setNotice(null);
     try {
       const s = await fn();
       onState(s);
       driver.setPaused(false);
     } catch (e) {
-      setNotice(errorMessage(e));
+      setNotice({ tone: 'error', text: errorMessage(e) });
     } finally {
       setBusy(false);
     }
@@ -152,7 +154,7 @@ export const CompetitorsView: React.FC<{ website: Website }> = ({ website }: { w
     { id: 'gaps' as const, label: 'Gaps', count: a ? a.gapCount : undefined },
     { id: 'h2h' as const, label: 'Head to head' },
     { id: 'features' as const, label: 'SERP features' },
-    { id: 'ideas' as const, label: 'Keyword ideas' },
+    { id: 'ideas' as const, label: 'Ideas', title: 'Keyword ideas' },
     { id: 'profiles' as const, label: 'Profiles' },
     { id: 'setup' as const, label: 'Setup and run' },
     { id: 'method' as const, label: 'Method and settings' }
@@ -223,9 +225,9 @@ export const CompetitorsView: React.FC<{ website: Website }> = ({ website }: { w
       )}
 
       {notice && (
-        <Notice tone="ok" className="flex items-center gap-2">
-          <span>{notice}</span>
-          <button type="button" className="ml-auto underline font-semibold" onClick={() => setNotice('')}>Dismiss</button>
+        <Notice tone={notice.tone} className="flex items-center gap-2">
+          <span>{notice.text}</span>
+          <button type="button" className="ml-auto underline font-semibold" onClick={() => setNotice(null)}>Dismiss</button>
         </Notice>
       )}
 

@@ -39,6 +39,14 @@ export const isChunkLoadError = (e: unknown): boolean => {
   return /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Loading chunk [\w-]+ failed|ChunkLoadError/i.test(m);
 };
 
+/** Thrown by a browser extension: its own code is the first stack frame (or it is named in the message). Not an error of this app. */
+export const isExtensionError = (message: string, detail = ''): boolean => {
+  const ext = /[a-z-]*extension:\/\//i;
+  if (ext.test(message)) return true;
+  const frame = detail.split('\n').find(l => /^\s*(at\s|\S*@)|^\s*[a-z-]+:\/\//i.test(l) && l.includes('://'));
+  return !!frame && ext.test(frame);
+};
+
 const currentRoute = () => {
   try {
     return window.location.hash || '#/';
@@ -53,6 +61,7 @@ export function reportError(r: ErrorReport): void {
   try {
     const message = trim(String(r.message || 'Unknown error').trim(), 1000);
     const source = r.source || 'frontend';
+    if (source === 'frontend' && isExtensionError(message, r.detail)) return;
     const key = source + '|' + message;
     const now = Date.now();
     const last = recent.get(key);
@@ -136,6 +145,7 @@ export function installErrorReporter(): void {
     // Browser noise that is not a bug in the app.
     if (!msg || /ResizeObserver loop|^Script error\.?$/i.test(msg)) return;
     const where = ev.filename ? `${ev.filename}:${ev.lineno}:${ev.colno}` : '';
+    if (isExtensionError(where)) return;
     reportError({
       message: ev.error ? errorText(ev.error).message : msg,
       detail: (ev.error?.stack as string) || where,
@@ -148,6 +158,8 @@ export function installErrorReporter(): void {
     // API errors are reported by the API hook below (5xx, network, 409); 4xx are expected validation answers.
     if (reason instanceof ApiError) return;
     if (reason && (reason as any).name === 'AbortError') return;
+    // an import that was not wrapped by Vite's preload helper (reloadForNewVersion allows one reload a minute)
+    if (isChunkLoadError(reason) && reloadForNewVersion()) return;
     const t = errorText(reason);
     reportError({ message: 'Unhandled promise rejection: ' + t.message, detail: t.detail, source: 'frontend', level: isChunkLoadError(reason) ? 'warning' : 'error' });
   });

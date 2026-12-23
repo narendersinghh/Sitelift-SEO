@@ -187,11 +187,57 @@ export interface SyncResult {
  * Only sources with a saved property are synced.
  */
 /** Sync GA4 + Search Console for a project (its stored data is downloaded first if it is not open). */
-export function syncWebsiteGoogleData(website: Website, days = 90): Promise<SyncResult> {
+export function syncWebsiteGoogleData(website: Website, days?: number): Promise<SyncResult> {
   return storage.withSite(website.id, () => syncGoogleData(website, days));
 }
 
-async function syncGoogleData(website: Website, days: number): Promise<SyncResult> {
+/** History fetched the first time a property is synced, so "last 90 days vs previous 90 days" works at once (as CG_FIRST_DAYS on the server). */
+const FIRST_DAYS = 180;
+/** Most rows kept per project and collection: the oldest days go first. */
+const MAX_SITE_ROWS = 160000;
+const MAX_PAGE_DAILY = 200000;
+
+/** Stored rows from before the fetched window (the newest days that fit), then the fetched ones. */
+const keepOlder = <T extends { date: string }>(stored: T[], fresh: T[], from: string): T[] => {
+  const perDay = new Map<string, number>();
+  for (const r of stored) if (r.date < from) perDay.set(r.date, (perDay.get(r.date) || 0) + 1);
+  let room = MAX_SITE_ROWS - fresh.length;
+  let cut = '9';
+  for (const [d, n] of Array.from(perDay).sort((a, b) => (a[0] < b[0] ? 1 : -1))) {
+    if ((room -= n) < 0) break;
+    cut = d;
+  }
+  return cut === '9' ? fresh : [...stored.filter(r => r.date < from && r.date >= cut), ...fresh];
+};
+const firstDay = (rows: { date: string }[], from: string) => rows.reduce((d, r) => (r.date < d ? r.date : d), from);
+const addDay = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+
+/** Clicks per page and day: older stored days are kept when they connect to the fetched ones. */
+const keepOlderPageDaily = (stored: SearchExtras['pageDaily'], rows: PageDailyRow[], from: string, to: string): SearchExtras['pageDaily'] => {
+  if (!stored?.rows || stored.from >= from || stored.to < addDay(from, -1)) return { from, to, rows };
+  const perDay = new Map<string, number>();
+  for (const r of stored.rows) if (r[0] < from) perDay.set(r[0], (perDay.get(r[0]) || 0) + 1);
+  let room = MAX_PAGE_DAILY - rows.length;
+  let cut = stored.from;
+  for (const [d, n] of Array.from(perDay).sort((a, b) => (a[0] < b[0] ? 1 : -1))) {
+    if ((room -= n) < 0) {
+      cut = addDay(d, 1);
+      break;
+    }
+  }
+  return { from: cut < from ? cut : from, to, rows: [...rows, ...stored.rows.filter(r => r[0] < from && r[0] >= cut)] };
+};
+/** Row ids by day, so kept and fetched rows never share one. */
+const dayIds = (prefix: string) => {
+  const n = new Map<string, number>();
+  return (date: string) => {
+    const i = (n.get(date) ?? -1) + 1;
+    n.set(date, i);
+    return `${prefix}-${date}-${i}`;
+  };
+};
+
+async function syncGoogleData(website: Website, asked?: number): Promise<SyncResult> {
   const gaConn = storage.getGaConnections()[website.id];
   const gscConn = storage.getGscConnections()[website.id];
   const siteUrl = gscConn?.siteUrl || website.gscSiteUrl || '';
@@ -204,9 +250,19 @@ async function syncGoogleData(website: Website, days: number): Promise<SyncResul
   }
 
   const startedAt = new Date().toISOString();
+  const isNew = (source: string, c?: { dataSource?: string; dataFrom?: string }) => !!source && (!c?.dataFrom || c.dataSource !== source);
+  let days = asked ?? (isNew(siteUrl, gscConn) || isNew(propertyId, gaConn) ? FIRST_DAYS : 90);
   let data: any;
+  const load = () => api('google/fetch', { body: { siteUrl, propertyId, days, websiteId: website.id }, noReport: days > 90 });
   try {
-    data = await api('google/fetch', { body: { siteUrl, propertyId, days, websiteId: website.id } });
+    data = await load().catch(e => {
+      if (days <= 90 || e?.status === 401) throw e;
+      return null;
+    });
+    if (days > 90 && (!data || data.gsc?.error || data.ga4?.error)) {
+      days = 90; // the long first import did not work: the usual period is better than nothing
+      data = await load();
+    }
   } catch (e: any) {
     result.errors.push({ message: e?.message || 'Could not reach Google.' });
     result.summary = result.errors[0].message;
@@ -223,11 +279,13 @@ async function syncGoogleData(website: Website, days: number): Promise<SyncResul
       storage.saveGscConnection({ ...(gscConn || { websiteId: website.id, siteUrl }), status: 'error', lastError: data.gsc.error.message, lastSyncStatus: 'failed' } as GscConnection);
     } else {
       const rows: any[] = data.gsc.rows || [];
-      const list: GscQueryMetricDaily[] = rows.map((r, i) => {
+      const from: string = data.gsc.from || data.startDate;
+      const nextId = dayIds(`gsc-${website.id}`);
+      const list: GscQueryMetricDaily[] = rows.map(r => {
         const [date, query, page, clicks, impressions, ctr, position] = r;
         const q = String(query);
         return {
-          id: `gsc-${website.id}-${i}`,
+          id: nextId(date),
           websiteId: website.id,
           date,
           query: q,
@@ -243,11 +301,14 @@ async function syncGoogleData(website: Website, days: number): Promise<SyncResul
           isBranded: brand.some(b => q.toLowerCase().includes(b))
         };
       });
-      storage.saveGscQueries(website.id, list);
+      const all = gscConn?.dataSource && gscConn.dataSource !== siteUrl ? list : keepOlder(storage.getGscQueries(website.id), list, from);
+      storage.saveGscQueries(website.id, all);
       result.gscRows = list.length;
 
       const byPage = new Map<string, GscQueryMetricDaily[]>();
+      const pagesFrom: string = data.gsc.pagesFrom || from; // the page list describes its own period
       list.forEach(q => {
+        if (q.date < pagesFrom) return;
         const arr = byPage.get(q.pageUrl);
         if (arr) arr.push(q);
         else byPage.set(q.pageUrl, [q]);
@@ -298,7 +359,9 @@ async function syncGoogleData(website: Website, days: number): Promise<SyncResul
         };
       });
       // Cast: PageIndexStatus has no 'unknown' and the check fields are not optional in types.ts yet.
-      storage.saveSubmittedPages(website.id, pages as unknown as SubmittedPageItem[]);
+      // No page list: only that request failed, so the stored list stays.
+      if (data.gsc.pages) storage.saveSubmittedPages(website.id, pages as unknown as SubmittedPageItem[]);
+      else if (data.gsc.pagesError) result.errors.push({ ...data.gsc.pagesError, message: 'Search Console page list: ' + data.gsc.pagesError.message });
       result.pages = pages.length;
       storage.saveGscConnection({
         ...(gscConn || { websiteId: website.id, siteUrl, createdAt: now }),
@@ -308,7 +371,9 @@ async function syncGoogleData(website: Website, days: number): Promise<SyncResul
         lastSyncedAt: now,
         lastSyncAt: now,
         lastSyncStatus: 'success',
-        autoSyncEnabled: true
+        autoSyncEnabled: true,
+        dataSource: siteUrl,
+        dataFrom: firstDay(all, from)
       } as GscConnection);
       addJob(website.id, 'gsc_daily_sync', startedAt, list.length);
     }
@@ -322,11 +387,13 @@ async function syncGoogleData(website: Website, days: number): Promise<SyncResul
     } else {
       const host = website.domain.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
       const rows: any[] = data.ga4.rows || [];
-      const list: PageMetricDaily[] = rows.map((r, i) => {
+      const from: string = data.ga4.from || data.startDate;
+      const nextId = dayIds(`ga4-${website.id}`);
+      const list: PageMetricDaily[] = rows.map(r => {
         const [date, path, channel, sessions, users, engaged, engRate, keyEvents] = r;
         const ch = String(channel || 'Unassigned');
         return {
-          id: `ga4-${website.id}-${i}`,
+          id: nextId(date),
           websiteId: website.id,
           date,
           pagePath: path,
@@ -346,10 +413,12 @@ async function syncGoogleData(website: Website, days: number): Promise<SyncResul
           conversions: keyEvents
         };
       });
-      storage.savePageMetrics(website.id, list);
+      const all = gaConn?.dataSource && gaConn.dataSource !== propertyId ? list : keepOlder(storage.getPageMetrics(website.id), list, from);
+      storage.savePageMetrics(website.id, all);
       result.ga4Rows = list.length;
       const sessionMap: Record<string, number> = {};
-      list.forEach(m => (sessionMap[m.cleanPath] = (sessionMap[m.cleanPath] || 0) + m.sessions));
+      const sumFrom: string = data.gsc?.pagesFrom || addDay(data.endDate, -89);
+      list.forEach(m => m.date >= sumFrom && (sessionMap[m.cleanPath] = (sessionMap[m.cleanPath] || 0) + m.sessions));
       const current = storage.getSubmittedPages(website.id);
       if (current.length) {
         storage.saveSubmittedPages(
@@ -368,7 +437,9 @@ async function syncGoogleData(website: Website, days: number): Promise<SyncResul
         lastSyncedAt: now,
         lastSyncAt: now,
         lastSyncStatus: 'success',
-        autoSyncEnabled: true
+        autoSyncEnabled: true,
+        dataSource: propertyId,
+        dataFrom: firstDay(all, from)
       } as GaConnection);
       addJob(website.id, 'ga4_daily_sync', startedAt, list.length);
     }
@@ -431,9 +502,15 @@ async function syncExtras(website: Website, days: number): Promise<{ ok: boolean
   }
   const from: string = data.startDate;
   const to: string = data.endDate;
-  const prev = storage.getSearchExtras(website.id);
+  // History of another Search Console or GA4 property does not belong to this one.
+  const stored = storage.getSearchExtras(website.id);
+  const gone: Partial<SearchExtras> = {
+    ...(stored?.gscSource !== undefined && stored.gscSource !== siteUrl ? { searchTypes: undefined, branded: undefined, rankSegments: undefined, webDaily: undefined, pageDaily: undefined, startDate: undefined } : {}),
+    ...(stored?.gaSource !== undefined && stored.gaSource !== propertyId ? { aiReferrals: undefined, channelDaily: undefined, startDate: undefined } : {})
+  };
+  const prev = stored && { ...stored, ...gone };
   const errors: string[] = [];
-  const patch: Partial<SearchExtras> = { syncedAt: new Date().toISOString() };
+  const patch: Partial<SearchExtras> = { ...gone, syncedAt: new Date().toISOString(), gscSource: siteUrl, gaSource: propertyId };
 
   // ---- GA4 AI assistant referrals ----
   if (propertyId && data.aiReferrals) {
@@ -518,7 +595,7 @@ async function syncExtras(website: Website, days: number): Promise<{ ok: boolean
       errors.push('Clicks per page (Search Console): ' + patch.pageDailyError);
     } else {
       const rows: PageDailyRow[] = (data.pageDaily.rows || []).map((r: any[]) => [String(r[0]), String(r[1]), Number(r[2]) || 0, Number(r[3]) || 0, r[4] === null || r[4] === undefined ? null : Number(r[4])]);
-      patch.pageDaily = { from, to, rows };
+      patch.pageDaily = keepOlderPageDaily(prev?.pageDaily, rows, data.pageDaily.from || from, to);
       patch.pageDailyError = undefined;
     }
   }

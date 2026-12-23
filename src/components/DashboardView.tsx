@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   TrendingUp,
   TrendingDown,
@@ -14,17 +14,19 @@ import {
 } from 'lucide-react';
 import { Website, DecliningPageItem } from '../types';
 import { storage } from '../services/storage';
-import { computeDecliningPages } from '../services/decliningPagesEngine';
+import { canCompareDeclines, computeDecliningPages, historyNote, projectDeclineOptions } from '../services/decliningPagesEngine';
+import { rankMove } from '../services/rankTracker';
+import { ensureSitemap, scopeVersion, subscribeScope } from '../services/pageClassify';
 import { recordSummary, refreshSummaries, storedPeriod } from '../services/projectSummaries';
 
 /** A portfolio cell whose project is still being summarized (or could not be). */
 const pending = (failed: boolean) =>
   failed ? <span className="text-[12px] text-slate-400" title="This project's data could not be loaded">n/a</span> : <span className="text-[12px] text-slate-400" aria-label="Working out" title="Working out this project's numbers">...</span>;
 import { getEffectiveTimezone } from '../data/geoConstants';
-import { fmt, signed, StackCell, th, td } from './ui/metrics';
+import { fmt, signedPct, StackCell, th, td } from './ui/metrics';
 import { can } from '../services/permissions';
 import { gaTotals, gscTotals, lastDataDate } from '../services/siteTotals';
-import { declineOptions, useCompare } from '../services/comparePeriod';
+import { useCompare } from '../services/comparePeriod';
 import { PeriodBar } from './ui/PeriodBar';
 import { seoChannelLabel } from '../services/channels';
 const pctChange = (cur: number, prev: number) => (prev > 0 ? ((cur - prev) / prev) * 100 : null);
@@ -62,7 +64,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const lastData = website ? lastDataDate(website.id) : { ga: '', gsc: '' };
   const latest = [lastData.ga, lastData.gsc].filter(Boolean).sort().pop() || '';
   const { cmp, setCmp, period } = useCompare(latest);
-  const dOpts = declineOptions(period);
+
+  // Which pages count depends on the sitemap: same scope as Declining Pages.
+  useSyncExternalStore(subscribeScope, scopeVersion, scopeVersion);
+  useEffect(() => ensureSitemap(website?.id || ''), [website?.id]);
 
   // Only the open project's data is in the browser. Other projects show their kept summaries (see
   // projectSummaries.ts); outdated ones are worked out again in the background, one project at a time.
@@ -123,7 +128,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const gaConn = gaConnections[website.id];
   const gscConn = gscConnections[website.id];
 
-  const declineSummary = computeDecliningPages(website.id, dOpts).summary;
+  const declineSummary = computeDecliningPages(website.id, projectDeclineOptions(website.id, period)).summary;
+  const history = historyNote(website.id, period);
+  const declineCount = canCompareDeclines(website.id, period) ? declineSummary.totalDecliningPages : null;
 
   // Totals for the open project over the chosen period (organic sessions only; exact Google totals once synced).
   const gaCur = gaTotals(website.id, period.from, period.to);
@@ -131,13 +138,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const scCur = gscTotals(website.id, period.from, period.to);
   const scPrev = gscTotals(website.id, period.prevFrom, period.prevTo);
   const totalSessions = gaCur.sessions;
-  const sessionsChange = gaPrev.has ? pctChange(totalSessions, gaPrev.sessions) : null;
+  const sessionsChange = gaCur.has && gaPrev.complete ? pctChange(totalSessions, gaPrev.sessions) : null;
   const totalClicks = scCur.clicks;
-  const clicksChange = scPrev.has ? pctChange(totalClicks, scPrev.clicks) : null;
+  const clicksChange = scCur.has && scPrev.complete ? pctChange(totalClicks, scPrev.clicks) : null;
   const totalImpressions = scCur.impressions;
   const seoLabel = seoChannelLabel(globalSettings.seoChannels);
-  // The period runs past the latest synced day (Google lags 2 to 3 days, or the last sync is older).
-  const partial = !!latest && latest < period.to && period.from <= latest;
+  /** Why a total has no change next to it. */
+  const noChange = (cur: boolean, prev: { has: boolean }) =>
+    !cur ? (cmp.preset === 'mtd' ? 'No data yet this month' : `No data for ${period.label}`) : prev.has ? `Data for ${period.prevLabel} is not complete` : `No data for ${period.prevLabel} to compare`;
   const hasGa = !!gaConn?.propertyId;
   const hasGsc = !!gscConn?.siteUrl;
   const syncLabel = hasGa && hasGsc ? 'GA4 & Search Console linked' : hasGa ? 'GA4 linked · Search Console not linked' : hasGsc ? 'Search Console linked · GA4 not linked' : 'Google not linked yet';
@@ -145,16 +153,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const top3Keywords = keywords.filter(k => k.currentRank && k.currentRank <= 3);
   const top10Keywords = keywords.filter(k => k.currentRank && k.currentRank <= 10);
-  const rankGains = keywords.filter(k => k.currentRank && k.previousRank && k.currentRank < k.previousRank);
-  const rankDrops = keywords.filter(k => k.currentRank && k.previousRank && k.currentRank > k.previousRank);
+  const rankGains = keywords.filter(k => rankMove(k) === 'improved');
+  const rankDrops = keywords.filter(k => rankMove(k) === 'declined');
+
+  const lostText = [
+    declineSummary.totalTrafficLoss > 0 && `${fmt(declineSummary.totalTrafficLoss)} organic sessions`,
+    declineSummary.totalClickLoss > 0 && `${fmt(declineSummary.totalClickLoss)} search clicks`
+  ].filter(Boolean).join(' and ');
 
   // The open project's numbers, kept so the other users' overview does not have to download this project.
   const ownNumbers = {
-    sessions: totalSessions,
-    sessionsPrev: gaPrev.has ? gaPrev.sessions : null,
-    clicks: totalClicks,
-    clicksPrev: scPrev.has ? scPrev.clicks : null,
-    declining: declineSummary ? declineSummary.totalDecliningPages : null,
+    sessions: gaCur.has ? totalSessions : null,
+    sessionsPrev: gaPrev.complete ? gaPrev.sessions : null,
+    clicks: scCur.has ? totalClicks : null,
+    clicksPrev: scPrev.complete ? scPrev.clicks : null,
+    declining: declineCount,
     loss: declineSummary ? declineSummary.totalTrafficLoss : null
   };
   const ownSig = `${website.id}|${periodSig}|${JSON.stringify(ownNumbers)}`;
@@ -178,11 +191,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     return {
       site,
+      known: !!n,
       unknown,
       sessions: n ? n.sessions : null,
-      sessionsChange: n && n.sessionsPrev !== null ? pctChange(n.sessions, n.sessionsPrev) : null,
+      sessionsChange: n && n.sessions !== null && n.sessionsPrev !== null ? pctChange(n.sessions, n.sessionsPrev) : null,
       clicks: n ? n.clicks : null,
-      clicksChange: n && n.clicksPrev !== null ? pctChange(n.clicks, n.clicksPrev) : null,
+      clicksChange: n && n.clicks !== null && n.clicksPrev !== null ? pctChange(n.clicks, n.clicksPrev) : null,
       totalKeywords: siteKeywords.length,
       top3: siteTop3,
       top10: siteTop10,
@@ -217,7 +231,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
             <div className="text-xs text-slate-500 flex items-center gap-2 flex-wrap font-medium">
               <span>Timezone: <strong className="text-slate-700">{getEffectiveTimezone(website.timezone, globalSettings.timezone)}</strong></span>
-              <span className="text-slate-300">•</span>
+              <span className="hidden sm:inline text-slate-300">•</span>
               <span className={`font-semibold flex items-center gap-1 ${hasGa && hasGsc ? 'text-emerald-700' : hasGa || hasGsc ? 'text-amber-700' : 'text-slate-500'}`}>
                 <span className={`w-2 h-2 rounded-full inline-block ${hasGa && hasGsc ? 'bg-emerald-500' : hasGa || hasGsc ? 'bg-amber-500' : 'bg-slate-400'}`}></span> {syncLabel}
               </span>
@@ -236,7 +250,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             onClick={onNavigateToDeclining}
             className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 border border-rose-300 rounded-xl text-rose-900 font-bold transition shadow-xs"
           >
-            Declining ({declineSummary.totalDecliningPages})
+            Declining ({declineCount ?? 'n/a'})
           </button>
           <button
             onClick={onNavigateToActivities}
@@ -251,7 +265,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <PeriodBar cmp={cmp} setCmp={setCmp} period={period} latest={latest} />
 
       {/* Primary Multi-Color KPI Stats Grid (At Top) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         
         {/* GA4 Sessions (Blue Theme) */}
         <div className="p-5 bg-blue-50/60 border border-blue-200 hover:border-blue-300 rounded-2xl shadow-xs transition-all relative overflow-hidden">
@@ -261,15 +275,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <Users className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-3xl font-extrabold text-slate-900 mt-2">{totalSessions.toLocaleString()}</div>
+          <div className="text-3xl font-extrabold text-slate-900 mt-2">{gaCur.has ? totalSessions.toLocaleString() : 'n/a'}</div>
           <div className="text-[11px] text-slate-500 font-semibold truncate" title={seoLabel}>{period.label} · {seoLabel}</div>
           <div className={`text-xs font-bold mt-1.5 flex items-center gap-1 ${sessionsChange === null ? 'text-slate-500' : sessionsChange >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
             {sessionsChange === null ? (
-              <span>{hasGa ? `No data for ${period.prevLabel} to compare` : 'Link GA4 to see sessions'}</span>
+              <span>{hasGa || gaCur.has ? noChange(gaCur.has, gaPrev) : 'Link GA4 to see sessions'}</span>
             ) : (
               <>
                 {sessionsChange >= 0 ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
-                <span>{signed(sessionsChange,1,'%')} vs {period.prevLabel}</span>
+                <span>{signedPct(sessionsChange)} vs {period.prevLabel}</span>
               </>
             )}
           </div>
@@ -283,18 +297,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <Search className="w-4 h-4" />
             </div>
           </div>
-          <div className="text-3xl font-extrabold text-slate-900 mt-2">{totalClicks.toLocaleString()}</div>
+          <div className="text-3xl font-extrabold text-slate-900 mt-2">{scCur.has ? totalClicks.toLocaleString() : 'n/a'}</div>
           <div className="text-[11px] text-slate-500 font-semibold">{period.label} · Google Search</div>
-          {!hasGsc && totalImpressions === 0 ? (
-            <div className="text-xs font-bold mt-1.5 text-slate-500">Link Search Console to see clicks</div>
+          {!scCur.has ? (
+            <div className="text-xs font-bold mt-1.5 text-slate-500">{hasGsc ? noChange(false, scPrev) : 'Link Search Console to see clicks'}</div>
           ) : (
           <div className="text-xs text-slate-700 mt-1.5 flex items-center gap-x-3 gap-y-1 flex-wrap font-semibold">
             <span className="whitespace-nowrap">CTR: <strong className="text-purple-800 font-bold">{avgCtr !== null ? `${avgCtr}%` : 'n/a'}</strong></span>
             <span className="whitespace-nowrap">Impr: <strong className="text-slate-900 font-bold">{compact(totalImpressions)}</strong></span>
-            {clicksChange !== null && (
-              <>
-                <span className={`whitespace-nowrap ${clicksChange >= 0 ? 'text-emerald-700' : 'text-rose-700'}`} title={`Clicks compared with ${period.prevLabel}`}>{signed(clicksChange,1,'%')} vs prev.</span>
-              </>
+            {clicksChange !== null ? (
+              <span className={`whitespace-nowrap ${clicksChange >= 0 ? 'text-emerald-700' : 'text-rose-700'}`} title={`Clicks compared with ${period.prevLabel}`}>{signedPct(clicksChange)} vs {period.prevLabel}</span>
+            ) : (
+              <span className="text-slate-500">{noChange(true, scPrev)}</span>
             )}
           </div>
           )}
@@ -316,8 +330,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
           <div className="flex items-baseline gap-2 mt-2">
             <span className="text-3xl font-extrabold text-slate-900">{top3Keywords.length}</span>
-            <span className="text-xs text-amber-800 font-bold">in Top 3</span>
-            <span className="text-xs text-slate-600 font-semibold">({top10Keywords.length} in Top 10)</span>
+            <span className="text-xs text-amber-800 font-bold whitespace-nowrap">in Top 3</span>
+            <span className="text-xs text-slate-600 font-semibold whitespace-nowrap">({top10Keywords.length} in Top 10)</span>
           </div>
           {keywords.length === 0 ? (
             <div className="text-xs font-bold mt-1.5 text-slate-500">No keywords tracked yet</div>
@@ -349,19 +363,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             )}
           </div>
           <div className="flex items-baseline gap-2 mt-2">
-            <span className="text-3xl font-extrabold text-slate-900">{declineSummary.totalDecliningPages}</span>
+            <span className="text-3xl font-extrabold text-slate-900">{(gaCur.has || scCur.has) && declineCount !== null ? declineCount : 'n/a'}</span>
             <span className="text-xs text-rose-800 font-bold">{declineSummary.totalDecliningPages === 1 ? 'page losing traffic' : 'pages losing traffic'}</span>
           </div>
           <div className="text-xs text-rose-800 mt-1 font-bold">
-            {declineSummary.totalTrafficLoss > 0 ? `−${declineSummary.totalTrafficLoss.toLocaleString()} organic sessions lost, ${period.label} vs ${period.prevLabel}` : 'No traffic losses detected'}
+            {lostText ? `${lostText} lost, ${period.label} vs ${period.prevLabel}` : declineSummary.totalDecliningPages || history ? '' : !gaCur.has && !scCur.has ? noChange(false, gaPrev) : 'No traffic losses detected'}
           </div>
+          {history && <div className="text-[11px] text-slate-600 mt-1" data-testid="dash-history">{history}</div>}
         </div>
 
       </div>
 
       {/* Portfolio Overview & All Projects Table */}
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm space-y-0">
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50">
           <div className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
             <Globe className="w-4 h-4 text-blue-600" />
             All Tracked Projects ({allWebsites.length})
@@ -369,7 +384,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {onNavigateToWebsites && can('projects') && (
             <button
               onClick={onNavigateToWebsites}
-              className="flex items-center gap-1 px-3 py-1 bg-blue-600 hover:bg-blue-700 rounded-lg text-xs font-semibold text-white transition shadow-xs"
+              className="flex items-center gap-1 whitespace-nowrap shrink-0 px-3 py-1 bg-blue-600 hover:bg-blue-700 rounded-lg text-xs font-semibold text-white transition shadow-xs"
             >
               <Plus className="w-3 h-3" />
               <span>Add / Manage Projects</span>
@@ -382,7 +397,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
                 <th className={th}>Project</th>
-                <th className={th + ' text-right'} title={`Organic sessions, ${period.label} (change vs ${period.prevLabel})`}>Organic sessions</th>
+                <th className={th + ' text-right'} title={`Organic sessions, ${period.label} (change vs ${period.prevLabel})`}><span className="hidden sm:inline">Organic sessions</span><span className="sm:hidden">Sessions</span></th>
                 <th className={th + ' text-right hidden sm:table-cell'} title={`Search Console clicks, ${period.label} (change vs ${period.prevLabel})`}>Clicks</th>
                 <th className={th + ' text-right hidden md:table-cell'}>Keywords</th>
                 <th className={th + ' text-right'}>Declining</th>
@@ -405,25 +420,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   >
                     <td className={td + ' max-w-0 w-full'}>
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className={`w-8 h-8 shrink-0 rounded-lg flex items-center justify-center font-bold text-sm ${isCurrent ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-700'}`}>
+                        <div className={`hidden sm:flex w-8 h-8 shrink-0 rounded-lg items-center justify-center font-bold text-sm ${isCurrent ? 'bg-blue-600 text-white' : 'bg-slate-200 text-slate-700'}`}>
                           {item.site.name.charAt(0)}
                         </div>
                         <div className="min-w-0">
-                          <div className="font-semibold text-slate-900 truncate">{item.site.name}{isCurrent && <span className="ml-1.5 text-[11px] text-blue-700 font-bold">● current</span>}</div>
-                          <div className="flex items-center gap-2 text-[11px] mt-0.5 min-w-0">
-                            <span className="text-slate-500 font-mono truncate">{item.site.domain}</span>
-                            {dot(item.gaStatus === 'connected', 'GA4')}
-                            {dot(item.gscStatus === 'connected', 'GSC')}
+                          <div className="font-semibold text-slate-900 break-words sm:truncate">{item.site.name}{isCurrent && <span className="ml-1.5 text-[11px] text-blue-700 font-bold whitespace-nowrap">● current</span>}</div>
+                          <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-2 text-[11px] mt-0.5 min-w-0">
+                            <span className="text-slate-500 font-mono max-w-full truncate">{item.site.domain}</span>
+                            <span className="inline-flex items-center gap-2 shrink-0">{dot(item.gaStatus === 'connected', 'GA4')}{dot(item.gscStatus === 'connected', 'GSC')}</span>
                           </div>
                         </div>
                       </div>
                     </td>
-                    <td className={td}><StackCell main={item.sessions === null ? pending(item.unknown) : fmt(item.sessions)} sub={item.sessionsChange !== null ? signed(item.sessionsChange, 1, '%') : undefined} /></td>
-                    <td className={td + ' hidden sm:table-cell'}><StackCell main={item.clicks === null ? pending(item.unknown) : fmt(item.clicks)} sub={item.clicksChange !== null ? signed(item.clicksChange, 1, '%') : undefined} /></td>
+                    <td className={td}><StackCell main={item.known ? fmt(item.sessions) : pending(item.unknown)} sub={item.sessionsChange !== null ? signedPct(item.sessionsChange) : undefined} /></td>
+                    <td className={td + ' hidden sm:table-cell'}><StackCell main={item.known ? fmt(item.clicks) : pending(item.unknown)} sub={item.clicksChange !== null ? signedPct(item.clicksChange) : undefined} /></td>
                     <td className={td + ' hidden md:table-cell'}><StackCell main={fmt(item.totalKeywords)} sub={item.totalKeywords ? `${item.top3} in top 3` : undefined} /></td>
                     <td className={td + ' text-right whitespace-nowrap'}>
-                      {item.decliningCount === null ? (
+                      {!item.known ? (
                         pending(item.unknown)
+                      ) : item.decliningCount === null || (item.sessions === null && item.clicks === null) ? (
+                        <span className="font-mono text-slate-500">n/a</span>
                       ) : item.decliningCount > 0 ? (
                         <span className="whitespace-nowrap shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 text-rose-800 border border-rose-200 text-[12px] font-bold">
                           <AlertTriangle className="w-3 h-3 text-rose-600" />{item.decliningCount}

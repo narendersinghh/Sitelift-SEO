@@ -8,7 +8,7 @@ const MAX = 730;
 const invalid = (v: number) => !Number.isFinite(v) || !Number.isInteger(v) || v < MIN || v > MAX;
 
 /**
- * "Activity log retention (days)" for Settings → Storage & Retention.
+ * "Activity log retention (days)" for Settings → Storage.
  * Stored on the server (POST api/logs/settings), separately from the workspace settings, so it has its own Save.
  */
 export const ActivityRetentionSetting: React.FC = () => {

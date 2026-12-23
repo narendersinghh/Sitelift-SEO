@@ -275,6 +275,58 @@ const AUDIT_CHANGE_KINDS = [
     'new_issue' => 'New issue', 'fixed_issue' => 'Fixed issue',
 ];
 
+/** The data behind the checks that do not come from the crawl: without it an audit cannot find or clear them. */
+const AUDIT_CHECK_SOURCE = ['lost_urls' => 'lost', 'cert_expiring' => 'tls', 'domain_expiring' => 'registration', 'spf_missing' => 'dns', 'dmarc_missing' => 'dns', 'security_headers' => 'headers', 'ext_broken' => 'ext',
+    'cwv_poor' => 'crux', 'cwv_ni' => 'crux', 'psi_low' => 'psi', 'psi_mid' => 'psi', 'page_weight' => 'psi', 'page_weight_mid' => 'psi',
+    'gsc_not_indexed' => 'inspect', 'gsc_canonical' => 'inspect', 'gsc_rich_errors' => 'inspect', 'gsc_fetch_error' => 'inspect'];
+
+/**
+ * What an audit looked at, for "new" and "fixed" in a comparison: its pages (url => crawled without a server error),
+ * the data sources that answered and whether the crawl was complete. $run: the run's summary.json or its state.
+ */
+function audit_coverage(string $dir, array $run, array $pages): array
+{
+    $c = ['pages' => [], 'complete' => empty($run['partial']) && empty($run['crawl']['limitHit']) && empty($run['crawl']['abort']), 'settings' => (array) ($run['settings'] ?? []), 'checks' => (int) ($run['checks'] ?? 1)];
+    foreach ($pages as $p) {
+        $c['pages'][(string) $p['url']] = !in_array($p['cls'], ['5xx', 'failed'], true);
+    }
+    $lost = audit_read_file($dir . '/lost.json', null);
+    $d = audit_read_file($dir . '/domain.json', []);
+    $sp = audit_read_file($dir . '/speed.json', []);
+    $c['src'] = ['lost' => is_array($lost) && ($lost['done'] ?? empty($run['lost']['skipped'])), 'ext' => !empty($run['links']['extChecked']),
+        'crux' => !empty($sp['origin']['phone']['ok']) || !empty($sp['origin']['desktop']['ok']),
+        'psi' => array_filter((array) ($sp['psi'] ?? []), fn($r) => !empty($r['mobile']['ok'])), 'inspect' => array_filter(audit_read_file($dir . '/inspect.json', []), fn($r) => empty($r['error']))];
+    foreach (['tls', 'registration', 'dns', 'headers'] as $k) {
+        $c['src'][$k] = !empty($d[$k]['ok']);
+    }
+    return $c;
+}
+
+/** Could the audit with this coverage have found check $k on this URL? $id: the page id stored with the finding (-1: whole website). */
+function audit_covers(array $c, string $k, string $url, ?int $id): bool
+{
+    if ((AUDIT_CHECKS_SINCE[$k] ?? 1) > $c['checks']) {
+        return false;
+    }
+    if ($s = AUDIT_CHECK_SOURCE[$k] ?? null) {
+        $src = $c['src'][$s];
+        if (is_array($src)) {
+            return isset($src[$url]); // read for a sample of the pages
+        }
+        if (!$src || $s !== 'ext') {
+            return $src;
+        }
+    }
+    $def = audit_issue_defs()[$k] ?? null;
+    if ($id === -1 || ($def && $def[1] === 'sitemaps' && $id === null)) {
+        return true;
+    }
+    if (isset($c['pages'][$url])) {
+        return $c['pages'][$url] || ($def && $def[1] === 'crawl'); // a page that failed to load says nothing about its title
+    }
+    return $c['complete'] && audit_allowed_by_patterns($c['settings'], $url); // a full crawl that did not meet the URL: it is gone
+}
+
 /** Compare two audits, $a the older one. Returns everything; the route pages the rows. */
 function audit_compare_runs(string $siteId, string $a, string $b): array
 {
@@ -347,18 +399,23 @@ function audit_compare_runs(string $siteId, string $a, string $b): array
     $ia = $load($da);
     $ib = $load($db);
     $va = (int) ($sa['checks'] ?? 1);
+    $ca = audit_coverage($da, $sa, $pa);
+    $cb = audit_coverage($db, $sb, $pb);
+    if (!audit_same_kind($sa, $sb)) {
+        $ca['complete'] = $cb['complete'] = false; // different sets of pages: only the shared ones say something
+    }
+    $covered = fn(array $c, string $k, array $set) => array_filter($set, fn($id, $u) => audit_covers($c, $k, (string) $u, $id), ARRAY_FILTER_USE_BOTH);
     $issues = [];
     foreach ($ib + $ia as $k => [$it]) {
         $ua = $ia[$k][1] ?? [];
         $ub = $ib[$k][1] ?? [];
-        $new = array_diff_key($ub, $ua);
-        $fixed = array_diff_key($ua, $ub);
-        $noBase = !$ua && ((AUDIT_CHECKS_SINCE[$k] ?? 1) > $va || ($k === 'ext_broken' && empty($sa['links']['extChecked'])));
-        $issues[] = ['id' => $k, 'title' => $it['title'], 'sev' => $it['sev'], 'cat' => $it['cat'], 'info' => $it['info'], 'a' => $noBase ? null : count($ua), 'b' => count($ub), 'new' => $noBase ? 0 : count($new), 'fixed' => count($fixed),
-            'state' => $noBase ? 'unknown' : (!$ua ? 'new' : (!$ub ? 'fixed' : (count($ub) > count($ua) ? 'worse' : (count($ub) < count($ua) ? 'better' : ($new ? 'moved' : 'same')))))];
-        if ($noBase) {
-            continue;
-        }
+        $new = $covered($ca, (string) $k, array_diff_key($ub, $ua));
+        $fixed = $covered($cb, (string) $k, array_diff_key($ua, $ub));
+        // One of the two audits did not look: no change can be named.
+        $noBase = !$ua && !$new;
+        $gone = !$ub && count($fixed) < count($ua);
+        $issues[] = ['id' => $k, 'title' => $it['title'], 'sev' => $it['sev'], 'cat' => $it['cat'], 'info' => $it['info'], 'a' => $noBase ? null : count($ua), 'b' => $gone && !$fixed ? null : count($ub), 'new' => count($new), 'fixed' => count($fixed),
+            'state' => $noBase || $gone ? 'unknown' : (!$ua ? 'new' : (!$ub ? 'fixed' : (count($ub) > count($ua) ? 'worse' : (count($ub) < count($ua) ? 'better' : ($new ? 'moved' : 'same')))))];
         foreach ($new as $u => $id) {
             $row('new_issue', (string) $u, null, $it['title'], $id !== null && $id >= 0 ? $id : null, (string) $k);
         }

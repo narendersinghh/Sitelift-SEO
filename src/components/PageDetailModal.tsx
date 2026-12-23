@@ -19,9 +19,10 @@ import {
 import { DecliningPageItem, ActivityType, Website } from '../types';
 import { storage } from '../services/storage';
 import { today, addDays, currentMonth } from '../utils/dates';
-import { fmt, signed, ChangeCell, PositionCell, th, td } from './ui/metrics';
+import { fmt, signed, signedPct, ChangeCell, PositionCell, th, td } from './ui/metrics';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs, capsuleTabPanelProps } from './ui/CapsuleTabs';
+import { rangeLabel } from '../services/comparePeriod';
 import { can } from '../services/permissions';
 import { usePageSplit, analyseSplit, SplitQuery, SplitSeg } from '../services/pageBrandSplit';
 
@@ -43,9 +44,9 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
   const [showTaskForm, setShowTaskForm] = useState(false);
   const [taskTitle, setTaskTitle] = useState(() => {
     if (!item) return '';
-    // Lost sessions as a positive number ("recover 3,222 sessions"), whatever sign the caller used.
+    // The loss as a positive number ("recover 3,222 sessions"), whatever sign the caller used.
     const lost = Math.abs(Math.round(item.absoluteLoss || 0));
-    return `Refresh & modernize ${item.cleanPath}${lost > 0 ? ` to recover ${lost.toLocaleString()} sessions` : ''}`;
+    return `Refresh & modernize ${item.cleanPath}${lost > 0 ? ` to recover ${lost.toLocaleString()} ${item.lossMetric === 'clicks' ? 'search clicks' : 'sessions'}` : ''}`;
   });
   const [taskType, setTaskType] = useState<ActivityType>('content_refresh');
   const [taskPriority, setTaskPriority] = useState<'low' | 'medium' | 'high' | 'critical'>('high');
@@ -82,7 +83,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
   const totI = split?.total.imp ?? item.currentImpressions;
   const totPI = split?.total.prevImp ?? item.previousImpressions;
   const hasGsc = totI > 0 || totPI > 0 || totC > 0 || totPC > 0;
-  /** "4.2%" or "—" when there were no impressions (CTR undefined). */
+  /** "4.2%" or "n/a" when there were no impressions (CTR undefined). */
   const pctOrDash = (v: number, impressions: number) => (impressions > 0 ? `${fmt(v, 2)}%` : 'n/a');
   const posOrDash = (v: number) => (v > 0 ? `#${fmt(v, 1)}` : 'n/a');
   const ctrCell = (cur: number, prev: number, curImp: number, prevImp: number) =>
@@ -237,18 +238,18 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
               <table className="w-full text-left text-xs" data-testid={`${kind}-queries`}>
                 <thead className="bg-slate-100 border-b border-slate-200">
                   <tr>
-                    <th className={th}>{isB ? 'Branded' : 'Non-branded'} query</th>
+                    <th className={th}><span className="hidden sm:inline">{isB ? 'Branded' : 'Non-branded'} </span>query</th>
                     <th className={`${th} text-right`}>Clicks</th>
-                    <th className={`${th} text-right`}>Impressions</th>
+                    <th className={`${th} text-right hidden sm:table-cell`}>Impressions</th>
                     <th className={`${th} text-right`}>Position</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
                   {shown.map(q => (
                     <tr key={q.query} className="hover:bg-slate-50 transition-colors">
-                      <td className={`${td} max-w-0 w-full`}><div className={`font-bold truncate ${isB ? 'text-blue-700' : 'text-slate-900'}`} title={q.query}>{q.query}</div></td>
+                      <td className={`${td} max-w-0 w-full`}><div className={`font-bold break-words sm:truncate ${isB ? 'text-blue-700' : 'text-slate-900'}`} title={q.query}>{q.query}</div></td>
                       <td className={td}><ChangeCell cur={q.clicks} prev={q.prevClicks} /></td>
-                      <td className={td}><ChangeCell cur={q.imp} prev={q.prevImp} /></td>
+                      <td className={td + ' hidden sm:table-cell'}><ChangeCell cur={q.imp} prev={q.prevImp} /></td>
                       <td className={td}><PositionCell cur={q.pos} prev={q.prevPos} /></td>
                     </tr>
                   ))}
@@ -302,8 +303,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
               </a>
               {item.dateRangeLabel && (
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  {item.dateRangeLabel}
-                  {item.comparisonPeriodLabel ? ` vs ${item.comparisonPeriodLabel}` : ''}
+                  {item.windows ? `${rangeLabel(item.windows[0], item.windows[1])} vs ${rangeLabel(item.windows[2], item.windows[3])}` : item.dateRangeLabel}
                 </div>
               )}
             </div>
@@ -334,12 +334,12 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
             <div {...capsuleTabPanelProps(tabBase, 'comparison')} className="space-y-6 animate-in fade-in duration-150">
               
               {/* Overall Summary Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 [&>:last-child]:col-span-2 lg:[&>:last-child]:col-span-1">
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
                   <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Organic Sessions</div>
                   <div className="text-xl font-bold text-slate-900 mt-1">{item.currentSessions.toLocaleString()}</div>
                   <div className={`text-xs font-bold mt-0.5 ${item.currentSessions < item.previousSessions ? 'text-rose-600' : 'text-emerald-700'}`}>
-                    {item.previousSessions > 0 ? <>{signed(item.currentSessions - item.previousSessions)} ({signed(((item.currentSessions - item.previousSessions) / item.previousSessions) * 100,1,'%')})</> : 'n/a'}
+                    {item.previousSessions > 0 ? <>{signed(item.currentSessions - item.previousSessions)} ({signedPct(((item.currentSessions - item.previousSessions) / item.previousSessions) * 100)})</> : 'n/a'}
                   </div>
                   <div className="text-[11px] text-slate-500 mt-0.5">Prev: {item.previousSessions.toLocaleString()}</div>
                 </div>
@@ -398,7 +398,7 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-100 border-b border-slate-200">
                     <tr>
-                      <th className={th}>Metric</th>
+                      <th className={`${th} sticky left-0 z-10 bg-slate-100`}>Metric</th>
                       <th className={`${th} text-right text-blue-800`}><span className="inline-flex items-center gap-1.5">Branded {analysis && trendBadge(analysis.brand)}</span></th>
                       <th className={`${th} text-right text-purple-800`}><span className="inline-flex items-center gap-1.5">Non-branded {analysis && trendBadge(analysis.non)}</span></th>
                       <th className={`${th} text-right text-amber-800 bg-amber-50/60`} title="Clicks and impressions Search Console reports for the page but not for any query: anonymised and very rare searches. Lost when filtering by query, so they cannot be split into branded or non-branded.">Not attributed to a query</th>
@@ -406,11 +406,11 @@ export const PageDetailModal: React.FC<PageDetailModalProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white">
-                    <tr data-testid="split-clicks"><td className={`${td} font-bold text-slate-800`}>Clicks</td><td className={td}><ChangeCell cur={split.brand.clicks} prev={split.brand.prevClicks} showPct /></td><td className={td}><ChangeCell cur={split.non.clicks} prev={split.non.prevClicks} showPct /></td><td className={`${td} bg-amber-50/40`}><ChangeCell cur={split.hidden.clicks} prev={split.hidden.prevClicks} showPct /></td><td className={`${td} bg-slate-50`}><ChangeCell cur={split.total.clicks} prev={split.total.prevClicks} showPct /></td></tr>
-                    <tr data-testid="split-impressions"><td className={`${td} font-bold text-slate-800`}>Impressions</td><td className={td}><ChangeCell cur={split.brand.imp} prev={split.brand.prevImp} showPct /></td><td className={td}><ChangeCell cur={split.non.imp} prev={split.non.prevImp} showPct /></td><td className={`${td} bg-amber-50/40`}><ChangeCell cur={split.hidden.imp} prev={split.hidden.prevImp} showPct /></td><td className={`${td} bg-slate-50`}><ChangeCell cur={split.total.imp} prev={split.total.prevImp} showPct /></td></tr>
-                    <tr><td className={`${td} font-bold text-slate-800`}>CTR</td><td className={td}>{ctrCell(pctOf(split.brand.clicks, split.brand.imp), pctOf(split.brand.prevClicks, split.brand.prevImp), split.brand.imp, split.brand.prevImp)}</td><td className={td}>{ctrCell(pctOf(split.non.clicks, split.non.imp), pctOf(split.non.prevClicks, split.non.prevImp), split.non.imp, split.non.prevImp)}</td><td className={`${td} bg-amber-50/40`}>{ctrCell(pctOf(split.hidden.clicks, split.hidden.imp), pctOf(split.hidden.prevClicks, split.hidden.prevImp), split.hidden.imp, split.hidden.prevImp)}</td><td className={`${td} bg-slate-50`}>{ctrCell(pctOf(split.total.clicks, split.total.imp), pctOf(split.total.prevClicks, split.total.prevImp), split.total.imp, split.total.prevImp)}</td></tr>
-                    <tr><td className={`${td} font-bold text-slate-800`}>Avg position</td><td className={td}><PositionCell cur={split.brand.pos} prev={split.brand.prevPos} /></td><td className={td}><PositionCell cur={split.non.pos} prev={split.non.prevPos} /></td><td className={`${td} bg-amber-50/40 text-right text-slate-400 font-mono`} title="Google gives no position for queries it does not report">n/a</td><td className={`${td} bg-slate-50`}><PositionCell cur={split.total.pos} prev={split.total.prevPos} /></td></tr>
-                    <tr><td className={`${td} font-bold text-slate-800`}>Queries</td><td className={td}><ChangeCell cur={split.brand.queries} prev={split.brand.prevQueries} /></td><td className={td}><ChangeCell cur={split.non.queries} prev={split.non.prevQueries} /></td><td className={`${td} bg-amber-50/40 text-right text-slate-400 font-mono`}>n/a</td><td className={`${td} bg-slate-50`}><ChangeCell cur={split.total.queries} prev={split.total.prevQueries} /></td></tr>
+                    <tr data-testid="split-clicks"><td className={`${td} sticky left-0 z-10 bg-white font-bold text-slate-800`}>Clicks</td><td className={td}><ChangeCell cur={split.brand.clicks} prev={split.brand.prevClicks} showPct /></td><td className={td}><ChangeCell cur={split.non.clicks} prev={split.non.prevClicks} showPct /></td><td className={`${td} bg-amber-50/40`}><ChangeCell cur={split.hidden.clicks} prev={split.hidden.prevClicks} showPct /></td><td className={`${td} bg-slate-50`}><ChangeCell cur={split.total.clicks} prev={split.total.prevClicks} showPct /></td></tr>
+                    <tr data-testid="split-impressions"><td className={`${td} sticky left-0 z-10 bg-white font-bold text-slate-800`}>Impressions</td><td className={td}><ChangeCell cur={split.brand.imp} prev={split.brand.prevImp} showPct /></td><td className={td}><ChangeCell cur={split.non.imp} prev={split.non.prevImp} showPct /></td><td className={`${td} bg-amber-50/40`}><ChangeCell cur={split.hidden.imp} prev={split.hidden.prevImp} showPct /></td><td className={`${td} bg-slate-50`}><ChangeCell cur={split.total.imp} prev={split.total.prevImp} showPct /></td></tr>
+                    <tr><td className={`${td} sticky left-0 z-10 bg-white font-bold text-slate-800`}>CTR</td><td className={td}>{ctrCell(pctOf(split.brand.clicks, split.brand.imp), pctOf(split.brand.prevClicks, split.brand.prevImp), split.brand.imp, split.brand.prevImp)}</td><td className={td}>{ctrCell(pctOf(split.non.clicks, split.non.imp), pctOf(split.non.prevClicks, split.non.prevImp), split.non.imp, split.non.prevImp)}</td><td className={`${td} bg-amber-50/40`}>{ctrCell(pctOf(split.hidden.clicks, split.hidden.imp), pctOf(split.hidden.prevClicks, split.hidden.prevImp), split.hidden.imp, split.hidden.prevImp)}</td><td className={`${td} bg-slate-50`}>{ctrCell(pctOf(split.total.clicks, split.total.imp), pctOf(split.total.prevClicks, split.total.prevImp), split.total.imp, split.total.prevImp)}</td></tr>
+                    <tr><td className={`${td} sticky left-0 z-10 bg-white font-bold text-slate-800`}>Avg position</td><td className={td}><PositionCell cur={split.brand.pos} prev={split.brand.prevPos} /></td><td className={td}><PositionCell cur={split.non.pos} prev={split.non.prevPos} /></td><td className={`${td} bg-amber-50/40 text-right text-slate-400 font-mono`} title="Google gives no position for queries it does not report">n/a</td><td className={`${td} bg-slate-50`}><PositionCell cur={split.total.pos} prev={split.total.prevPos} /></td></tr>
+                    <tr><td className={`${td} sticky left-0 z-10 bg-white font-bold text-slate-800`}>Queries</td><td className={td}><ChangeCell cur={split.brand.queries} prev={split.brand.prevQueries} /></td><td className={td}><ChangeCell cur={split.non.queries} prev={split.non.prevQueries} /></td><td className={`${td} bg-amber-50/40 text-right text-slate-400 font-mono`}>n/a</td><td className={`${td} bg-slate-50`}><ChangeCell cur={split.total.queries} prev={split.total.prevQueries} /></td></tr>
                   </tbody>
                 </table>
                 </div>

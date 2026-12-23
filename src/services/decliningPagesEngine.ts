@@ -2,6 +2,7 @@ import { segmentTrend } from '../utils/trafficMove';
 import { addDays, dataEndDate, rollingWindow } from '../utils/dates';
 import { PageMetricDaily, GscQueryMetricDaily, DecliningPageItem, DecliningPriority, PageResearchBreakdown } from '../types';
 import { storage } from './storage';
+import { dayLabel, declineOptions, type ResolvedPeriod } from './comparePeriod';
 import { categoryLabel, classifyPage, inScope, matchesCategory, pathKey, scopeVersion } from './pageClassify';
 
 export interface DecliningPagesFilterOptions {
@@ -32,6 +33,29 @@ export interface DecliningPagesFilterOptions {
   sortBy?: 'priority_score' | 'absolute_loss' | 'drop_pct' | 'current_sessions' | 'previous_sessions';
   sortDirection?: 'asc' | 'desc';
 }
+
+/** When a page counts as declining. The defaults follow the project; a browser can keep its own per project. */
+export interface DeclineThresholds { basis: NonNullable<DecliningPagesFilterOptions['basis']>; minPrev: number; minLoss: number; minPrevClicks: number; minClickLoss: number; minDrop: number }
+const TKEY = 'sl-decline-thresholds';
+export const defaultThresholds = (siteId: string): DeclineThresholds => ({ basis: 'either', minPrev: 10, minLoss: 5, minPrevClicks: 10, minClickLoss: 5, minDrop: storage.getWebsites().find(w => w.id === siteId)?.trafficDeclineThreshold || 10 });
+export const loadThresholds = (siteId: string): DeclineThresholds => {
+  try { return { ...defaultThresholds(siteId), ...(JSON.parse(localStorage.getItem(TKEY) || '{}')[siteId] || {}) }; } catch { return defaultThresholds(siteId); }
+};
+export const saveThresholds = (siteId: string, t: DeclineThresholds | null) => {
+  try {
+    const all = JSON.parse(localStorage.getItem(TKEY) || '{}');
+    if (t) all[siteId] = t;
+    else delete all[siteId];
+    localStorage.setItem(TKEY, JSON.stringify(all));
+  } catch { /* ignore */ }
+};
+/**
+ * The decline options every screen starts from, so the Dashboard and Declining Pages count the same pages.
+ * Insights and activities are shared by the team, so they pass `defaultThresholds` instead of this browser's own.
+ */
+export const projectDeclineOptions = (siteId: string, period: ResolvedPeriod, t: DeclineThresholds = loadThresholds(siteId)): DecliningPagesFilterOptions => ({
+  ...declineOptions(period), basis: t.basis, minPrevSessions: t.minPrev, minSessionLoss: t.minLoss, minPrevClicks: t.minPrevClicks, minClickLoss: t.minClickLoss, minDropPct: t.minDrop
+});
 
 export { evaluateRuleMatch, resolvePageCategory, resolveKeywordCategory } from './pageClassify';
 
@@ -76,7 +100,7 @@ const addPos = (a: PosAcc, position: number, impressions: number) => {
   a.w += position * imp;
   a.i += imp;
 };
-/** Weighted average position, or 0 when there is no data (UI shows "—"). */
+/** Weighted average position, or 0 when there is no data (UI shows "n/a"). */
 const avgPos = (a: PosAcc) => (a.i ? Number((a.w / a.i).toFixed(1)) : 0);
 
 interface PageAgg {
@@ -243,7 +267,7 @@ const pct = (num: number, den: number, d = 1) => (den > 0 ? Number(((num / den) 
 
 /**
  * Builds the full diagnosis item for one page from aggregated GA4 + GSC data.
- * Every number comes from stored metrics; fields without data are 0 (shown as "—").
+ * Every number comes from stored metrics; fields without data are 0 (shown as "n/a").
  * `queryMode` 'losing' lists queries that lost clicks; 'top' lists the page's top queries.
  */
 function buildPageItem(
@@ -608,7 +632,7 @@ const declineCache = new Map<string, DecliningResult>();
  * Callers must not modify the returned items.
  */
 const declineKey = (websiteId: string, options: DecliningPagesFilterOptions) =>
-  [websiteId, storage.siteDataVersion(websiteId), storage.dataVersion('sitelift_category_rules'), storage.dataVersion('sitelift_websites'), scopeVersion(), (storage.getSettings().seoChannels || []).join(','), JSON.stringify(options)].join('|');
+  [websiteId, storage.siteDataVersion(websiteId), storage.dataVersion('sitelift_category_rules'), storage.dataVersion('sitelift_websites'), scopeVersion(), storage.dataVersion('sitelift_hidden_pages'), (storage.getSettings().seoChannels || []).join(','), JSON.stringify(options)].join('|');
 
 /** The cached result when there is one (nothing is computed). */
 export const peekDecliningPages = (websiteId: string, options: DecliningPagesFilterOptions): DecliningResult | undefined => declineCache.get(declineKey(websiteId, options));
@@ -625,6 +649,37 @@ export function computeDecliningPages(websiteId: string, options: DecliningPages
   declineCache.set(key, out);
   if (declineCache.size > 16) declineCache.delete(declineCache.keys().next().value as string);
   return out;
+}
+
+const starts = new Map<string, { v: string; ga: string; gsc: string }>();
+/** First day with page-level data per source ('' = none). The site totals can go back further. */
+export function pageDataStart(siteId: string): { ga: string; gsc: string } {
+  const v = storage.siteDataVersion(siteId);
+  const hit = starts.get(siteId);
+  if (hit?.v === v) return hit;
+  let ga = '', gsc = '';
+  for (const m of storage.getSeoPageMetrics(siteId)) if (!ga || m.date < ga) ga = m.date;
+  const pd = storage.getSearchExtras(siteId)?.pageDaily?.rows;
+  if (pd?.length) { for (const r of pd) if (!gsc || r[0] < gsc) gsc = r[0]; }
+  else for (const g of storage.getGscMetrics(siteId)) if (!gsc || g.date < gsc) gsc = g.date;
+  const out = { v, ga, gsc };
+  starts.set(siteId, out);
+  return out;
+}
+
+/** False when no page-level data reaches the previous period, so a count of 0 would be wrong. */
+export function canCompareDeclines(siteId: string, period: { prevTo: string }): boolean {
+  const s = pageDataStart(siteId);
+  return [s.ga, s.gsc].some(d => d && d <= period.prevTo);
+}
+
+/** Why page-level numbers cannot be compared for the period ('' when they can). */
+export function historyNote(siteId: string, period: ResolvedPeriod): string {
+  const s = pageDataStart(siteId);
+  const late = ([['GA4', s.ga], ['Search Console', s.gsc]] as const).filter(([, d]) => d && d > addDays(period.prevFrom, 2));
+  if (!late.length) return '';
+  const from = late.length === 2 && late[0][1] === late[1][1] ? `page data starts on ${dayLabel(late[0][1])}` : late.map(([n, d]) => `${n} page data starts on ${dayLabel(d)}`).join(' and ');
+  return `Not enough history: ${from}, and this comparison needs data from ${dayLabel(period.prevFrom)}. ${canCompareDeclines(siteId, period) ? 'Some declining pages can be missing.' : 'Declining pages cannot be found for this period.'}`;
 }
 
 function computeDecliningPagesNow(
@@ -675,10 +730,11 @@ function computeDecliningPagesNow(
   // and the GA4 and Search Console rows of one page are counted together.
   const pageMap = new Map<string, PageAgg>();
   const scopeMemo = new Map<string, boolean>();
+  const hidden = new Set(storage.getHiddenPagePaths(websiteId).map(pathKey));
   const allowed = (raw: string, key: string): boolean => {
     let ok = scopeMemo.get(raw);
     if (ok === undefined) {
-      ok = key.startsWith('/') && (options.ignoreScope || inScope(websiteId, raw).inScope);
+      ok = key.startsWith('/') && !hidden.has(key) && (options.ignoreScope || inScope(websiteId, raw).inScope);
       scopeMemo.set(raw, ok);
     }
     return ok;
@@ -698,7 +754,10 @@ function computeDecliningPagesNow(
   const skipped = new Map<string, null>();
   const otherCategory = new Set<string>();
 
+  // No rows at all in the current window (a month that just started): nothing can be called a decline yet.
+  let gaNow = false, gscNow = false;
   pageMetrics.forEach(m => {
+    if (!gaNow && m.date >= curStartStr && m.date <= curEndStr) gaNow = true;
     if (options.source && options.source !== 'all' && m.source !== options.source) return;
     if (options.medium && options.medium !== 'all' && m.medium !== options.medium) return;
     if (options.channelGroup && options.channelGroup !== 'all' && m.channelGroup !== options.channelGroup) return;
@@ -714,10 +773,13 @@ function computeDecliningPagesNow(
 
   // Search Console clicks per page: the page-level daily rows when synced (they match the Pages report),
   // else the query rows (which leave out anonymised queries).
-  const pageDaily = storage.getSearchExtras(websiteId)?.pageDaily?.rows;
+  // Page-level rows have no query, so a brand filter uses the query rows.
+  const byBrand = !!options.brandedFilter && options.brandedFilter !== 'all';
+  const pageDaily = byBrand ? undefined : storage.getSearchExtras(websiteId)?.pageDaily?.rows;
   const queryTotals = !pageDaily?.length;
   if (pageDaily?.length) {
     for (const r of pageDaily) {
+      if (!gscNow && r[0] >= curStartStr && r[0] <= curEndStr) gscNow = true;
       const key = r[1];
       if (skipped.has(key) || !allowed(key, key)) continue;
       const p = pageFor(key, '');
@@ -729,6 +791,7 @@ function computeDecliningPagesNow(
   // Query rows: per-page query detail (and the click totals when there are no page-level rows).
   const gscByKey = new Map<string, GscQueryMetricDaily[]>();
   gscMetrics.forEach(g => {
+    if (queryTotals && !gscNow && g.date >= curStartStr && g.date <= curEndStr) gscNow = true;
     if (options.brandedFilter === 'branded' && !g.isBranded) return;
     if (options.brandedFilter === 'non_branded' && g.isBranded) return;
     if (options.keywordCategory && options.keywordCategory !== 'all' && g.category !== options.keywordCategory) return;
@@ -749,7 +812,8 @@ function computeDecliningPagesNow(
     }
   });
 
-  const basis = options.basis || 'either';
+  // Sessions cannot be split by query: with a brand filter only the clicks count.
+  const basis = byBrand ? 'clicks' : options.basis || 'either';
   const minPrev = options.minPrevSessions ?? 10;
   const minLoss = options.minSessionLoss ?? 5;
   const minPrevClicks = options.minPrevClicks ?? 10;
@@ -772,8 +836,8 @@ function computeDecliningPagesNow(
   };
 
   pageMap.forEach(p => {
-    const bySessions = fell(p.prevSessions, p.curSessions, minPrev, minLoss);
-    const byClicks = !!p.pt && fell(p.pt.prevClicks, p.pt.curClicks, minPrevClicks, minClickLoss);
+    const bySessions = gaNow && fell(p.prevSessions, p.curSessions, minPrev, minLoss);
+    const byClicks = gscNow && !!p.pt && fell(p.pt.prevClicks, p.pt.curClicks, minPrevClicks, minClickLoss);
     const declining = basis === 'sessions' ? bySessions : basis === 'clicks' ? byClicks : bySessions || byClicks;
     const hasData = p.curSessions || p.prevSessions || p.pt?.curClicks || p.pt?.prevClicks || p.pt?.curImp || p.pt?.prevImp;
     if (hasData) {
@@ -824,8 +888,8 @@ function computeDecliningPagesNow(
     return sortDir === 'asc' ? valA - valB : valB - valA;
   });
 
-  const totalTrafficLoss = items.reduce((acc, curr) => acc + Math.max(0, curr.previousSessions - curr.currentSessions), 0);
-  const totalClickLoss = items.reduce((acc, curr) => acc + Math.max(0, curr.previousClicks - curr.currentClicks), 0);
+  const totalTrafficLoss = byBrand || !gaNow ? 0 : items.reduce((acc, curr) => acc + Math.max(0, curr.previousSessions - curr.currentSessions), 0);
+  const totalClickLoss = !gscNow ? 0 : items.reduce((acc, curr) => acc + Math.max(0, curr.previousClicks - curr.currentClicks), 0);
   const avgDropPercentage =
     items.length > 0 ? Number((items.reduce((acc, curr) => acc + curr.dropPercentage, 0) / items.length).toFixed(1)) : 0;
 

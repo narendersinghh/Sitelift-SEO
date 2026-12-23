@@ -15,6 +15,12 @@ export const signed = (n: number, d = 0, suffix = '') => {
   if (r === 0) return '0' + suffix;
   return (r > 0 ? '+' : MINUS) + fmt(Math.abs(r), d) + suffix;
 };
+/** Percent change. Above +999% the exact number says little, so it reads "over 10x", "over 100x"... */
+export const signedPct = (n: number) => {
+  if (n <= 999) return signed(n, 1, '%');
+  const x = 10 ** Math.floor(Math.log10(Math.max(10, n / 100 + 1)));
+  return `over ${x.toLocaleString('en-US')}x`;
+};
 const tone = (n: number, higherIsBetter = true) => {
   if (round(n, 1) === 0) return 'text-slate-500';
   return n > 0 === higherIsBetter ? 'text-emerald-700' : 'text-rose-700';
@@ -37,7 +43,7 @@ export const ChangeCell: React.FC<{
       <div className="font-mono font-bold text-slate-900">{prefix}{fmt(cur, d)}{suffix}</div>
       <div className="text-[11px] font-mono mt-0.5">
         <span className="text-slate-400">{prefix}{fmt(prev, d)}{suffix} → </span>
-        <span className={`font-semibold ${tone(diff, higherIsBetter)}`}>{showPct && prev ? signed(pct, 1, '%') : signed(diff, d, suffix)}</span>
+        <span className={`font-semibold ${tone(diff, higherIsBetter)}`}>{showPct && prev ? signedPct(pct) : signed(diff, d, suffix)}</span>
       </div>
     </div>
   );

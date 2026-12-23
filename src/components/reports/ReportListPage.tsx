@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Building2, FilePen, LayoutGrid, List, Plus, Search, X, Zap } from 'lucide-react';
 import { MonthlyReport, Website } from '../../types';
 import { isCurrentReport } from '../../services/reportGenerator';
-import { monthLabel } from '../../utils/dates';
 import { CapsuleTabs } from '../ui/CapsuleTabs';
 import { cleanTitle } from './reportShared';
 import { toneLabel } from './reportStatus';
@@ -13,7 +12,7 @@ import { DeleteReportDialog } from './DeleteReportDialog';
 import { inputCls } from './brandingControls';
 import { Callout, btn } from './reportUi';
 import { lastReportOf } from './builder/useReportDraft';
-import { prevMonth } from '../../utils/dates';
+import { dateTimeText, monthLabel, prevMonth } from '../../utils/dates';
 
 type ToneFilter = 'all' | 'standard' | 'positive';
 type ListLayout = 'cards' | 'table';
@@ -28,6 +27,8 @@ const readLayout = (): ListLayout => {
 
 /** Shown when the user left the builder with unsaved changes (the draft is kept in this browser). */
 export interface UnsavedDraftInfo {
+  /** The edited report's id, or 'new'. */
+  id: string;
   label: string;
   /** When the draft was last saved (ISO). */
   savedAt?: string | null;
@@ -44,12 +45,12 @@ export const ReportListPage: React.FC<{
   onQuickCreate: () => void;
   onView: (rep: MonthlyReport) => void;
   onEdit: (rep: MonthlyReport) => void;
-  unsavedDraft?: UnsavedDraftInfo | null;
+  unsavedDrafts?: UnsavedDraftInfo[];
   /** The user may change reports; otherwise the list is view and download only. */
   canEdit: boolean;
   /** The user may change company profiles. */
   canSettings: boolean;
-}> = ({ website, api, onCreate, onQuickCreate, onView, onEdit, unsavedDraft, canEdit, canSettings }) => {
+}> = ({ website, api, onCreate, onQuickCreate, onView, onEdit, unsavedDrafts, canEdit, canSettings }) => {
   const [layout, setLayout] = useState<ListLayout>(readLayout);
   useEffect(() => {
     try {
@@ -128,8 +129,9 @@ export const ReportListPage: React.FC<{
           {notice.text}
         </Callout>
       )}
-      {unsavedDraft && canEdit && (
+      {canEdit && unsavedDrafts?.map(unsavedDraft => (
         <Callout
+          key={unsavedDraft.id}
           tone="warn"
           title="You have an unsaved report"
           actions={
@@ -145,9 +147,9 @@ export const ReportListPage: React.FC<{
           }
         >
           {unsavedDraft.label} was left without saving
-          {unsavedDraft.savedAt ? ` (draft kept on this device, ${new Date(unsavedDraft.savedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })})` : ''}.
+          {unsavedDraft.savedAt ? ` (draft kept on this device, ${dateTimeText(unsavedDraft.savedAt)})` : ''}.
         </Callout>
-      )}
+      ))}
       {companyEmpty && canSettings && (
         <Callout
           tone="info"

@@ -58,7 +58,7 @@ export const initialGlobalSettings: GlobalSettings = {
   brightDataZone: '',
   brightDataDepthLimit: 100,
   defaultRetentionDaysDailyMetrics: 365,
-  defaultRetentionDaysGscQueries: 180,
+  defaultRetentionDaysGscQueries: 365,
   defaultRetentionDaysRankSnapshots: 730,
   defaultRetentionDaysSyncLogs: 60,
   storeRawApiResponses: false,
@@ -150,11 +150,18 @@ const baseKey = (key: string) => {
   return i < 0 ? key : key.slice(0, i);
 };
 
+/**
+ * Days the synced Google rows are kept: at least 200, so the last 90 days can always be compared with the 90 days
+ * before. 180 was the old default for Search Console and counts as "not chosen" (as cron_prune_retention() on the server).
+ */
+export const googleRetentionDays = (days?: number): number => (!days || days === 180 ? 365 : Math.max(200, days));
+
 /** What the overview shows for a project that is not open (kept on the server, see projectSummaries.ts). */
 export interface ProjectSummaryPeriod {
-  sessions: number;
+  /** null = no data for the period */
+  sessions: number | null;
   sessionsPrev: number | null;
-  clicks: number;
+  clicks: number | null;
   clicksPrev: number | null;
   declining: number | null;
   loss: number | null;
@@ -756,8 +763,8 @@ class StorageService {
     };
     // open projects only (the server scheduler prunes every project)
     this.loadedSites.forEach(id => {
-      prune<PageMetricDaily>(siteKey(STORAGE_KEYS.PAGE_METRICS, id), 'date', st.defaultRetentionDaysDailyMetrics);
-      prune<GscQueryMetricDaily>(siteKey(STORAGE_KEYS.GSC_METRICS, id), 'date', st.defaultRetentionDaysGscQueries);
+      prune<PageMetricDaily>(siteKey(STORAGE_KEYS.PAGE_METRICS, id), 'date', googleRetentionDays(st.defaultRetentionDaysDailyMetrics));
+      prune<GscQueryMetricDaily>(siteKey(STORAGE_KEYS.GSC_METRICS, id), 'date', googleRetentionDays(st.defaultRetentionDaysGscQueries));
     });
     prune<KeywordRankSnapshot>(STORAGE_KEYS.RANK_SNAPSHOTS, 'snapshotDate', st.defaultRetentionDaysRankSnapshots);
     prune<SyncJob>(STORAGE_KEYS.SYNC_JOBS, 'startedAt', st.defaultRetentionDaysSyncLogs);
@@ -1079,7 +1086,7 @@ class StorageService {
     return this.get<Record<string, string[]>>(STORAGE_KEYS.HIDDEN_PAGES, {})[websiteId] || [];
   }
 
-  /** Hide paths from All Pages without touching stored metrics (pages that are only in the sitemap or GA4). */
+  /** Hide paths from All Pages and Declining Pages. Stored metrics are kept, so a page can be shown again. */
   public hidePagePaths(websiteId: string, paths: string[]): void {
     if (!paths.length) return;
     const hidden = this.get<Record<string, string[]>>(STORAGE_KEYS.HIDDEN_PAGES, {});
@@ -1087,31 +1094,12 @@ class StorageService {
     this.set(STORAGE_KEYS.HIDDEN_PAGES, hidden);
   }
 
-  public deleteSubmittedPage(websiteId: string, pageIdOrUrl: string): void {
-    this.bulkDeleteSubmittedPages(websiteId, [pageIdOrUrl]);
-  }
-
-  public bulkDeleteSubmittedPages(websiteId: string, pageIds: string[]): void {
-    const idSet = new Set(pageIds);
-    const toDelete = this.getSubmittedPages(websiteId).filter(p => idSet.has(p.id) || idSet.has(p.pageUrl) || idSet.has(p.cleanPath));
-    if (!toDelete.length) return;
-    const deletePaths = new Set(toDelete.map(p => p.cleanPath));
-    const deleteUrls = new Set(toDelete.map(p => p.pageUrl));
-
+  /** Show hidden paths again. */
+  public unhidePagePaths(websiteId: string, paths: string[]): void {
+    const back = new Set(paths);
     const hidden = this.get<Record<string, string[]>>(STORAGE_KEYS.HIDDEN_PAGES, {});
-    hidden[websiteId] = Array.from(new Set([...(hidden[websiteId] || []), ...deletePaths])).slice(-5000);
+    hidden[websiteId] = (hidden[websiteId] || []).filter(p => !back.has(p));
     this.set(STORAGE_KEYS.HIDDEN_PAGES, hidden);
-
-    const stored = this.get<Record<string, SubmittedPageItem[]>>(siteKey(STORAGE_KEYS.SUBMITTED_PAGES, websiteId), {})[websiteId];
-    if (stored?.length) this.saveSubmittedPages(websiteId, stored.filter(p => !deletePaths.has(p.cleanPath) && !deleteUrls.has(p.pageUrl)));
-
-    const pageRows = this.getPageMetrics(websiteId);
-    const pageMetrics = pageRows.filter(m => !deletePaths.has(m.cleanPath) && !deletePaths.has(m.pagePath) && !deleteUrls.has(m.fullUrl));
-    if (pageMetrics.length !== pageRows.length) this.savePageMetrics(websiteId, pageMetrics);
-
-    const gscRows = this.getGscMetrics(websiteId);
-    const gscMetrics = gscRows.filter(g => !deletePaths.has(g.cleanPath) && !deleteUrls.has(g.pageUrl));
-    if (gscMetrics.length !== gscRows.length) this.saveGscQueries(websiteId, gscMetrics);
   }
 
   // All Submitted Pages from GSC / Sitemap & Performance Engine
@@ -1538,7 +1526,7 @@ class StorageService {
     return res.user;
   }
 
-  public async updateUser(id: string, updates: Partial<UserAccount> & { password?: string }): Promise<UserAccount> {
+  public async updateUser(id: string, updates: Partial<UserAccount> & { password?: string; currentPassword?: string }): Promise<UserAccount> {
     const res = await api<{ user: UserAccount }>('users/' + encodeURIComponent(id), { method: 'PATCH', body: updates });
     await this.loadUsers();
     return res.user;

@@ -30,7 +30,9 @@ export const auditApi = {
   /** Every website the user can see that has a finished or running audit, newest first. */
   reports: () => api<AuditReportList>('audit/reports'),
   /** Take the homepage screenshots the newest audit still misses. pending: some are being made, ask again. */
-  takeShots: (siteId: string) => api<{ shots: ('desktop' | 'mobile')[]; pending: boolean }>(`${base(siteId)}/shots`, { method: 'POST', body: {}, noReport: true }),
+  takeShots: (siteId: string) => api<{ shots: ('desktop' | 'mobile')[]; page?: boolean; pending: boolean }>(`${base(siteId)}/shots`, { method: 'POST', body: {}, noReport: true }),
+  /** Address of the homepage copy kept with an audit, shown in the device frames when there is no screenshot. */
+  pageUrl: (siteId: string, run: string) => `${API_BASE}${base(siteId)}/homepage${qs({ run })}`,
   /** Address of the homepage screenshot of an audit (its own, or the newest there is). fresh: just taken, skip the copy in the page. */
   shotUrl: (siteId: string, run: string, device: 'desktop' | 'mobile', fresh = false) => `${API_BASE}${base(siteId)}/shot/${device}${qs({ run, v: fresh ? 1 : undefined })}`,
   status: (siteId: string) => api<AuditStatus>(`${base(siteId)}/status`),
@@ -80,7 +82,7 @@ export const auditApi = {
    * Download a file: 'issues' (CSV of one, several or all issues), a data table (CSV), 'xlsx' (one workbook
    * with a tab per group) or 'zip' (one CSV per group plus tables). issues and tables take ids separated by commas, 'all' or 'none'.
    */
-  download: (siteId: string, type: string, o: { issue?: string; issues?: string; tables?: string; run?: string } = {}) => downloadFile(`${base(siteId)}/export/${type}${qs(o)}`, `audit-${type}`),
+  download: (siteId: string, type: string, o: { issues?: string; tables?: string } & AuditPagesQuery = {}) => downloadFile(`${base(siteId)}/export/${type}${qs(o as Record<string, string | number | undefined>)}`, `audit-${type}`),
   downloadCompare: (siteId: string, a: string, b: string) => downloadFile(`${base(siteId)}/compare/csv${qs({ a, b })}`, 'audit-changes.csv')
 };
 

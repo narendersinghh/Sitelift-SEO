@@ -36,6 +36,13 @@ export function rangeLabel(f: string, t: string): string {
   return `${mon(f)} ${Number(f.slice(8))}, ${yr(f)} to ${mon(t)} ${Number(t.slice(8))}, ${yr(t)}`;
 }
 
+/** "Dec 5, 2026" from a date or a timestamp ("n/a" when there is none). */
+export function dayLabel(iso: string | null | undefined): string {
+  if (!iso) return 'n/a';
+  const x = iso.length > 10 ? new Date(iso) : d(iso);
+  return Number.isNaN(x.getTime()) ? 'n/a' : x.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 /** Turn the setting into dates. lastData = the latest day Google has data for (it lags 2 to 3 days). */
 export function resolvePeriod(s: CompareSetting, lastData: string): ResolvedPeriod {
   const end = lastData && lastData < today() ? lastData : addDays(today(), -1);

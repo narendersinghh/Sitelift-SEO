@@ -1,4 +1,4 @@
-import { rangeLabel, resolvePeriod, useCompare } from '../services/comparePeriod';
+import { dayLabel, rangeLabel, resolvePeriod, useCompare } from '../services/comparePeriod';
 import { PeriodBar } from './ui/PeriodBar';
 import React, { useMemo, useRef, useState } from 'react';
 import {
@@ -39,7 +39,7 @@ import {
   sumDaily
 } from '../services/searchExtras';
 import { addDays, dataEndDate, rollingWindow, today } from '../utils/dates';
-import { fmt, compact, signed, ChangeCell, StackCell, th, td } from './ui/metrics';
+import { fmt, compact, signed, signedPct, ChangeCell, StackCell, th, td } from './ui/metrics';
 import { can } from '../services/permissions';
 
 interface AiVisibilityViewProps {
@@ -71,16 +71,13 @@ const BREAKDOWN_TITLE: Record<GscAiDimension, string> = {
 /** Dimensions shown as full width tables (long keys); the others share a row on wider screens. */
 const WIDE_DIMS: GscAiDimension[] = ['page', 'query', 'other'];
 
-const fmtLongDay = (d: string) => {
-  const x = new Date(d + 'T12:00:00');
-  return Number.isNaN(x.getTime()) ? d : x.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-};
+const fmtLongDay = dayLabel;
 
 const fmtDay = (d: string) => {
   const x = new Date(d + 'T12:00:00');
-  return Number.isNaN(x.getTime()) ? d : x.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  return Number.isNaN(x.getTime()) ? d : x.toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
 };
-const fmtRange = (a: string, b: string) => `${fmtDay(a)} – ${fmtDay(b)}`;
+const fmtRange = rangeLabel;
 
 const timeAgo = (iso?: string | null) => {
   if (!iso) return 'never';
@@ -91,7 +88,7 @@ const timeAgo = (iso?: string | null) => {
   if (m < 60) return `${m} min ago`;
   const h = Math.round(m / 60);
   if (h < 48) return `${h} h ago`;
-  return new Date(iso).toLocaleDateString();
+  return dayLabel(iso);
 };
 
 const pctChange = (cur: number, prev: number) => (prev > 0 ? ((cur - prev) / prev) * 100 : null);
@@ -133,7 +130,7 @@ const DeltaPill: React.FC<{ pct: number | null; label?: string }> = ({ pct, labe
       className={flat ? 'bg-slate-50 border-slate-200 text-slate-600' : up ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-rose-50 border-rose-200 text-rose-800'}
     >
       {!flat && (up ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />)}
-      {signed(pct, 1, '%')}
+      {signedPct(pct)}
     </Pill>
   );
 };
@@ -892,7 +889,7 @@ export const AiVisibilityView: React.FC<AiVisibilityViewProps> = ({ website, onN
                   />
                   <Kpi
                     label="Change vs previous"
-                    value={pctChange(refCur.sessions, refPrev.sessions) === null ? 'n/a' : signed(pctChange(refCur.sessions, refPrev.sessions) as number, 1, '%')}
+                    value={pctChange(refCur.sessions, refPrev.sessions) === null ? 'n/a' : signedPct(pctChange(refCur.sessions, refPrev.sessions) as number)}
                     sub={`${signed(refCur.sessions - refPrev.sessions)} sessions`}
                   />
                 </div>

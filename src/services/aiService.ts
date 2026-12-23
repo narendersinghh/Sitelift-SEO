@@ -4,6 +4,13 @@ import { storage } from './storage';
 import { ApiError, api } from './api';
 import { can } from './permissions';
 
+/** The model used when none is chosen (the same defaults as public/api/lib/ai_proxy.php). */
+export const defaultAiModel = (provider?: string): string =>
+  provider === 'gemini' ? 'gemini-2.5-flash' : provider === 'anthropic' ? 'claude-sonnet-5-6' : provider === 'openrouter' ? 'openai/gpt-4o-mini' : 'gpt-4o-mini';
+
+/** 'claude-3-5-sonnet' was the preset of older versions: Anthropic has no such model. */
+const claudeModel = (model?: string): string => (!model || model === 'claude-3-5-sonnet' ? defaultAiModel('anthropic') : model);
+
 /** Set once a browser call was blocked: later calls in this session go straight to the server relay. */
 let preferRelay = false;
 
@@ -138,7 +145,7 @@ export class AiService {
     try {
       if (aiConfig.provider === 'gemini') {
         const res = await post(
-          `https://generativelanguage.googleapis.com/v1beta/models/${aiConfig.model || 'gemini-2.5-flash'}:generateContent?key=${encodeURIComponent(key)}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${aiConfig.model || defaultAiModel('gemini')}:generateContent?key=${encodeURIComponent(key)}`,
           { 'Content-Type': 'application/json' },
           { systemInstruction: { parts: [{ text: system }] }, contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature } }
         );
@@ -150,10 +157,12 @@ export class AiService {
         const res = await post(
           aiConfig.customEndpoint?.trim() || 'https://api.anthropic.com/v1/messages',
           { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-          { model: aiConfig.model || 'claude-sonnet-5-5', max_tokens: 2000, system, messages: [{ role: 'user', content: prompt }], temperature }
+          // no temperature: current Claude models refuse it. Their thinking counts towards max_tokens, so leave room for the answer.
+          { model: claudeModel(aiConfig.model), max_tokens: 16000, system, messages: [{ role: 'user', content: prompt }] }
         );
         if (!res.ok) await fail('Anthropic', res);
         const data = await res.json();
+        if (data.stop_reason === 'refusal') throw new Error('Claude declined to answer this request.');
         return (data.content || []).map((c: any) => c.text || '').join('');
       }
       const isOpenRouter = aiConfig.provider === 'openrouter';
@@ -164,7 +173,7 @@ export class AiService {
         headers['X-Title'] = 'Sitelift SEO';
       }
       const res = await post(endpoint, headers, {
-        model: aiConfig.model || (isOpenRouter ? 'openai/gpt-4o-mini' : 'gpt-4o-mini'),
+        model: aiConfig.model || defaultAiModel(aiConfig.provider),
         messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }],
         temperature
       });

@@ -134,11 +134,13 @@ switch ($r0) {
                         log_activity('login_failed', 'Sign-in refused: account is deactivated', null, $u);
                         json_error(403, 'ACCOUNT_INACTIVE', 'This account has been deactivated. Ask an administrator to re-activate it.');
                     }
-                    $all[$i]['lastLoginAt'] = gmdate('c');
-                    save_users($all);
-                    create_session($all[$i], !empty($b['remember']));
-                    log_activity('login', 'Signed in' . (!empty($b['remember']) ? ' (remember me)' : ''), null, $all[$i]);
-                    json_out(['success' => true, 'user' => public_user($all[$i])]);
+                    $u = user_change($u['id'], fn($x) => ['lastLoginAt' => gmdate('c')] + $x) ?? $u;
+                    if (($u['status'] ?? 'active') !== 'active') {
+                        json_error(403, 'ACCOUNT_INACTIVE', 'This account has been deactivated. Ask an administrator to re-activate it.');
+                    }
+                    create_session($u, !empty($b['remember']));
+                    log_activity('login', 'Signed in' . (!empty($b['remember']) ? ' (remember me)' : ''), null, $u);
+                    json_out(['success' => true, 'user' => public_user($u)]);
                 }
             }
             throttle_hit('login-ip:' . client_ip());
@@ -159,6 +161,13 @@ switch ($r0) {
             destroy_session();
             json_out(['success' => true]);
         }
+        // Every other browser and device is signed out; this one stays signed in.
+        if ($r1 === 'logout-others' && $method === 'POST') {
+            $me = require_user();
+            revoke_user_sessions($me['id'], true);
+            log_activity('logout_others', 'Signed out on all other devices', null, $me);
+            json_out(['success' => true]);
+        }
         if ($r1 === 'password' && $method === 'POST') {
             $me = require_user();
             $b = body();
@@ -169,13 +178,8 @@ switch ($r0) {
             if (strlen((string) ($b['newPassword'] ?? '')) < 8) {
                 json_error(422, 'WEAK_PASSWORD', 'New password must be at least 8 characters.');
             }
-            $all = users();
-            foreach ($all as $i => $u) {
-                if ($u['id'] === $me['id']) {
-                    $all[$i]['passwordHash'] = password_hash((string) $b['newPassword'], PASSWORD_DEFAULT);
-                }
-            }
-            save_users($all);
+            $hash = password_hash((string) $b['newPassword'], PASSWORD_DEFAULT);
+            user_change($me['id'], fn($x) => ['passwordHash' => $hash] + $x);
             revoke_user_sessions($me['id'], true);
             log_activity('password_changed', 'Changed own password; other sessions were signed out', null, $me);
             json_out(['success' => true]);
@@ -191,6 +195,20 @@ switch ($r0) {
             json_error(403, 'FORBIDDEN', 'Only administrators with access to all projects can manage users.');
         }
         if ($r1 === '' && $method === 'GET') {
+            $scope = user_scope($me);
+            if ($scope !== null) { // limited to some projects: only the people there, and only what task assignment needs
+                $near = [];
+                foreach ($all as $u) {
+                    $ids = user_scope($u);
+                    $shared = $ids === null ? ['all'] : array_values(array_intersect($ids, $scope));
+                    if ($u['id'] === $me['id']) {
+                        $near[] = public_user($u);
+                    } elseif ($shared) {
+                        $near[] = ['id' => $u['id'], 'name' => $u['name'] ?? '', 'title' => $u['title'] ?? '', 'status' => $u['status'] ?? 'active', 'assignedWebsiteIds' => $shared];
+                    }
+                }
+                json_out(['users' => $near]);
+            }
             json_out(['users' => array_map('public_user', $all)]);
         }
         if ($r1 === '' && $method === 'POST') {
@@ -222,8 +240,14 @@ switch ($r0) {
                 'createdAt' => gmdate('c'),
                 'lastLoginAt' => null,
             ];
-            $all[] = $user;
-            save_users($all);
+            with_lock('users', function () use ($user) {
+                $all = users();
+                if (in_array($user['email'], array_map(fn($u) => strtolower((string) ($u['email'] ?? '')), $all), true)) {
+                    json_error(409, 'EMAIL_TAKEN', 'A user with this email already exists.');
+                }
+                $all[] = $user;
+                save_users($all);
+            });
             log_activity('user_created', 'Created user ' . $user['name'] . ' <' . $user['email'] . '>, ' . ucfirst(user_level($user)) . ', ' . logs_scope_label($user['assignedWebsiteIds']) . ($user['status'] === 'inactive' ? ', inactive' : ''), null, $me);
             json_out(['success' => true, 'user' => public_user($user)]);
         }
@@ -240,6 +264,13 @@ switch ($r0) {
             if ($method === 'PATCH') {
                 $b = body();
                 $before = $all[$idx];
+                // The own password or email needs the current password: an unlocked browser must not be enough.
+                if ($before['id'] === $me['id'] && (!empty($b['password']) || (isset($b['email']) && strtolower(trim((string) $b['email'])) !== strtolower((string) $before['email'])))) {
+                    throttle('password:' . $me['id'], 8, 600);
+                    if (!password_verify((string) ($b['currentPassword'] ?? ''), $me['passwordHash'])) {
+                        json_error(422, 'WRONG_PASSWORD', 'Enter your current password to change your email or password.');
+                    }
+                }
                 foreach (['name', 'title', 'phone'] as $f) {
                     if (isset($b[$f])) {
                         $all[$idx][$f] = trim((string) $b[$f]);
@@ -283,7 +314,8 @@ switch ($r0) {
                     }
                     $all[$idx]['passwordHash'] = password_hash((string) $b['password'], PASSWORD_DEFAULT);
                 }
-                save_users($all);
+                $new = array_filter($all[$idx], fn($v, $k) => !array_key_exists($k, $before) || $before[$k] !== $v, ARRAY_FILTER_USE_BOTH);
+                $all[$idx] = user_change($before['id'], fn($x) => $new + $x) ?? $all[$idx]; // only what was changed here
                 if (!empty($b['password']) || $all[$idx]['status'] !== 'active') {
                     revoke_user_sessions($all[$idx]['id'], $all[$idx]['id'] === $me['id']);
                 }
@@ -295,8 +327,8 @@ switch ($r0) {
                     json_error(422, 'SELF_DELETE', 'You cannot delete your own account.');
                 }
                 $gone = $all[$idx];
-                array_splice($all, $idx, 1);
-                save_users($all);
+                with_lock('users', fn() => save_users(array_filter(users(), fn($u) => $u['id'] !== $gone['id'])));
+                revoke_user_sessions($gone['id']);
                 log_activity('user_deleted', 'Deleted user ' . $gone['name'] . ' <' . $gone['email'] . '>', null, $me);
                 json_out(['success' => true]);
             }

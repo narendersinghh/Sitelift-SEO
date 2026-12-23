@@ -18,6 +18,7 @@ const AUDIT_F_LINK = 1;      // discovered through a link (or the homepage)
 const AUDIT_F_SITEMAP = 2;   // listed in a sitemap
 const AUDIT_F_DONE = 4;      // a record was written
 const AUDIT_F_QUEUED = 8;
+const AUDIT_MAX_PAUSES = 5;  // pauses in a row the server may ask for before the crawl ends
 const AUDIT_F_SKIPPED = 16;  // excluded by patterns or depth: known but not crawled
 
 /* ------------------------------- Run files ------------------------------- */
@@ -242,12 +243,21 @@ function audit_phase_init(array &$state, array $site, float $deadline): void
     $urls = ['list' => [], 'map' => []];
     if (audit_is_list($state)) {
         // A list audit crawls exactly the pasted URLs: no sitemap, no following of links.
+        // The website may answer on another host than the one it was added with: those URLs are checked on the final host.
         $ids = [];
+        $given = audit_site_key('https://' . $state['givenHost'] . '/');
         foreach (audit_read_file($dir . '/list.json', []) as $u) {
             $abs = audit_crawl_url($u[0] === '/' ? $state['origin'] . $u : (string) $u);
+            if ($abs !== null && !audit_in_site($state, $abs) && audit_site_key($abs) === $given) {
+                $abs = audit_crawl_url($state['origin'] . audit_path_query($abs));
+            }
             if ($abs !== null && audit_in_site($state, $abs) && !isset($urls['map'][$abs])) {
                 $ids[] = audit_url_add($urls, $abs, 0, -1, AUDIT_F_LINK | AUDIT_F_QUEUED);
             }
+        }
+        if (!$ids) {
+            audit_fail($state, 'None of the URLs in the list belongs to ' . audit_origin($home) . ', the address this website answers on. Start the audit again with URLs of that address.');
+            return;
         }
         audit_urls_save($dir, $urls);
         audit_queue_save($dir, ['q' => $ids, 'qs' => [], 'retry' => []]);
@@ -606,7 +616,7 @@ function audit_phase_crawl(array &$state, float $deadline): void
     $queue = audit_queue_load($dir);
     $images = audit_read_file($dir . '/images.json', []);
     $c = &$state['crawl'];
-    $c += ['fetched' => 0, 'records' => 0, 'errRow' => 0, 'slow' => false, 'retries' => [], 'qv' => []];
+    $c += ['fetched' => 0, 'records' => 0, 'errRow' => 0, 'pauses' => 0, 'slow' => false, 'retries' => [], 'qv' => []];
     $maxPages = (int) $settings['maxPages'];
     $maxDepth = (int) $settings['maxDepth'];
     $cap = audit_url_cap($settings);
@@ -619,6 +629,7 @@ function audit_phase_crawl(array &$state, float $deadline): void
     $records = [];
     $lastStart = 0.0;
     $stop = false;  // stop starting new requests (pause / error streak / time)
+    $paused = false;
 
     $next = function () use (&$queue, &$urls): ?int {
         foreach (['retry', 'q', 'qs'] as $k) {
@@ -640,6 +651,17 @@ function audit_phase_crawl(array &$state, float $deadline): void
         }
         curl_multi_add_handle($mh, $h[0]);
         $active[(int) spl_object_id($h[0])] = [$h[0], $h[1], $job];
+    };
+
+    // Store the URL table, queue, images and counts so far; the requests in flight go back to the front of the queue.
+    $save = function () use (&$active, &$urls, &$queue, &$images, &$state, &$c, $dir) {
+        $ids = array_map(fn($a) => $a[2]['id'], array_values($active));
+        audit_urls_save($dir, $urls);
+        audit_queue_save($dir, ['retry' => array_merge($ids, $queue['retry'])] + $queue);
+        audit_write_file($dir . '/images.json', $images);
+        $c['fetched'] -= count($ids);
+        audit_state_save($state);
+        $c['fetched'] += count($ids);
     };
 
     while (true) {
@@ -694,7 +716,11 @@ function audit_phase_crawl(array &$state, float $deadline): void
                 array_unshift($queue['retry'], $job['id']);
                 $c['fetched']--;
                 $c['slow'] = true;
-                $stop = true;
+                $c['pauses'] += $paused ? 0 : 1; // answers to requests sent together count once
+                $paused = $stop = true;
+                if ($c['pauses'] >= AUDIT_MAX_PAUSES) {
+                    $c['abort'] = 'The server asked the crawler to slow down (HTTP ' . $st . ') ' . AUDIT_MAX_PAUSES . ' times in a row, so the crawl stopped early to avoid overloading it.';
+                }
                 continue;
             }
             $job['hops'][] = [$r->url, $st];
@@ -717,7 +743,8 @@ function audit_phase_crawl(array &$state, float $deadline): void
                 }
                 continue;
             }
-            $isErr = $st === 0 || $st >= 500;
+            $isErr = $st === 0 || $st === 429 || $st >= 500;
+            $c['pauses'] = $isErr ? $c['pauses'] : 0;
             $c['errRow'] = $isErr ? $c['errRow'] + 1 : 0;
             if ($c['errRow'] >= 5 && !$c['slow']) {
                 $c['slow'] = true;
@@ -734,6 +761,7 @@ function audit_phase_crawl(array &$state, float $deadline): void
         if (count($records) >= 50) {
             audit_append_records($dir, $records);
             $records = [];
+            $save(); // a step that is killed goes on from here, without reading these pages again
         }
         // Light progress file so the status endpoint can show live counts while this step runs.
         $progAt ??= microtime(true);
@@ -756,14 +784,19 @@ function audit_phase_crawl(array &$state, float $deadline): void
         array_unshift($queue['retry'], $job['id']);
         $c['fetched']--;
     }
+    $active = [];
     curl_multi_close($mh);
     audit_append_records($dir, $records);
     $remaining = count(array_filter(array_merge($queue['retry'], $queue['q'], $queue['qs']), fn($id) => !($urls['list'][$id][3] & AUDIT_F_DONE)));
     $c['queued'] = $remaining;
     $c['known'] = count($urls['list']);
-    audit_urls_save($dir, $urls);
-    audit_queue_save($dir, $queue);
-    audit_write_file($dir . '/images.json', $images);
+    if (!empty($c['abort'])) {
+        unset($state['pausedUntil'], $state['note']);
+        if (!$c['records']) {
+            audit_fail($state, $c['abort']);
+        }
+    }
+    $save();
     $limit = $c['fetched'] >= $maxPages;
     if (!empty($c['abort']) || ($remaining === 0 && empty($state['pausedUntil'])) || ($limit && empty($queue['retry']))) {
         $c['limitHit'] = $limit && $remaining > 0;

@@ -67,7 +67,7 @@ export const KeywordDemandPanel: React.FC<{ keyword: Keyword }> = ({ keyword }) 
       setRow(first);
       if (first && can('keywords')) {
         const v = toKeywordVolume(first, r);
-        if (v) storage.saveKeyword({ ...keyword, volume: v });
+        if (v) storage.saveKeyword({ ...(storage.getKeywords(keyword.websiteId).find(x => x.id === keyword.id) || keyword), volume: v }); // the rank may have changed since the panel opened
       }
     } catch (e) {
       setVolErr(errorMessage(e, 'Could not get the volume.'));

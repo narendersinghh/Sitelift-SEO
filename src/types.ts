@@ -81,6 +81,9 @@ export interface GaConnection {
   lastError?: string;
   autoSyncEnabled?: boolean;
   syncFrequency?: 'daily' | 'hourly';
+  /** Property the stored rows came from, and the first day they cover. */
+  dataSource?: string;
+  dataFrom?: string;
   createdAt?: string;
 }
 
@@ -101,6 +104,9 @@ export interface GscConnection {
   lastError?: string;
   autoSyncEnabled?: boolean;
   syncFrequency?: 'daily' | 'hourly';
+  /** Property the stored rows came from, and the first day they cover. */
+  dataSource?: string;
+  dataFrom?: string;
   createdAt?: string;
 }
 
@@ -606,6 +612,8 @@ export interface OptimizationPipelineItem {
   outcome: OptimizationOutcome;
   outcomeLabel: string;
   outcomeScore: number; // 0-100
+  /** Finished work with data from before and after it (else before/after numbers mean nothing yet). */
+  measured?: boolean;
 
   // Multi-activity tracking
   activitiesCount: number;
@@ -1313,6 +1321,9 @@ export interface GscAiImportFilters {
 
 export interface SearchExtras {
   websiteId: string;
+  /** Properties the stored history came from. */
+  gscSource?: string;
+  gaSource?: string;
   syncedAt?: string;
   startDate?: string;
   endDate?: string;

@@ -52,7 +52,7 @@ Each section can be turned on or off, reordered, and given your own commentary. 
 ### 🔜 Next (highest value)
 
 1. ✅ **Server-side scheduler.** Done: see §1. Still to do: prepare insights, activity plans and monthly reports on the server too. _Effort: M._
-2. **Keep full history.** Each Google sync replaces a site's data with the last 90 days, so older history is lost. Merge by date instead, so year-on-year comparisons and older reports work. _Effort: S–M._
+2. ✅ **Keep full history.** Done: the first sync of a property fetches 180 days, later syncs replace the last 90 days and keep everything older (up to 160,000 rows per project and source, oldest days dropped first). Still to do: import up to 16 months from Search Console. _Effort: M._
 3. **Accurate site totals.**
    - Sessions are summed from page-level GA4 rows, which over-counts sessions that view several pages.
    - Search Console totals are summed from query rows, which under-counts because Google hides anonymised queries.

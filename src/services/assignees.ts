@@ -10,9 +10,12 @@ const seesProject = (u: UserAccount, siteId?: string) => {
   return !Array.isArray(ids) || ids.length === 0 || ids.includes('all') || (!!siteId && ids.includes(siteId));
 };
 
+/** A name to show for a user. People limited to some projects get other users without an email. */
+export const userLabel = (u: Pick<UserAccount, 'name' | 'email'>) => u.name || u.email || 'Unnamed user';
+
 /** Active users who can open this project, sorted by name. */
 export function assignableUsers(siteId?: string): UserAccount[] {
-  return storage.getUsers().filter(u => u.status !== 'inactive' && seesProject(u, siteId)).sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email));
+  return storage.getUsers().filter(u => u.status !== 'inactive' && seesProject(u, siteId)).sort((a, b) => userLabel(a).localeCompare(userLabel(b)));
 }
 
 export type Assignee = { assignedUserId?: string; assignedUser?: string };
@@ -21,7 +24,7 @@ export type Assignee = { assignedUserId?: string; assignedUser?: string };
 export function assigneeName(a: Assignee): string {
   if (a.assignedUserId) {
     const u = storage.getUserById(a.assignedUserId);
-    if (u) return u.name || u.email;
+    if (u) return userLabel(u);
     if (a.assignedUser && !isRoleName(a.assignedUser)) return a.assignedUser;
     return '';
   }
@@ -32,7 +35,7 @@ export function assigneeName(a: Assignee): string {
 export function assigneeFields(userId: string): Assignee {
   if (!userId) return { assignedUserId: undefined, assignedUser: undefined };
   const u = storage.getUserById(userId);
-  return { assignedUserId: userId, assignedUser: u ? u.name || u.email : undefined };
+  return { assignedUserId: userId, assignedUser: u ? userLabel(u) : undefined };
 }
 
 export const isMine = (a: Assignee) => {

@@ -7,6 +7,7 @@ import { CopyButton, ErrorNote } from './GoogleConnectionPanel';
 import { api } from '../services/api';
 import { ProjectGoogleAccount } from './ProjectGoogleAccount';
 import { can } from '../services/permissions';
+import { dateText } from '../utils/dates';
 
 // Property lists rarely change; keep them for 10 minutes so revisiting this page is instant.
 const propsCache = new Map<string, { at: number; data: GooglePropertiesResult }>();
@@ -29,7 +30,7 @@ const timeAgo = (iso?: string | null) => {
   if (m < 60) return `${m} min ago`;
   const h = Math.round(m / 60);
   if (h < 48) return `${h} h ago`;
-  return new Date(iso).toLocaleDateString();
+  return dateText(iso);
 };
 
 export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRefresh, onNavigateToSettings }) => {
@@ -139,7 +140,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
         syncFrequency: 'daily',
         createdAt: savedGsc?.createdAt || now
       } as GscConnection);
-    }
+    } else if (savedGsc?.siteUrl) storage.saveGscConnection({ ...savedGsc, siteUrl: '', status: 'disconnected', lastError: undefined }); // emptied on purpose
     if (ga) {
       const p = gaProps.find(x => x.propertyId === ga);
       storage.saveGaConnection({
@@ -156,8 +157,8 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
         syncFrequency: 'daily',
         createdAt: savedGa?.createdAt || now
       } as GaConnection);
-    }
-    storage.saveWebsite({ ...website, gscSiteUrl: gsc || website.gscSiteUrl, gaPropertyId: ga || website.gaPropertyId, googleAuthSource: 'global', updatedAt: now });
+    } else if (savedGa?.propertyId) storage.saveGaConnection({ ...savedGa, propertyId: '', propertyName: undefined, status: 'disconnected', lastError: undefined });
+    storage.saveWebsite({ ...website, gscSiteUrl: gsc, gaPropertyId: ga, googleAuthSource: 'global', updatedAt: now });
   };
 
   const testOne = async (type: 'gsc' | 'ga4', value: string): Promise<TestState> => {
@@ -169,10 +170,26 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
     }
   };
 
+  const savedValues = () => ({
+    gsc: storage.getGscConnections()[website.id]?.siteUrl || website.gscSiteUrl || '',
+    ga: cleanPropertyId(storage.getGaConnections()[website.id]?.propertyId || website.gaPropertyId || '')
+  });
+  /** Leave the form without changes: the next "Test access again" must test what is saved, not what was picked. */
+  const cancelEdit = () => {
+    const v = savedValues();
+    setGscValue(v.gsc);
+    setGaValue(v.ga);
+    setGscManual(false);
+    setGaManual(false);
+    setGscTest({});
+    setGaTest({});
+    setEditing(false);
+  };
+
   const handleSaveAndTest = async () => {
     const gsc = gscValue.trim();
     const ga = cleanPropertyId(gaValue);
-    if (!gsc && !ga) return setGscTest({ ok: false, error: { message: 'Choose at least one property to connect.' } });
+    if (!gsc && !ga && !hasSaved) return setGscTest({ ok: false, error: { message: 'Choose at least one property to connect.' } });
     setSaving(true);
     setGscTest(gsc ? { loading: true } : {});
     setGaTest(ga ? { loading: true } : {});
@@ -207,8 +224,8 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
 
   // Saved properties can't be "Connected" while the workspace Google account itself is disconnected.
   const googleDisconnected = !!status && !conn.connected;
-  const Badge = ({ conn }: { conn?: { status: string; lastError?: string } }) =>
-    !conn ? (
+  const Badge = ({ conn }: { conn?: { status: string; lastError?: string; siteUrl?: string; propertyId?: string } }) =>
+    !conn || !(conn.siteUrl || conn.propertyId) ? (
       <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[12px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">Not set</span>
     ) : googleDisconnected ? (
       <span className="text-[12px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold whitespace-nowrap" title="The saved property is kept, but Google is not connected, so no data can be synced.">Google not connected</span>
@@ -235,7 +252,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
       <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-xs">
         <div className="text-xs text-slate-500 font-medium">{website.name} · {website.domain}</div>
         <h1 className="text-xl font-bold text-slate-900 tracking-tight mt-0.5">Google Analytics 4 & Search Console</h1>
-        <p className="text-sm text-slate-500 mt-1">Pick the properties for this website. Sitelift then imports the last 90 days and refreshes daily.</p>
+        <p className="text-sm text-slate-500 mt-1">Pick the properties for this website. Sitelift then imports the last 180 days, refreshes daily and keeps the older days for a year (change this in Settings, Storage).</p>
       </div>
 
       {/* Step 1: account */}
@@ -318,7 +335,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
               <div className="h-10 rounded-xl bg-slate-100 animate-pulse" />
             ) : !gscManual && sites.length > 0 ? (
               <select id="gsc-select" value={gscValue} onChange={e => (e.target.value === MANUAL ? setGscManual(true) : setGscValue(e.target.value))} className={selectCls}>
-                <option value="">Select a property</option>
+                <option value="">{gscConn?.siteUrl ? 'None (disconnect Search Console)' : 'Select a property'}</option>
                 {sites.map(s => (
                   <option key={s.siteUrl} value={s.siteUrl}>
                     {s.siteUrl}
@@ -355,7 +372,7 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
               <div className="h-10 rounded-xl bg-slate-100 animate-pulse" />
             ) : !gaManual && gaProps.length > 0 ? (
               <select id="ga-select" value={gaValue} onChange={e => (e.target.value === MANUAL ? setGaManual(true) : setGaValue(e.target.value))} className={selectCls}>
-                <option value="">Select a property</option>
+                <option value="">{gaConn?.propertyId ? 'None (disconnect GA4)' : 'Select a property'}</option>
                 {gaByAccount.map(([acc, list]) => (
                   <optgroup key={acc} label={acc}>
                     {list.map(p => (
@@ -389,13 +406,16 @@ export const ConnectionsView: React.FC<ConnectionsViewProps> = ({ website, onRef
           </div>
         </div>
 
+        {[gscConn?.siteUrl && !gscValue.trim() && 'Search Console', gaConn?.propertyId && !gaValue.trim() && 'GA4'].filter(Boolean).map(n => (
+          <p key={String(n)} className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">Saving disconnects {n} from this project. Data already imported is kept, but it stops updating.</p>
+        ))}
         <div className="flex flex-wrap items-center gap-3 pt-1">
-          <button type="button" onClick={handleSaveAndTest} disabled={saving || !conn.connected || (!gscValue.trim() && !gaValue.trim())} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold disabled:opacity-50">
+          <button type="button" onClick={handleSaveAndTest} disabled={saving || !conn.connected || (!gscValue.trim() && !gaValue.trim() && !hasSaved)} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold disabled:opacity-50">
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
             {saving ? 'Saving & testing…' : 'Save & test connection'}
           </button>
           <span className="text-xs text-slate-500">You can connect just one of them if you only use GA4 or Search Console.</span>
-          {hasSaved && <button type="button" onClick={() => setEditing(false)} className="text-xs font-semibold text-slate-600 hover:text-slate-900">Cancel</button>}
+          {hasSaved && <button type="button" onClick={cancelEdit} className="text-xs font-semibold text-slate-600 hover:text-slate-900">Cancel</button>}
         </div>
         </>
         )}

@@ -36,7 +36,7 @@ export interface DraftState {
 export type DraftInit = { mode: 'new'; quick?: boolean } | { mode: 'edit'; report: MonthlyReport } | { mode: 'restore'; state: DraftState };
 
 /* ------------------------------------------------------------------ */
-/* Draft autosave (this browser, per user and project)                 */
+/* Draft autosave (this browser, per user, project and report)         */
 /* ------------------------------------------------------------------ */
 interface StoredDraft {
   siteId: string;
@@ -44,22 +44,36 @@ interface StoredDraft {
   savedAt: string;
 }
 const DRAFT_PREFIX = () => `sl_report_draft_${storage.getAuthUser()?.id || 'anon'}_`;
-const draftKey = (siteId: string) => DRAFT_PREFIX() + siteId;
+/** Which draft it is: the edited report's id, or 'new'. */
+const draftId = (s: DraftState) => s.sourceId || 'new';
+/** Every report has its own draft, so starting a new report never drops the changes to another one. */
+const draftKey = (siteId: string, id: string) => `${DRAFT_PREFIX()}${siteId}~${id}`;
 
-const readStash = (siteId: string): StoredDraft | null => {
+/** The drafts of a project, newest first (drafts from before they were kept per report have no "~id" in their key). */
+const readStashes = (siteId: string): (StoredDraft & { key: string })[] => {
   try {
-    const raw = localStorage.getItem(draftKey(siteId));
-    const d = raw ? (JSON.parse(raw) as StoredDraft) : null;
-    return d && d.siteId === siteId && d.state && typeof d.state.month === 'string' && d.state.config ? d : null;
+    const base = DRAFT_PREFIX() + siteId;
+    return Object.keys(localStorage)
+      .filter(k => k === base || k.startsWith(base + '~'))
+      .flatMap(key => {
+        try {
+          const d = JSON.parse(localStorage.getItem(key) || 'null') as StoredDraft | null;
+          return d && d.siteId === siteId && d.state && typeof d.state.month === 'string' && d.state.config ? [{ ...d, key }] : [];
+        } catch {
+          return [];
+        }
+      })
+      .sort((a, b) => (b.savedAt || '').localeCompare(a.savedAt || ''));
   } catch {
-    return null;
+    return [];
   }
 };
+const readStash = (siteId: string, id?: string) => readStashes(siteId).find(d => !id || draftId(d.state) === id) || null;
 
 /** Keep the draft in this browser. A large data snapshot is left out when it does not fit (it is rebuilt on resume). */
 const writeStash = (siteId: string, state: DraftState): string | null => {
   const savedAt = new Date().toISOString();
-  const put = (s: DraftState) => localStorage.setItem(draftKey(siteId), JSON.stringify({ siteId, state: { ...s, quick: false }, savedAt }));
+  const put = (s: DraftState) => localStorage.setItem(draftKey(siteId, draftId(state)), JSON.stringify({ siteId, state: { ...s, quick: false }, savedAt }));
   try {
     const full = JSON.stringify(state.snapshot || null);
     put(full.length > 1500000 ? { ...state, snapshot: null, snapshotMonth: null, snapshotTopLimit: null } : state);
@@ -74,15 +88,16 @@ const writeStash = (siteId: string, state: DraftState): string | null => {
   }
 };
 
-/** A draft left with unsaved changes (kept in this browser), for the "Continue editing" notice on the reports list. */
-export const stashedDraft = (siteId: string) => readStash(siteId)?.state ?? null;
+/** The drafts left with unsaved changes (kept in this browser), for the "Continue editing" notice on the reports list. */
+export const stashedDrafts = (siteId: string) => readStashes(siteId).filter((d, i, all) => all.findIndex(x => draftId(x.state) === draftId(d.state)) === i).map(d => ({ id: draftId(d.state), state: d.state, savedAt: d.savedAt }));
+/** The draft of one report ('new' = a report not saved yet). */
+export const stashedDraft = (siteId: string, id: string) => readStash(siteId, id)?.state ?? null;
 /** When that draft was last saved (ISO), or null. */
-export const stashedDraftSavedAt = (siteId: string) => readStash(siteId)?.savedAt ?? null;
-/** Forget the stored draft of a project (of every project of this user when no id is given). */
-export const clearStashedDraft = (siteId?: string) => {
+export const stashedDraftSavedAt = (siteId: string, id: string) => readStash(siteId, id)?.savedAt ?? null;
+/** Forget the stored draft of one report. */
+export const clearStashedDraft = (siteId: string, id: string) => {
   try {
-    if (siteId) localStorage.removeItem(draftKey(siteId));
-    else Object.keys(localStorage).filter(k => k.startsWith(DRAFT_PREFIX())).forEach(k => localStorage.removeItem(k));
+    readStashes(siteId).filter(d => draftId(d.state) === id).forEach(d => localStorage.removeItem(d.key));
   } catch {
     /* storage unavailable */
   }
@@ -185,7 +200,12 @@ const AUTOSAVE_MS = 700;
  * State and actions of the report builder: setup fields, config changes, inline edits, AI results, presets,
  * undo and redo, building the data snapshot, autosaving the draft to this browser and saving the report.
  */
-export function useReportDraft(website: Website, api: MonthlyReportsApi, init: DraftInit) {
+export function useReportDraft(current: Website, api: MonthlyReportsApi, init: DraftInit) {
+  // A draft belongs to the project it was started for: building, autosaving and saving never use another one.
+  const owner = useRef(current);
+  if (owner.current.id === current.id) owner.current = current;
+  const website = owner.current;
+  const foreign = website.id !== current.id;
   const [state, setState] = useState<DraftState>(() =>
     init.mode === 'restore' ? restoreDraft(init.state, api.reports) : init.mode === 'edit' ? editDraft(init.report) : newDraft(api.reports, !!init.quick)
   );
@@ -397,6 +417,10 @@ export function useReportDraft(website: Website, api: MonthlyReportsApi, init: D
 
   /** Write the draft to storage. Returns the saved report, or null when it could not be saved. */
   const save = useCallback(async (): Promise<MonthlyReport | null> => {
+    if (foreign) {
+      setError(`This draft belongs to ${website.name}. Open that project to save it.`);
+      return null;
+    }
     if (needsSnapshot && !(await generate())) return null;
     const s = stateRef.current;
     if (!s.snapshot) return null;
@@ -422,15 +446,16 @@ export function useReportDraft(website: Website, api: MonthlyReportsApi, init: D
     commit(cur => ({ ...cur, mode: 'edit', sourceId: id, config: cur.config === s.config ? rep.config : cur.config, quick: false }));
     setDirty(false);
     dirtyRef.current = false;
-    clearStashedDraft(website.id);
+    clearStashedDraft(website.id, draftId(s));
     setDraftSavedAt(null);
     api.reload();
     return rep;
-  }, [needsSnapshot, generate, website.id, existing, api, commit]);
+  }, [needsSnapshot, generate, website.id, website.name, foreign, existing, api, commit]);
 
-  /** Keep the draft in this browser right away (the builder is closing with unsaved changes). */
+  /** Keep the draft in this browser right away (the builder is closing with unsaved changes). Returns which draft it is. */
   const stashIfDirty = useCallback(() => {
     if (dirtyRef.current) writeStash(website.id, stateRef.current);
+    return draftId(stateRef.current);
   }, [website.id]);
 
   return {

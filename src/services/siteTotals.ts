@@ -1,14 +1,16 @@
 import { storage } from './storage';
 import { seoChannelSet } from './channels';
+import { addDays } from '../utils/dates';
 
 /**
  * Site totals for a date range.
  * The exact numbers come from the daily totals the sync stores (Search Console by date, GA4 by date and channel):
  * they match the Google UIs. Before the first sync that stores them, the totals are summed from the page rows
  * (Search Console rows lose anonymised queries, so clicks are lower there).
+ * `has` = there is data in the range; `complete` = the data goes back to its first day, so it can be compared.
  */
-export interface GscTotals { clicks: number; impressions: number; ctr: number | null; position: number | null; has: boolean; exact: boolean }
-export interface GaTotals { sessions: number; users: number; engagedSessions: number; keyEvents: number; has: boolean; exact: boolean }
+export interface GscTotals { clicks: number; impressions: number; ctr: number | null; position: number | null; has: boolean; exact: boolean; complete: boolean }
+export interface GaTotals { sessions: number; users: number; engagedSessions: number; keyEvents: number; has: boolean; exact: boolean; complete: boolean }
 
 const inRange = (d: string, f: string, t: string) => d >= f && d <= t;
 /** The stored totals cover the range: rows in it and nothing older missing. */
@@ -18,6 +20,8 @@ const covers = (dates: { date: string }[] | undefined, f: string, t: string, raw
   const first = dates[0].date;
   return first <= f || (!!rawFirst && first <= rawFirst);
 };
+/** Data goes back to the start of the range (a quiet first day or two has no rows). */
+const reaches = (first: string, f: string) => !!first && first <= addDays(f, 2);
 const firstDate = (rows: { date: string }[]) => rows.reduce((m, r) => (!m || r.date < m ? r.date : m), '');
 
 export function gscTotals(siteId: string, f: string, t: string): GscTotals {
@@ -30,7 +34,7 @@ export function gscTotals(siteId: string, f: string, t: string): GscTotals {
       impressions += r.impressions;
       if (r.position) { pw += r.position * Math.max(1, r.impressions); pi += Math.max(1, r.impressions); }
     }
-    return { clicks, impressions, ctr: impressions > 0 ? Number(((clicks / impressions) * 100).toFixed(2)) : null, position: pi ? Number((pw / pi).toFixed(1)) : null, has: true, exact: true };
+    return { clicks, impressions, ctr: impressions > 0 ? Number(((clicks / impressions) * 100).toFixed(2)) : null, position: pi ? Number((pw / pi).toFixed(1)) : null, has: true, exact: true, complete: reaches(web![0].date, f) };
   }
   let clicks = 0, impressions = 0, pw = 0, has = false;
   for (const r of raw) if (inRange(r.date, f, t)) {
@@ -39,7 +43,7 @@ export function gscTotals(siteId: string, f: string, t: string): GscTotals {
     impressions += r.impressions;
     pw += r.position * r.impressions;
   }
-  return { clicks, impressions, ctr: impressions > 0 ? Number(((clicks / impressions) * 100).toFixed(2)) : null, position: impressions > 0 ? Number((pw / impressions).toFixed(1)) : null, has, exact: false };
+  return { clicks, impressions, ctr: impressions > 0 ? Number(((clicks / impressions) * 100).toFixed(2)) : null, position: impressions > 0 ? Number((pw / impressions).toFixed(1)) : null, has, exact: false, complete: has && reaches(firstDate(raw), f) };
 }
 
 /** GA4 totals; seoOnly keeps the channels counted as SEO traffic (Settings > Data). */
@@ -48,9 +52,10 @@ export function gaTotals(siteId: string, f: string, t: string, seoOnly = true): 
   const raw = storage.getPageMetrics(siteId);
   const seo = seoChannelSet(storage.getSettings().seoChannels);
   const keep = (c: string) => !seoOnly || seo.has(c || 'Unassigned');
-  const out: GaTotals = { sessions: 0, users: 0, engagedSessions: 0, keyEvents: 0, has: false, exact: false };
+  const out: GaTotals = { sessions: 0, users: 0, engagedSessions: 0, keyEvents: 0, has: false, exact: false, complete: false };
   if (covers(ch, f, t, firstDate(raw))) {
     out.exact = out.has = true;
+    out.complete = reaches(ch![0].date, f);
     for (const r of ch!) if (inRange(r.date, f, t) && keep(r.channel)) {
       out.sessions += r.sessions;
       out.users += r.users;
@@ -67,6 +72,7 @@ export function gaTotals(siteId: string, f: string, t: string, seoOnly = true): 
     out.engagedSessions += r.engagedSessions;
     out.keyEvents += r.conversions;
   }
+  out.complete = out.has && reaches(firstDate(raw), f);
   return out;
 }
 

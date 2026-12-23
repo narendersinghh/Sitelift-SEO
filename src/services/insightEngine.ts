@@ -1,8 +1,9 @@
 import { Insight, InsightSeverity, InsightType } from '../types';
 import { storage } from './storage';
-import { currentPeriod, declineOptions } from './comparePeriod';
+import { currentPeriod, dayLabel } from './comparePeriod';
 import { lastDataDate } from './siteTotals';
-import { computeDecliningPages } from './decliningPagesEngine';
+import { computeDecliningPages, defaultThresholds, projectDeclineOptions } from './decliningPagesEngine';
+import { rankDroppedOut } from './rankTracker';
 import { addDays, currentMonth, dataEndDate, ymd } from '../utils/dates';
 
 /** Short deterministic hash for ids. */
@@ -36,7 +37,7 @@ export function runInsightEngine(websiteId: string): Insight[] {
   const keywords = storage.getKeywords(websiteId);
   const ld = lastDataDate(websiteId);
   const per = currentPeriod([ld.ga, ld.gsc].filter(Boolean).sort().pop() || '');
-  const { items: decliningPages } = computeDecliningPages(websiteId, declineOptions(per));
+  const { items: decliningPages } = computeDecliningPages(websiteId, projectDeclineOptions(websiteId, per, defaultThresholds(websiteId)));
   const gscMetrics = storage.getGscMetrics(websiteId);
 
   const month = currentMonth();
@@ -83,6 +84,20 @@ export function runInsightEngine(websiteId: string): Insight[] {
 
   // 2. Keyword Rank Drop Insights
   keywords.forEach(kw => {
+    if (rankDroppedOut(kw)) {
+      newInsights.push(
+        make({
+          type: 'ranking_drop',
+          severity: kw.priority === 'critical' ? 'critical' : 'high',
+          title: `Keyword "${kw.keyword}" no longer ranks (was #${kw.previousRank})`,
+          description: `The last check on ${kw.device} in ${kw.country} found no position. Check that the page is still online and indexed. Priority level: ${kw.priority}.`,
+          relatedPageUrl: kw.targetUrl || undefined,
+          relatedKeyword: kw.keyword,
+          metricContext: { previousRank: kw.previousRank, currentRank: null, intent: kw.intent }
+        })
+      );
+      return;
+    }
     if (kw.currentRank && kw.previousRank && kw.currentRank > kw.previousRank) {
       const drop = kw.currentRank - kw.previousRank;
       if (drop >= 3 || (kw.previousRank <= 10 && kw.currentRank > 10)) {
@@ -155,7 +170,7 @@ export function runInsightEngine(websiteId: string): Insight[] {
           type: 'ctr_opportunity',
           severity: 'medium',
           title: `CTR Opportunity for "${q.query}" (${q.impressions.toLocaleString()} impressions, ${ctr.toFixed(1)}% CTR)`,
-          description: `In the last 28 days (${start} to ${end}) this query averaged position ${avgPos.toFixed(1)} with ${ctr.toFixed(1)}% CTR, which is low for that position. A stronger title tag and meta description may lift clicks.`,
+          description: `In the last 28 days (${dayLabel(start)} to ${dayLabel(end)}) this query averaged position ${avgPos.toFixed(1)} with ${ctr.toFixed(1)}% CTR, which is low for that position. A stronger title tag and meta description may lift clicks.`,
           relatedPageUrl: url,
           relatedKeyword: q.query,
           metricContext: {

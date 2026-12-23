@@ -28,3 +28,13 @@ export const rollingWindow = (days: number, end: string): [string, string, strin
   const compEnd = addDays(start, -1);
   return [start, end, addDays(compEnd, -(days - 1)), compEnd];
 };
+/** "Dec 23, 2026" for a YYYY-MM-DD day or an ISO time; "n/a" when missing. */
+export const dateText = (v?: string | null) => {
+  const d = v ? new Date(v.length === 10 ? v + 'T12:00:00' : v) : null;
+  return d && !isNaN(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'n/a';
+};
+/** "Dec 23, 2026, 2:05 PM"; "n/a" when missing. */
+export const dateTimeText = (v?: string | null) => {
+  const d = v ? new Date(v) : null;
+  return d && !isNaN(d.getTime()) ? d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'n/a';
+};

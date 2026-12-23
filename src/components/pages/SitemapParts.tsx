@@ -20,7 +20,7 @@ const ago = (iso: string) => {
   return `${Math.round(h / 24)} days ago`;
 };
 
-const exact = (iso: string) => new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const exact = (iso: string) => new Date(iso).toLocaleString('en-US', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 const BADGE = 'inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full text-[11px] font-bold border';
 
@@ -121,7 +121,7 @@ export const SitemapStatus: React.FC<StatusProps> = ({ data, loading, refreshing
           {files.length > 0 && (
             <ul className="space-y-1">
               {files.map(f => (
-                <li key={f.url} className="flex items-center gap-2 min-w-0">
+                <li key={f.url} className="flex flex-wrap sm:flex-nowrap items-center gap-x-2 min-w-0">
                   <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                   <a href={f.url} target="_blank" rel="noreferrer" className="font-mono text-slate-800 hover:text-[#101ec5] truncate" title={f.url}>
                     {f.url}
@@ -184,9 +184,9 @@ export const SitemapEmpty: React.FC<{
           <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Checked locations</p>
           <ul className="space-y-1 text-xs">
             {checked.map(c => (
-              <li key={c.url} className="flex items-center gap-2 min-w-0">
-                <span className="font-mono text-slate-800 truncate" title={c.url}>{c.url}</span>
-                <span className="text-slate-500 whitespace-nowrap shrink-0">{c.result}</span>
+              <li key={c.url} className="flex flex-col sm:flex-row sm:items-center sm:gap-2 min-w-0">
+                <span className="font-mono text-slate-800 break-words sm:truncate" title={c.url}>{c.url}</span>
+                <span className="text-slate-500 sm:whitespace-nowrap sm:shrink-0">{c.result}</span>
               </li>
             ))}
           </ul>

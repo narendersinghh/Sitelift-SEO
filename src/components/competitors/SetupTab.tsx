@@ -60,6 +60,7 @@ const ProjectSetup: React.FC<TabProps> = (props: TabProps) => {
       setDraft(toDraft(r));
       setSample(null);
     }
+    return !!r;
   };
   const setCompetitors = async (list: CmpCompetitor[], dismissed?: string[]) => {
     const r = await saveSettings({ competitors: list, ...(dismissed ? { dismissed } : {}) });
@@ -88,8 +89,7 @@ const ProjectSetup: React.FC<TabProps> = (props: TabProps) => {
     }
   };
   const beforeRun = async () => {
-    if (dirty) await saveDraft();
-    return true;
+    return !dirty || saveDraft(); // no paid run with the old settings when saving failed
   };
   const excludeKeyword = (k: string) => {
     const next = Array.from(new Set([...lines(draft.excluded), k]));
@@ -254,7 +254,7 @@ const ProjectSetup: React.FC<TabProps> = (props: TabProps) => {
         {can && (
           <div className="flex flex-wrap gap-2 mt-4">
             <button type="button" className={btnPrimary} disabled={!dirty || saving} onClick={saveDraft}>{saving ? 'Saving...' : 'Save changes'}</button>
-            <button type="button" className={btnGhost} disabled={loadingSample} onClick={async () => { if (dirty) await saveDraft(); loadSample(); }}><Search className="w-3.5 h-3.5" />Preview the sample</button>
+            <button type="button" className={btnGhost} disabled={loadingSample} onClick={async () => { if (await beforeRun()) loadSample(); }}><Search className="w-3.5 h-3.5" />Preview the sample</button>
             {dirty && <span className="text-xs text-amber-700 self-center">Unsaved changes</span>}
           </div>
         )}

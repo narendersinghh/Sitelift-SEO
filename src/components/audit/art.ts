@@ -25,8 +25,10 @@ const page = (x: number, y: number, w: number, h: number, k: ArtColors) =>
   [0, 1, 2].map(i => c(x + 11 + i * 8, y + 9.5, 2.3, i === 0 ? k.accent : '#6b7190')).join('');
 
 let uid = 0;
-/** Laptop and phone showing the website (its real screenshots, or a drawn page when there are none). */
-export function deviceArt(o: { desktop?: string | null; mobile?: string | null } & Partial<ArtColors> = {}): string {
+/** Where the two screens are in the drawing (x, y, width, height). */
+export const SCREEN = { box: [420, 262], desktop: [34, 22, 312, 194], mobile: [330, 92, 74, 142] } as const;
+/** Laptop and phone showing the website (its real screenshots, or a drawn page when there are none). part: only one of them. */
+export function deviceArt(o: { desktop?: string | null; mobile?: string | null; part?: 'laptop' | 'phone' } & Partial<ArtColors> = {}): string {
   const k = { ...ART, ...o };
   const id = `dv${++uid}`;
   const wire = (x: number, y: number, w: number, h: number, phone: boolean) => {
@@ -37,16 +39,16 @@ export function deviceArt(o: { desktop?: string | null; mobile?: string | null }
       : r(x, y, w, h, '#fff') + r(x + m, y + 11, 34, 7, INK, 3.5) + [0, 1, 2].map(i => r(x + w - m - 30 - i * 38, y + 12, 26, 5, LINE, 2.5)).join('') + r(x, y + 30, w, 96, k.primary) + c(x + w - 66, y + 78, 34, '#fff', 'opacity=".14"') + c(x + w - 38, y + 52, 13, k.accent) + r(x + m, y + 50, 128, 10, '#fff', 5) + r(x + m, y + 67, 92, 10, '#fff', 5) + r(x + m, y + 90, 58, 17, k.accent, 8.5) + [0, 1, 2].map(i => { const cw = (iw - 24) / 3; const cx = x + m + i * (cw + 12); return r(cx, y + 141, cw, 34, SOFT, 5) + r(cx, y + 181, cw * 0.75, 5, LINE, 2.5); }).join('');
   };
   const shot = (href: string, clip: string, x: number, y: number, w: number, h: number) => `<image href="${attr(href)}" xlink:href="${attr(href)}" x="${x}" y="${y}" width="${w}" height="${h}" preserveAspectRatio="xMidYMin slice" clip-path="url(#${clip})"/>`;
-  const D = [34, 22, 312, 194] as const;
-  const M = [330, 92, 74, 142] as const;
+  const D = SCREEN.desktop;
+  const M = SCREEN.mobile;
   return svg(
     420,
     262,
     `<defs><clipPath id="${id}a"><rect x="${D[0]}" y="${D[1]}" width="${D[2]}" height="${D[3]}" rx="5"/></clipPath><clipPath id="${id}b"><rect x="${M[0]}" y="${M[1]}" width="${M[2]}" height="${M[3]}" rx="9"/></clipPath></defs>` +
-      r(24, 12, 332, 214, '#23273d', 13) + r(24.75, 12.75, 330.5, 212.5, 'none', 12.5, 'stroke="#4a5070" stroke-width="1.5"') +
+      (o.part === 'phone' ? '' : r(24, 12, 332, 214, '#23273d', 13) + r(24.75, 12.75, 330.5, 212.5, 'none', 12.5, 'stroke="#4a5070" stroke-width="1.5"') +
       (o.desktop ? r(D[0], D[1], D[2], D[3], '#fff', 5) + shot(o.desktop, id + 'a', ...D) : `<g clip-path="url(#${id}a)">${wire(...D, false)}</g>`) +
-      `<path d="M2 226h376l-9 12a9 9 0 0 1-7 3.5H18a9 9 0 0 1-7-3.5z" fill="#c9cede"/><path d="M158 226h64l-5 6h-54z" fill="#9aa1ba"/>` +
-      r(322, 80, 90, 166, INK, 16, 'stroke="#5a6080" stroke-width="1.5"') + (o.mobile ? r(M[0], M[1], M[2], M[3], '#fff', 9) + shot(o.mobile, id + 'b', ...M) : `<g clip-path="url(#${id}b)">${wire(...M, true)}</g>`) + r(356, 84.5, 22, 3.5, '#5a6080', 2)
+      `<path d="M2 226h376l-9 12a9 9 0 0 1-7 3.5H18a9 9 0 0 1-7-3.5z" fill="#c9cede"/><path d="M158 226h64l-5 6h-54z" fill="#9aa1ba"/>`) +
+      (o.part === 'laptop' ? '' : r(322, 80, 90, 166, INK, 16, 'stroke="#5a6080" stroke-width="1.5"') + (o.mobile ? r(M[0], M[1], M[2], M[3], '#fff', 9) + shot(o.mobile, id + 'b', ...M) : `<g clip-path="url(#${id}b)">${wire(...M, true)}</g>`) + r(356, 84.5, 22, 3.5, '#5a6080', 2))
   );
 }
 

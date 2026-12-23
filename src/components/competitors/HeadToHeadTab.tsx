@@ -64,7 +64,7 @@ export const HeadToHeadTab: React.FC<TabProps> = (props: TabProps) => {
             <Kpi label="Net clicks at stake" badge={<SourceBadge tag="estimated" />} value={num(cur.winValue - cur.lossValue)} sub={`${num(cur.winValue)} won, ${num(cur.lossValue)} lost`} />
           </div>
           <div className="grid xl:grid-cols-2 gap-4">
-            <Card title={<span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: color(cur.domain) }} />Losses: {cur.domain} ranks higher</span>}>
+            <Card title={<span className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: color(cur.domain) }} />Losses: {cur.domain} ranks higher</span>}>
               <H2HTable rows={cur.lossList} kind="loss" competitor={cur.domain} depth={a.depth} />
             </Card>
             <Card title="Wins: you rank higher">

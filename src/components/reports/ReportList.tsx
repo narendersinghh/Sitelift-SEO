@@ -1,5 +1,5 @@
 import React from 'react';
-import { Copy, Eye, FileClock, Loader2, MoreHorizontal, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { Copy, Eye, FileText, Loader2, MoreHorizontal, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { MonthlyReport, ReportDesign } from '../../types';
 import { StoredCompanyProfile } from '../../services/storage';
 import { isCurrentReport } from '../../services/reportGenerator';
@@ -156,11 +156,11 @@ export const ReportList: React.FC<{
   const td = 'px-3 py-3 align-middle text-xs text-slate-700';
   return (
     <div className="@container min-w-0" data-testid="report-list">
-      <div className="hidden @4xl:block bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
+      <div className="hidden @4xl:block bg-white border border-slate-200 rounded-2xl shadow-xs">
         <table className="w-full table-auto">
           <caption className="sr-only">Reports for this website</caption>
           <thead className="bg-slate-50 border-b border-slate-200">
-            <tr>
+            <tr className="[&>th:first-child]:rounded-tl-2xl [&>th:last-child]:rounded-tr-2xl">
               <th scope="col" className={th}>Month</th>
               <th scope="col" className={th}>Title</th>
               <th scope="col" className={th}>Prepared with</th>
@@ -258,7 +258,7 @@ const ReportCard: React.FC<{
 }> = ({ info, latestId, highlight, actions, rebuilding, busy, canEdit }) => (
   <li
     data-report-id={info.rep.id}
-    className={`group bg-white border rounded-2xl shadow-xs overflow-hidden flex flex-col min-w-0 transition-shadow hover:shadow-md ${
+    className={`group bg-white border rounded-2xl shadow-xs flex flex-col min-w-0 transition-shadow hover:shadow-md ${
       highlight ? 'border-[#101ec5] ring-2 ring-blue-100' : 'border-slate-200'
     }`}
   >
@@ -267,14 +267,19 @@ const ReportCard: React.FC<{
       tabIndex={-1}
       aria-hidden="true"
       onClick={() => actions.onView(info.rep)}
-      className="block w-full aspect-[160/62] bg-slate-100 border-b border-slate-200 overflow-hidden"
+      className="block w-full aspect-[160/62] bg-slate-50 border-b border-slate-200 overflow-hidden rounded-t-2xl"
     >
       {info.thumb ? (
-        <img src={info.thumb} alt="" className="w-full h-full object-cover object-top" loading="lazy" />
+        <img src={info.thumb} alt="" className="w-full h-full object-cover object-top scale-[1.04]" loading="lazy" />
       ) : (
-        <span className="w-full h-full flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-500">
-          <FileClock className="w-4 h-4" />
-          {info.current ? 'n/a' : 'Old format'}
+        <span className="w-full h-full flex items-center justify-center gap-3 bg-gradient-to-br from-blue-50 to-white px-4 text-left">
+          <span className="w-10 h-12 shrink-0 rounded-md bg-white border border-blue-200 shadow-xs flex items-center justify-center text-[#101ec5]">
+            <FileText className="w-5 h-5" />
+          </span>
+          <span className="min-w-0 text-xs">
+            <span className="block font-bold text-slate-800">{info.current ? 'No preview' : 'Report in the old format'}</span>
+            <span className="block text-slate-500">{info.current ? 'Open the report to see it.' : canEdit ? 'Rebuild it to get a design.' : 'Open it to read it.'}</span>
+          </span>
         </span>
       )}
     </button>

@@ -20,6 +20,7 @@ import {
   RotateCcw,
   Check,
   Search,
+  Download,
   ThumbsUp,
   EyeOff
 } from 'lucide-react';
@@ -27,12 +28,13 @@ import { Website, Activity, ActivityStatus, ActivityType, EffortLevel, ImpactLev
 import { storage } from '../services/storage';
 import { aiConfigured } from '../services/aiService';
 import { generateMonthlyActivities, hasGeneratedActivitiesForMonth } from '../services/activityGenerator';
-import { today, addDays, monthStart, monthEnd, currentMonth } from '../utils/dates';
+import { today, addDays, monthStart, monthEnd, currentMonth, monthLabel } from '../utils/dates';
+import { downloadCsvRows } from '../utils/csv';
 import { th, td } from './ui/metrics';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs } from './ui/CapsuleTabs';
 import { can } from '../services/permissions';
-import { assignableUsers, assigneeName, isMine, type Assignee } from '../services/assignees';
+import { assignableUsers, assigneeName, isMine, userLabel, type Assignee } from '../services/assignees';
 import { AssigneeSelect } from './ui/AssigneeSelect';
 
 interface ActivitiesViewProps {
@@ -50,6 +52,14 @@ type PresetKey =
   | 'year_to_date'
   | 'all'
   | 'custom';
+
+const isOpen = (a: Activity) => a.status === 'approved' || a.status === 'in_progress';
+/** Not finished and past its due date (a task with only a month is late once that month is over). */
+const isOverdue = (a: Activity) => isOpen(a) && (a.dueDate ? a.dueDate < today() : !!a.month && a.month < currentMonth());
+const typeName = (t: string) => t.replace(/_/g, ' ');
+const STATUS_NAMES: Record<string, string> = { suggested: 'Suggested', approved: 'Approved', in_progress: 'In progress', completed: 'Completed', ignored: 'Dismissed' };
+const fieldCls = 'w-full min-w-0 px-2.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 focus:bg-white focus:outline-none focus:border-blue-500';
+const OverdueBadge = () => <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full font-bold bg-rose-50 text-rose-700 border border-rose-200">Overdue</span>;
 
 export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
   const canEdit = can('keywords');
@@ -73,6 +83,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
   const [priorityFilter, setPriorityFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [overdueOnly, setOverdueOnly] = useState(false);
   const [viewMode, setViewMode] = useState<'kanban' | 'list'>('kanban');
 
   // Activities Data
@@ -95,13 +106,13 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
   const [assignee, setAssignee] = useState<Assignee>({});
   const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
   const [dueDate, setDueDate] = useState(() => addDays(today(), 7));
-  const [relatedUrl, setRelatedUrl] = useState(`https://${website.domain}/`);
+  const [relatedUrl, setRelatedUrl] = useState('');
   const [relatedKeyword, setRelatedKeyword] = useState('');
 
   // Preset ranges relative to today
   const tdy = today();
   const qStartMonth = Math.floor(new Date().getMonth() / 3) * 3 - new Date().getMonth();
-  const fmt = (a: string, b: string) => `${new Date(a + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${new Date(b + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+  const fmt = (a: string, b: string) => `${new Date(a + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} to ${new Date(b + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
   const PRESETS: { key: PresetKey; label: string; start: string; end: string; desc: string }[] = [
     { key: 'this_month', label: 'This Month', start: monthStart(0), end: monthEnd(0), desc: fmt(monthStart(0), monthEnd(0)) },
     { key: 'last_month', label: 'Last Month', start: monthStart(-1), end: monthEnd(-1), desc: fmt(monthStart(-1), monthEnd(-1)) },
@@ -163,8 +174,9 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
 
   const handleApplyCalendarRange = () => {
     setActivePreset(tempPreset);
-    setStartDate(tempStartDate);
-    setEndDate(tempEndDate);
+    // Typed dates can be the wrong way round
+    setStartDate(tempStartDate <= tempEndDate ? tempStartDate : tempEndDate);
+    setEndDate(tempStartDate <= tempEndDate ? tempEndDate : tempStartDate);
     setShowCalendarModal(false);
   };
 
@@ -201,8 +213,9 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
     setEffort('medium');
     setImpact('high');
     setAssignee({});
-    setDueDate(startDate.slice(0, 7) + '-28');
-    setRelatedUrl(`https://${website.domain}/`);
+    // A week from now, or a week into a later period that is being planned
+    setDueDate(addDays(startDate > today() ? startDate : today(), 7));
+    setRelatedUrl('');
     setRelatedKeyword('');
     setShowAddModal(true);
   };
@@ -219,7 +232,6 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
 
   const aiSettings = storage.getSettings().aiSettings;
   const aiEnabled = aiConfigured(aiSettings);
-  const monthLabel = (m: string) => new Date(m + '-01T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 
   /** The month "Generate" plans for: the current month if it is inside the selected range, else the range's first month. */
   const generateTargetMonth = () => {
@@ -272,7 +284,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
     const updated = {
       ...act,
       status: newStatus,
-      completedDate: newStatus === 'completed' ? new Date().toISOString().slice(0, 10) : undefined
+      completedDate: newStatus === 'completed' ? today() : undefined
     };
 
     storage.saveActivity(updated);
@@ -365,12 +377,15 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
     return true;
   };
 
-  // Filter activities strictly by selected pop-up calendar date range and secondary filters
+  /** "This month" also keeps the unfinished tasks of earlier months in view, so nothing slips away at the month change. */
+  const isCarriedOver = (a: Activity, start: string) => isOpen(a) && (a.dueDate || a.plannedDate || (a.month ? `${a.month}-31` : start)) < start;
+  const inWindow = (a: Activity, start: string, end: string, preset: PresetKey) =>
+    isActivityInDateRange(a, start, end, preset) || (preset === 'this_month' && isCarriedOver(a, start));
+
+  // Filter activities by the selected period and secondary filters
   const matchingActivities = activities.filter(a => {
-    // Date Range Filter
-    if (!isActivityInDateRange(a, startDate, endDate, activePreset)) {
-      return false;
-    }
+    if (!inWindow(a, startDate, endDate, activePreset)) return false;
+    if (overdueOnly && !isOverdue(a)) return false;
 
     // Priority filter
     if (priorityFilter !== 'all' && a.priority !== priorityFilter) return false;
@@ -390,7 +405,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
       const q = searchQuery.toLowerCase();
       const matchTitle = a.title.toLowerCase().includes(q);
       const matchDesc = a.description.toLowerCase().includes(q);
-      const matchUrl = a.relatedPageUrl?.toLowerCase().includes(q);
+      const matchUrl = a.relatedPageUrl?.toLowerCase().includes(q) || a.relatedKeyword?.toLowerCase().includes(q);
       const matchAssignee = assigneeName(a).toLowerCase().includes(q);
       if (!matchTitle && !matchDesc && !matchUrl && !matchAssignee) return false;
     }
@@ -399,7 +414,25 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
   });
   // Suggested tasks (from automation / Generate) are reviewed in their own section, not on the board.
   const suggestedActivities = matchingActivities.filter(a => a.status === 'suggested');
-  const filteredActivities = matchingActivities.filter(a => a.status !== 'suggested');
+  // Dismissed tasks only show in the list, where they can be brought back.
+  const filteredActivities = matchingActivities.filter(a => a.status !== 'suggested' && (viewMode === 'list' || a.status !== 'ignored'));
+  const carriedCount = activePreset === 'this_month' ? filteredActivities.filter(a => isCarriedOver(a, startDate)).length : 0;
+  const overdueCount = activities.filter(a => isOverdue(a) && inWindow(a, startDate, endDate, activePreset)).length;
+  const filtersOn = priorityFilter !== 'all' || typeFilter !== 'all' || assigneeFilter !== 'all' || overdueOnly || !!searchQuery.trim();
+  const clearFilters = () => {
+    setPriorityFilter('all');
+    setTypeFilter('all');
+    setAssigneeFilter('all');
+    setOverdueOnly(false);
+    setSearchQuery('');
+  };
+
+  const exportCsv = () =>
+    downloadCsvRows(
+      `activities-${website.domain}-${today()}.csv`,
+      ['Task', 'Description', 'Type', 'Status', 'Overdue', 'Priority', 'Effort', 'Impact', 'Assigned to', 'Due date', 'Month', 'Completed on', 'Page URL', 'Keyword'],
+      [...suggestedActivities, ...filteredActivities].map(a => [a.title, a.description, typeName(a.type), STATUS_NAMES[a.status] || a.status, isOverdue(a) ? 'yes' : '', a.priority, a.effort, a.impact, assigneeName(a), a.dueDate, a.month, a.completedDate, a.relatedPageUrl, a.relatedKeyword])
+    );
 
   const approveAll = () => {
     suggestedActivities.forEach(a => storage.saveActivity({ ...a, status: 'approved' }));
@@ -408,8 +441,8 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
 
   // Calculate matching activities in modal preview
   const previewMatchCount = activities.filter(a => {
-    if (a.status === 'suggested') return false;
-    return isActivityInDateRange(a, tempStartDate, tempEndDate, tempPreset);
+    if (a.status === 'suggested' || a.status === 'ignored') return false;
+    return inWindow(a, tempStartDate, tempEndDate, tempPreset);
   }).length;
 
   const columns: { id: ActivityStatus; title: string; headerColor: string; laneBg: string }[] = [
@@ -429,6 +462,8 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
       return dateStr;
     }
   };
+
+  const dueText = (a: Activity) => (a.dueDate ? formatDateDisplay(a.dueDate) : a.month ? monthLabel(a.month) : 'No due date');
 
   // Calendar generation helpers
   const monthNames = [
@@ -517,16 +552,27 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
             <p className="text-[12px] text-slate-500">View only: your access level cannot change activities.</p>
           )}
 
-          {/* View Toggle */}
-          <CapsuleTabs
-            ariaLabel="Board layout"
-            value={viewMode}
-            onChange={setViewMode}
-            tabs={[
-              { id: 'kanban', label: 'Kanban Board', icon: Columns3, title: 'Kanban Board View' },
-              { id: 'list', label: 'List View', icon: List, title: 'Compact List View' }
-            ]}
-          />
+          <div className="flex items-center gap-2 flex-wrap">
+            <CapsuleTabs
+              ariaLabel="Board layout"
+              value={viewMode}
+              onChange={setViewMode}
+              tabs={[
+                { id: 'kanban', label: 'Board', icon: Columns3, title: 'Board with one column per status' },
+                { id: 'list', label: 'List', icon: List, title: 'Compact list, also shows dismissed tasks' }
+              ]}
+            />
+            <button
+              type="button"
+              onClick={exportCsv}
+              disabled={filteredActivities.length + suggestedActivities.length === 0}
+              title="Download the tasks shown below as a CSV file"
+              className="flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 rounded-full text-xs font-semibold text-slate-700 disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5" />
+              CSV
+            </button>
+          </div>
         </div>
       </div>
 
@@ -562,7 +608,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 <span className="font-mono text-blue-900 font-bold whitespace-nowrap">
                   {activePreset === 'all'
                     ? 'All Time (Full History)'
-                    : `${formatDateDisplay(startDate)} – ${formatDateDisplay(endDate)}`}
+                    : `${formatDateDisplay(startDate)} to ${formatDateDisplay(endDate)}`}
                 </span>
                 
                 {activePresetObj && activePreset !== 'custom' && (
@@ -582,73 +628,74 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
           </div>
 
           <div className="text-xs font-bold text-slate-500">
-            Showing <span className="text-slate-900 font-extrabold">{filteredActivities.length}</span> activities
+            Showing <span className="text-slate-900 font-extrabold">{filteredActivities.length}</span> {filteredActivities.length === 1 ? 'task' : 'tasks'}
+            {carriedCount > 0 && <span className="font-medium"> ({carriedCount} unfinished from earlier months)</span>}
           </div>
         </div>
 
-        {/* Multi-Colored Priority & Type Sub-Filters */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <CapsuleTabs
-              label="Priority:"
-              value={priorityFilter}
-              onChange={setPriorityFilter}
-              tabs={[
-                { id: 'all', label: 'All' },
-                { id: 'critical', label: 'Critical', dotClassName: 'bg-rose-500' },
-                { id: 'high', label: 'High', dotClassName: 'bg-amber-500' },
-                { id: 'medium', label: 'Medium', dotClassName: 'bg-blue-500' }
-              ]}
-            />
+        <div className="flex flex-wrap items-center gap-2">
+          <CapsuleTabs
+            label="Priority:"
+            value={priorityFilter}
+            onChange={setPriorityFilter}
+            tabs={[
+              { id: 'all', label: 'All' },
+              { id: 'critical', label: 'Critical', dotClassName: 'bg-rose-500' },
+              { id: 'high', label: 'High', dotClassName: 'bg-amber-500' },
+              { id: 'medium', label: 'Medium', dotClassName: 'bg-blue-500' },
+              { id: 'low', label: 'Low', dotClassName: 'bg-slate-400' }
+            ]}
+          />
+          {(overdueCount > 0 || overdueOnly) && (
+            <button
+              type="button"
+              aria-pressed={overdueOnly}
+              onClick={() => setOverdueOnly(!overdueOnly)}
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-semibold sm:ml-auto ${overdueOnly ? 'bg-rose-600 border-rose-600 text-white' : 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'}`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              Overdue only ({overdueCount})
+            </button>
+          )}
+        </div>
 
-            {/* Type Filter */}
-            <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200 ml-1">
-              <span className="text-xs font-bold text-slate-700">Type:</span>
-              <select
-                value={typeFilter}
-                onChange={e => setTypeFilter(e.target.value)}
-                aria-label="Filter by activity type"
-                className="px-2.5 py-1 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-500"
-              >
-                <option value="all">All Types</option>
-                <option value="content_refresh">Content Refresh</option>
-                <option value="new_content">New Content</option>
-                <option value="title_meta_improvement">Title & Meta</option>
-                <option value="internal_linking">Internal Linking</option>
-                <option value="ctr_optimization">CTR Optimization</option>
-                <option value="technical_review">Technical Review</option>
-                <option value="cannibalization_fix">Cannibalization Fix</option>
-              </select>
-            </div>
-
-            {/* Assignee Filter */}
-            <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200 ml-1">
-              <span className="text-xs font-bold text-slate-700">Assigned:</span>
-              <select
-                value={assigneeFilter}
-                onChange={e => setAssigneeFilter(e.target.value)}
-                aria-label="Filter by assigned person"
-                className="px-2.5 py-1 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-500"
-              >
-                <option value="all">Everyone</option>
-                <option value="me">Assigned to me</option>
-                <option value="none">Unassigned</option>
-                {assignableUsers(website.id).map(u => <option key={u.id} value={u.id}>{u.name || u.email}</option>)}
-              </select>
-            </div>
-          </div>
-
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              aria-label="Search tasks"
-              placeholder="Search tasks, URLs, assignees..."
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              className="pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none w-64 transition-colors"
-            />
-          </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+          <label className="min-w-0">
+            <span className="block font-bold text-slate-700 mb-1">Type</span>
+            <select value={typeFilter} onChange={e => setTypeFilter(e.target.value)} aria-label="Filter by activity type" className={fieldCls}>
+              <option value="all">All types</option>
+              <option value="content_refresh">Content Refresh</option>
+              <option value="new_content">New Content</option>
+              <option value="title_meta_improvement">Title & Meta</option>
+              <option value="internal_linking">Internal Linking</option>
+              <option value="ctr_optimization">CTR Optimization</option>
+              <option value="technical_review">Technical Review</option>
+              <option value="cannibalization_fix">Cannibalization Fix</option>
+            </select>
+          </label>
+          <label className="min-w-0">
+            <span className="block font-bold text-slate-700 mb-1">Assigned to</span>
+            <select value={assigneeFilter} onChange={e => setAssigneeFilter(e.target.value)} aria-label="Filter by assigned person" className={fieldCls}>
+              <option value="all">Everyone</option>
+              <option value="me">Assigned to me</option>
+              <option value="none">Unassigned</option>
+              {assignableUsers(website.id).map(u => <option key={u.id} value={u.id}>{userLabel(u)}</option>)}
+            </select>
+          </label>
+          <label className="min-w-0 col-span-2">
+            <span className="block font-bold text-slate-700 mb-1">Search</span>
+            <span className="relative block">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                aria-label="Search tasks"
+                placeholder="Search tasks, URLs, people"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+                className={fieldCls + ' pl-8'}
+              />
+            </span>
+          </label>
         </div>
       </div>
 
@@ -854,7 +901,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 <span className="inline-flex items-center whitespace-nowrap shrink-0 font-mono text-blue-900 font-bold bg-white px-2.5 py-1 rounded-lg border border-slate-200">
                   {tempPreset === 'all'
                     ? 'All Time'
-                    : `${formatDateDisplay(tempStartDate)} → ${formatDateDisplay(tempEndDate)}`}
+                    : `${formatDateDisplay(tempStartDate) || 'pick a date'} to ${formatDateDisplay(tempEndDate) || 'pick a date'}`}
                 </span>
                 <span className="text-slate-500 font-medium">
                   ({previewMatchCount} {previewMatchCount === 1 ? 'activity' : 'activities'} match)
@@ -868,7 +915,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                   className="flex items-center gap-1.5 px-3 py-2 text-slate-600 hover:text-slate-900 hover:bg-slate-200 rounded-xl text-xs font-bold transition"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset to This Month</span>
+                  <span>Reset</span>
                 </button>
 
                 <button
@@ -882,10 +929,11 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 <button
                   type="button"
                   onClick={handleApplyCalendarRange}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition-all flex items-center gap-1.5"
+                  disabled={!tempStartDate || !tempEndDate}
+                  className="disabled:opacity-50 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-xs transition-all flex items-center gap-1.5"
                 >
                   <Check className="w-4 h-4" />
-                  <span>Apply Date Range</span>
+                  <span>Apply</span>
                 </button>
               </div>
             </div>
@@ -920,8 +968,8 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className={`text-[11px] px-1.5 rounded uppercase font-bold ${act.priority === 'critical' ? 'bg-rose-100 text-rose-800' : act.priority === 'high' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{act.priority}</span>
-                    <span className="text-[11px] text-slate-500 capitalize">{act.type.replace(/_/g, ' ')}</span>
-                    <span className="text-[11px] text-slate-400 font-mono">{act.dueDate || act.month}</span>
+                    <span className="text-[11px] text-slate-500 capitalize">{typeName(act.type)}</span>
+                    <span className="text-[11px] text-slate-500">{dueText(act)}</span>
                   </div>
                   <div className="font-semibold text-slate-900 mt-0.5">{act.title}</div>
                   {act.description && <p className="text-[12px] text-slate-600 mt-0.5 line-clamp-2">{act.description}</p>}
@@ -961,9 +1009,29 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
         </section>
       )}
 
-      {/* Kanban Board View - Exactly 3 columns taking equal 1/3rd width each */}
-
-      {viewMode === 'kanban' ? (
+      {filteredActivities.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-2xl shadow-xs px-6 py-10 text-center space-y-3">
+          <div className="w-11 h-11 mx-auto rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center"><ActivityIcon className="w-5 h-5" /></div>
+          <div>
+            <h2 className="text-sm font-bold text-slate-900">
+              {filtersOn ? 'No tasks match these filters' : suggestedActivities.length ? 'Nothing on the board yet' : activities.length ? 'No tasks in this period' : 'No tasks yet'}
+            </h2>
+            <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+              {filtersOn ? 'Clear the filters to see every task in this period.' : suggestedActivities.length ? 'Approve a suggestion above, or add your own task.' : 'Add your own task, or let Sitelift suggest a plan from your data. You approve each suggestion before it goes on the board.'}
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-2 flex-wrap">
+            {filtersOn ? (
+              <button type="button" onClick={clearFilters} className="px-4 py-2 bg-white hover:bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-700">Clear filters</button>
+            ) : canEdit && (
+              <>
+                <button type="button" onClick={handleOpenAddModal} className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-xl text-xs font-bold text-white"><Plus className="w-3.5 h-3.5" />New task</button>
+                <button type="button" onClick={handleGenerate} disabled={isGenerating} className="flex items-center gap-1.5 px-4 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xl text-xs font-bold disabled:opacity-50"><Sparkles className="w-3.5 h-3.5 text-amber-600" />Generate monthly plan</button>
+              </>
+            )}
+          </div>
+        </div>
+      ) : viewMode === 'kanban' ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 w-full items-start">
           {columns.map(col => {
             const colActivities = filteredActivities.filter(a => a.status === col.id);
@@ -981,11 +1049,9 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                   </span>
                 </div>
 
-                <div className="space-y-3 flex-1 min-h-[300px]">
+                <div className="space-y-3 flex-1">
                   {colActivities.length === 0 ? (
-                    <div className="h-28 flex items-center justify-center border border-dashed border-slate-300 rounded-xl text-slate-400 text-xs font-medium">
-                      No tasks in this lane for selected timeframe
-                    </div>
+                    <div className="py-3 text-center border border-dashed border-slate-300 rounded-xl text-slate-500 text-xs font-medium">No tasks</div>
                   ) : (
                     colActivities.map(act => (
                       <div
@@ -993,6 +1059,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                         className="p-4 bg-white border border-slate-200 hover:border-slate-300 rounded-xl shadow-xs space-y-2.5 transition-all text-xs"
                       >
                         <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                           <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full uppercase font-bold tracking-wider ${
                             act.priority === 'critical'
                               ? 'bg-rose-100 text-rose-800 border border-rose-200'
@@ -1002,6 +1069,8 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                           }`}>
                             {act.priority}
                           </span>
+                          {isOverdue(act) && <OverdueBadge />}
+                          </div>
 
                           {canEdit && (
                           <div className="flex items-center gap-1">
@@ -1047,9 +1116,9 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                             )}
                           </div>
 
-                          <div className="flex items-center gap-1 font-mono">
-                            <Clock className="w-3 h-3 text-slate-400" />
-                            <span>{act.dueDate || act.month}</span>
+                          <div className={`flex items-center gap-1 whitespace-nowrap ${isOverdue(act) ? 'text-rose-700 font-semibold' : ''}`}>
+                            <Clock className="w-3 h-3 shrink-0" />
+                            <span>{dueText(act)}</span>
                           </div>
                         </div>
 
@@ -1106,11 +1175,13 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                 <tr key={act.id} className="hover:bg-slate-50/70 transition-colors">
                   <td className={td + ' max-w-0 w-full'}>
                     <div className="font-semibold text-slate-900 truncate" title={act.description || act.title}>{act.title}</div>
-                    <div className="flex items-center gap-1.5 mt-0.5 min-w-0 text-[11px] text-slate-500">
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-x-1.5 gap-y-0.5 mt-0.5 min-w-0 text-[11px] text-slate-500">
                       <span className={`px-1.5 rounded uppercase font-bold shrink-0 ${act.priority === 'critical' ? 'bg-rose-100 text-rose-800' : act.priority === 'high' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{act.priority}</span>
-                      <span className="capitalize shrink-0">{act.type.replace(/_/g, ' ')}</span>
+                      <span className="capitalize shrink-0">{typeName(act.type)}</span>
+                      {isOverdue(act) && <OverdueBadge />}
+                      <span className="shrink-0 md:hidden"><span className="hidden sm:inline">· </span>{dueText(act)}</span>
                       <span className="shrink-0 hidden sm:inline">· effort {act.effort} · impact {act.impact}</span>
-                      {act.relatedPageUrl && <span className="text-blue-700 font-mono truncate" title={act.relatedPageUrl}>· {act.relatedPageUrl.replace(/^https?:\/\/[^/]+/, '') || '/'}</span>}
+                      {act.relatedPageUrl && <span className="max-w-full text-blue-700 font-mono truncate" title={act.relatedPageUrl}>· {act.relatedPageUrl.replace(/^https?:\/\/[^/]+/, '') || '/'}</span>}
                     </div>
                   </td>
                   <td className={td}>
@@ -1129,7 +1200,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                       <option value="approved">Approved</option>
                       <option value="in_progress">In progress</option>
                       <option value="completed">Completed</option>
-                      <option value="ignored">Ignored</option>
+                      <option value="ignored">Dismissed</option>
                     </select>
                     ) : (
                       <span className={`inline-flex items-center whitespace-nowrap shrink-0 text-[12px] font-bold px-2 py-1 rounded-lg border ${
@@ -1137,7 +1208,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                         : act.status === 'in_progress' ? 'bg-amber-50 text-amber-800 border-amber-300'
                         : 'bg-slate-50 text-slate-700 border-slate-300'
                       }`}>
-                        {({ suggested: 'Suggested', approved: 'Approved', in_progress: 'In progress', completed: 'Completed', ignored: 'Ignored' } as Record<string, string>)[act.status] || act.status}
+                        {STATUS_NAMES[act.status] || act.status}
                       </span>
                     )}
                   </td>
@@ -1147,7 +1218,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                     ) : (
                       <div className="font-semibold text-slate-700">{assigneeName(act) || 'Unassigned'}</div>
                     )}
-                    <div className="text-[11px] text-slate-500">{act.dueDate || 'No due date'}</div>
+                    <div className={`text-[11px] ${isOverdue(act) ? 'text-rose-700 font-semibold' : 'text-slate-500'}`}>{dueText(act)}</div>
                   </td>
                   {canEdit && (
                   <td className={td + ' text-right whitespace-nowrap'}>
@@ -1246,7 +1317,7 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                     aria-label="Estimated effort"
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-700 font-semibold"
                   >
-                    <option value="low">Low (1-2 hours)</option>
+                    <option value="low">Low (1 to 2 hours)</option>
                     <option value="medium">Medium (Half day)</option>
                     <option value="high">High (Full day+)</option>
                   </select>
@@ -1289,6 +1360,32 @@ export const ActivitiesView: React.FC<ActivitiesViewProps> = ({ website }) => {
                     value={dueDate}
                     onChange={e => setDueDate(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-700 font-semibold"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="activity-field-9" className="block text-slate-700 font-bold mb-1">Page URL <span className="font-normal text-slate-500">(optional)</span></label>
+                  <input
+                    id="activity-field-9"
+                    type="text"
+                    inputMode="url"
+                    placeholder={`https://${website.domain}/page`}
+                    value={relatedUrl}
+                    onChange={e => setRelatedUrl(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="activity-field-10" className="block text-slate-700 font-bold mb-1">Keyword <span className="font-normal text-slate-500">(optional)</span></label>
+                  <input
+                    id="activity-field-10"
+                    type="text"
+                    placeholder="e.g. seo agency"
+                    value={relatedKeyword}
+                    onChange={e => setRelatedKeyword(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   />
                 </div>
               </div>

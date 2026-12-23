@@ -63,21 +63,23 @@ function audit_export_ctx(string $siteId, string $dir): array
     }
     $sum = audit_read_file($dir . '/summary.json', []);
     $prev = [];
+    $cov = null;
     $hasPrev = false;
     if (!empty($sum['prevRunId']) && is_file($f = audit_run_dir($siteId, (string) $sum['prevRunId']) . '/issues.json')) {
         $hasPrev = true;
+        $cov = audit_coverage(dirname($f), audit_read_file(dirname($f) . '/summary.json', []), audit_read_file(dirname($f) . '/pages_index.json', []));
         foreach (audit_read_file($f, []) as $it) {
             $prev[$it['id']] = array_flip(array_map(fn($i) => (string) $i[1], $it['urls']));
         }
     }
-    return $c[$dir] = ['dir' => $dir, 'siteId' => $siteId, 'sum' => $sum, 'items' => audit_read_file($dir . '/issues.json', []), 'pages' => array_column(audit_read_file($dir . '/pages_index.json', []), null, 'id'), 'prev' => $prev, 'hasPrev' => $hasPrev];
+    return $c[$dir] = ['dir' => $dir, 'siteId' => $siteId, 'sum' => $sum, 'items' => audit_read_file($dir . '/issues.json', []), 'pages' => array_column(audit_read_file($dir . '/pages_index.json', []), null, 'id'), 'prev' => $prev, 'cov' => $cov, 'hasPrev' => $hasPrev];
 }
 
 /** Header and rows of one issue: every affected URL with the facts needed to fix and prioritise it. */
 function audit_issue_table(array $x, array $it): array
 {
     $clicks = !empty($x['sum']['gsc']['connected']);
-    $head = array_merge(['Affected URL', 'What was found', 'Status code', 'Page title', 'Indexable', 'Click depth', 'Internal links to page', 'Link score (1-100)', 'Words'], $clicks ? ['Google clicks (30 days)', 'Google impressions (30 days)'] : [], $x['hasPrev'] ? ['Since previous audit'] : []);
+    $head = array_merge(['Affected URL', 'What was found', 'Status code', 'Page title', 'Indexable', 'Click depth', 'Internal links to page', 'Link score (1-100)', 'Words'], $clicks ? ['Google clicks (28 days)', 'Google impressions (28 days)'] : [], $x['hasPrev'] ? ['Since previous audit'] : []);
     $unknown = $it['status'] === null; // no earlier value for this check
     $rows = (function () use ($x, $it, $clicks, $unknown) {
         foreach ($it['urls'] as [$pid, $url, $detail]) {
@@ -87,7 +89,7 @@ function audit_issue_table(array $x, array $it): array
                 array_push($r, $p['clicks'] ?? '', $p['impr'] ?? '');
             }
             if ($x['hasPrev']) {
-                $r[] = $unknown ? 'Not checked before' : (isset($x['prev'][$it['id']][(string) $url]) ? 'Already there' : 'New');
+                $r[] = $unknown ? 'Not checked before' : (isset($x['prev'][$it['id']][(string) $url]) ? 'Already there' : (audit_covers($x['cov'], $it['id'], (string) $url, $pid) ? 'New' : 'Not checked before'));
             }
             yield $r;
         }
@@ -116,7 +118,7 @@ function audit_data_table(array $x, string $id): ?array
     $yes = fn($v) => $v ? 'yes' : 'no';
     switch ($id) {
         case 'pages':
-            return [['URL', 'Status', 'Indexable', 'State', 'Title', 'Title width (px)', 'Meta description', 'H1', 'Words', 'Click depth', 'Internal links to page', 'Link score (1-100)', 'Response time (ms)', 'HTML size (bytes)', 'In sitemap', 'Canonical', 'Redirects to', 'Google clicks (30 days)', 'Google impressions (30 days)', 'Errors', 'Warnings', 'Notices', 'Issues'], (function () use ($x) {
+            return [['URL', 'Status', 'Indexable', 'State', 'Title', 'Title width (px)', 'Meta description', 'H1', 'Words', 'Click depth', 'Internal links to page', 'Link score (1-100)', 'Response time (ms)', 'HTML size (bytes)', 'In sitemap', 'Canonical', 'Redirects to', 'Google clicks (28 days)', 'Google impressions (28 days)', 'Errors', 'Warnings', 'Notices', 'Issues'], (function () use ($x) {
                 $t = array_column(audit_issue_defs_rows(), 'title', 'id');
                 foreach ($x['pages'] as $r) {
                     yield [$r['url'], $r['status'] ?? ($r['cls'] === 'blocked' ? 'blocked' : 'n/a'), $r['indexable'], $r['state'], $r['title'], $r['titlePx'], $r['desc'] ?? '', $r['h1'] ?? '', $r['words'], $r['depth'], $r['inlinks'], $r['ls'] ?? '', $r['ttfb'], $r['bytes'], $r['sitemap'], $r['canonical'], $r['final'], $r['clicks'], $r['impr'], $r['e'], $r['w'], $r['n'], implode('; ', array_map(fn($k) => $t[$k] ?? $k, $r['issues']))];
@@ -445,11 +447,17 @@ function audit_export(string $siteId, string $dir, string $type, array $site): v
         audit_send_csv("{$slug}-issues-{$date}", audit_issues_table($x, $items));
     }
     if (isset(AUDIT_DATA_TABLES[$type])) {
+        $part = '';
+        if ($type === 'pages') { // the page table as filtered and sorted on the screen
+            $all = count($x['pages']);
+            $x['pages'] = audit_pages_filter($x['pages'], $_GET + ['sort' => 'issues']);
+            $part = count($x['pages']) < $all ? '-filtered' : '';
+        }
         $t = audit_data_table($x, $type);
         if ($t === null) {
             json_error(404, 'NO_DATA', 'This audit has no data for this file.' . (is_file($dir . '/pages.ndjson') ? '' : ' Detailed data is kept for the last ' . AUDIT_KEEP_DETAIL_RUNS . ' audits.'));
         }
-        audit_send_csv("{$slug}-" . AUDIT_DATA_TABLES[$type][0] . "-{$date}", $t);
+        audit_send_csv("{$slug}-" . AUDIT_DATA_TABLES[$type][0] . "{$part}-{$date}", $t);
     }
     if ($type !== 'zip' && $type !== 'xlsx') {
         json_error(404, 'NOT_FOUND', 'Unknown export.');

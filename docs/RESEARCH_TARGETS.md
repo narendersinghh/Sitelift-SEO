@@ -245,7 +245,13 @@ What the component does:
   allowance is back). They are stored in the run folder, served by `GET /api/audit/<id>/shot/<desktop|mobile>?run=` and
   not taken again until the next audit. When the newest audit has none, opening it asks for them with
   `POST /api/audit/<id>/shots` (retried after 6 hours and then less often when it fails); until then the picture of the
-  newest audit that has one is shown, or a drawn one.
+  newest audit that has one is shown.
+- When no screenshot service answers, the audit keeps a cleaned copy of the homepage (`page.html.gz` in the run folder:
+  no scripts, frames or redirects; lazy images and hidden animation parts switched on). It is served by
+  `GET /api/audit/<id>/homepage?run=` with a sandbox policy and shown inside the computer and phone frames at 1280 and
+  390 px, so every website that sends real HTML has a picture without a key or a daily limit. A page built by
+  JavaScript or one that refuses the request gets the drawn picture and a note. Real screenshots replace the copy as
+  soon as a service answers.
 - "Download report" offers a visual report (HTML or PDF, with the agency's branding or without any company or tool
   name) and the data as one Excel workbook: an overview, the list of all issues with links, one tab per group of
   similar issues, then the complete tables. A single group gets one tab per issue. For other tools there is a ZIP with

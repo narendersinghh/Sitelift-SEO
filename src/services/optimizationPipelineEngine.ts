@@ -41,6 +41,8 @@ export function computeOptimizationPipeline(
   summary: {
     totalUrls: number;
     positiveWinsCount: number;
+    /** Pages with finished work and data from before and after it. */
+    measuredCount: number;
     winRatePct: number;
     netSessionsGained: number;
     inProgressCount: number;
@@ -58,7 +60,7 @@ export function computeOptimizationPipeline(
   const urlMap: Record<string, { fullUrl: string; cleanPath: string; acts: Activity[] }> = {};
 
   activities.forEach(act => {
-    if (!act.relatedPageUrl && !act.relatedKeyword) return;
+    if (act.status === 'ignored' || (!act.relatedPageUrl && !act.relatedKeyword)) return; // dismissed tasks are not work on a page
 
     let targetUrl = act.relatedPageUrl;
     if (!targetUrl && act.relatedKeyword) {
@@ -124,7 +126,7 @@ export function computeOptimizationPipeline(
 
     const firstPlannedDate = timeline[timeline.length - 1]?.plannedDate || acts[0]?.createdAt.slice(0, 10);
     const lastActivityDate = timeline[0]?.completedDate || timeline[0]?.startedDate || timeline[0]?.plannedDate;
-    const lastCompletedDate = acts.find(a => a.status === 'completed' && a.completedDate)?.completedDate;
+    const lastCompletedDate = acts.reduce((m, a) => (a.status === 'completed' && a.completedDate && a.completedDate > m ? a.completedDate : m), '') || undefined;
 
     // Calculate Before vs After Performance
     // Pull actual PageMetrics & GSC metrics for this clean path
@@ -167,11 +169,16 @@ export function computeOptimizationPipeline(
     const clicksChangePct = baselineClicks > 0 ? Number(((clicksChange / baselineClicks) * 100).toFixed(1)) : 0;
 
     const baselinePos = baselinePositions.length > 0 ? baselinePositions[0] : 0;
-    const currentPos = currentPositions.length > 0 ? currentPositions[0] : baselinePos;
+    const currentPos = currentPositions.length > 0 ? currentPositions[0] : hasAfter ? 0 : baselinePos;
     const positionChange = baselinePos && currentPos ? Number((currentPos - baselinePos).toFixed(1)) : 0; // negative is improved rank
 
     const baselineCtr = baselineImpressions > 0 ? Number(((baselineClicks / baselineImpressions) * 100).toFixed(2)) : 0;
     const currentCtr = currentImpressions > 0 ? Number(((currentClicks / currentImpressions) * 100).toFixed(2)) : 0;
+
+    // Finished work with data from before and after it
+    const measured = stage === 'completed' && hasAfter && !!(baselineSessions || baselineClicks);
+    const pct = (n: number) => `${n > 0 ? '+' : ''}${n}%`;
+    const changes = () => [`sessions ${pct(sessionsChangePct)}`, `clicks ${pct(clicksChangePct)}`, positionChange ? `position ${baselinePos} to ${currentPos}` : ''].filter(Boolean).join(', ');
 
     // Outcome determination
     let outcome: OptimizationOutcome = 'neutral';
@@ -189,11 +196,11 @@ export function computeOptimizationPipeline(
     } else if (completedCount > 0) {
       if (sessionsChangePct >= 5 || clicksChangePct >= 5 || positionChange <= -0.5) {
         outcome = 'positive_win';
-        outcomeLabel = `Positive Win (+${sessionsChangePct}% Traffic, ${Math.abs(positionChange)} Pos Gain)`;
+        outcomeLabel = `Win: ${changes()}`;
         outcomeScore = Math.min(100, 70 + Math.round(sessionsChangePct));
       } else if (sessionsChangePct <= -8 || clicksChangePct <= -8 || positionChange >= 2.0) {
         outcome = 'negative_regression';
-        outcomeLabel = `Needs Iteration (${sessionsChangePct}% Drop)`;
+        outcomeLabel = `Needs iteration: ${changes()}`;
         outcomeScore = Math.max(10, 40 + Math.round(sessionsChangePct));
       } else {
         outcome = 'measuring';
@@ -232,6 +239,7 @@ export function computeOptimizationPipeline(
       outcome,
       outcomeLabel,
       outcomeScore,
+      measured,
       activitiesCount: acts.length,
       completedActivitiesCount: completedCount,
       inProgressActivitiesCount: inProgressCount,
@@ -305,9 +313,9 @@ export function computeOptimizationPipeline(
   // Calculate summary metrics
   const totalUrls = pipelineItems.length;
   const positiveWins = pipelineItems.filter(i => i.outcome === 'positive_win').length;
-  const completedOrMeasured = pipelineItems.filter(i => i.stage === 'completed' || i.outcome === 'positive_win' || i.outcome === 'negative_regression').length;
-  const winRatePct = completedOrMeasured > 0 ? Math.round((positiveWins / completedOrMeasured) * 100) : 0;
-  const netSessionsGained = pipelineItems.reduce((s, i) => s + (i.metrics.sessionsChange > 0 ? i.metrics.sessionsChange : 0), 0);
+  const measuredItems = pipelineItems.filter(i => i.measured);
+  const winRatePct = measuredItems.length > 0 ? Math.round((positiveWins / measuredItems.length) * 100) : 0;
+  const netSessionsGained = measuredItems.reduce((s, i) => s + (i.metrics.sessionsChange > 0 ? i.metrics.sessionsChange : 0), 0);
   const inProgressTotal = pipelineItems.filter(i => i.stage === 'in_progress').length;
   const totalActivitiesCount = pipelineItems.reduce((s, i) => s + i.activitiesCount, 0);
 
@@ -317,6 +325,7 @@ export function computeOptimizationPipeline(
     summary: {
       totalUrls,
       positiveWinsCount: positiveWins,
+      measuredCount: measuredItems.length,
       winRatePct,
       netSessionsGained,
       inProgressCount: inProgressTotal,
@@ -328,7 +337,7 @@ export function computeOptimizationPipeline(
 /**
  * Converts an OptimizationPipelineItem into a DecliningPageItem for the Research & Plan modal.
  * Rebuilt from the page's real stored GA4 + GSC metrics using the same engine as the
- * Declining Pages view. Fields with no data are 0 / empty and shown as "—".
+ * Declining Pages view. Fields with no data are 0 / empty and shown as "n/a".
  * Windows: after work has data, the 28 days before the work vs the latest 28 days
  * (same as the pipeline card); otherwise the latest 28 days vs the 28 days before.
  */

@@ -364,7 +364,13 @@ function google_error(int $status, $json, string $api): array
     return ['message' => $friendly, 'actionUrl' => $actionUrl, 'reason' => $reason, 'status' => $status];
 }
 
-/** Call a Google API with the stored credentials. Returns [status, json]. Retries once on 401. */
+/** Google answers that are worth asking again a moment later: too many requests, or a problem on its side. */
+function google_is_temporary(int $status): bool
+{
+    return in_array($status, [429, 500, 502, 503, 504], true);
+}
+
+/** Call a Google API with the stored credentials. Returns [status, json]. Retries once on 401, twice on a temporary error. */
 function google_api(string $method, string $url, $body = null, int $timeout = 90): array
 {
     $token = google_access_token();
@@ -375,6 +381,13 @@ function google_api(string $method, string $url, $body = null, int $timeout = 90
     [$status, $json] = http_request($method, $url, $headers, $body, $timeout);
     if ($status === 401) {
         $headers['Authorization'] = 'Bearer ' . google_access_token(true);
+        [$status, $json] = http_request($method, $url, $headers, $body, $timeout);
+    }
+    foreach ([2, 5] as $wait) {
+        if (!google_is_temporary($status) || getenv('SITELIFT_NO_RETRY') === '1') {
+            break;
+        }
+        sleep($wait);
         [$status, $json] = http_request($method, $url, $headers, $body, $timeout);
     }
     return [$status, $json];
@@ -572,7 +585,8 @@ function google_api_multi(array $reqs): array
         $err = curl_error($ch);
         curl_multi_remove_handle($mh, $ch);
         curl_close($ch);
-        if ($code === 401) {
+        if ($code === 401 || google_is_temporary($code)) {
+            $renew = ($renew ?? false) || $code === 401;
             $retry[] = $k;
             continue;
         }
@@ -584,7 +598,9 @@ function google_api_multi(array $reqs): array
     }
     curl_multi_close($mh);
     if ($retry) {
-        google_access_token(true);
+        if (!empty($renew)) {
+            google_access_token(true);
+        }
         foreach ($retry as $k) {
             [$m, $u, $b, $t] = $reqs[$k];
             $out[$k] = google_api($m, $u, $b, $t);
@@ -615,35 +631,99 @@ function ga4_report_url(string $propertyId): string
 function gsc_page_daily(string $site, string $start, string $end): array
 {
     $acc = [];
-    for ($startRow = 0; $startRow < 200000; $startRow += 25000) {
-        [$status, $json] = gsc_query($site, ['startDate' => $start, 'endDate' => $end, 'dimensions' => ['date', 'page'], 'type' => 'web', 'dataState' => 'all', 'rowLimit' => 25000, 'startRow' => $startRow]);
-        if ($status !== 200) {
-            if ($startRow === 0) {
-                return ['error' => google_error($status, $json, 'Google Search Console API')];
-            }
-            break;
+    $r = gsc_rows_by_window($site, $start, $end, ['dimensions' => ['date', 'page'], 'type' => 'web'], 200000, function (array $r) use (&$acc) {
+        $path = page_path_key((string) $r['keys'][1]);
+        $k = $r['keys'][0] . "\0" . $path;
+        $imp = (int) $r['impressions'];
+        if (!isset($acc[$k])) {
+            $acc[$k] = [$r['keys'][0], $path, 0, 0, 0.0];
         }
-        foreach (($json['rows'] ?? []) as $r) {
-            $path = page_path_key((string) $r['keys'][1]);
-            $k = $r['keys'][0] . "\0" . $path;
-            $imp = (int) $r['impressions'];
-            $pos = (float) ($r['position'] ?? 0);
-            if (!isset($acc[$k])) {
-                $acc[$k] = [$r['keys'][0], $path, 0, 0, 0.0];
-            }
-            $acc[$k][2] += (int) $r['clicks'];
-            $acc[$k][3] += $imp;
-            $acc[$k][4] += $pos * max(1, $imp);
-        }
-        if (count($json['rows'] ?? []) < 25000) {
-            break;
-        }
+        $acc[$k][2] += (int) $r['clicks'];
+        $acc[$k][3] += $imp;
+        $acc[$k][4] += (float) ($r['position'] ?? 0) * max(1, $imp);
+    });
+    if (isset($r['error'])) {
+        return $r;
     }
     $rows = [];
     foreach ($acc as $a) {
         $rows[] = [$a[0], $a[1], $a[2], $a[3], $a[4] > 0 ? round($a[4] / max(1, $a[3]), 1) : null];
     }
-    return ['rows' => $rows];
+    return ['rows' => $rows, 'from' => $r['from']];
+}
+
+/** [start, end] parts of a period, newest first. */
+function google_windows(string $start, string $end, int $days): array
+{
+    $out = [];
+    for ($to = $end; $to >= $start; $to = gmdate('Y-m-d', strtotime($from . ' -1 day'))) {
+        $from = max($start, gmdate('Y-m-d', strtotime($to . ' -' . ($days - 1) . ' days')));
+        $out[] = [$from, $to];
+    }
+    return $out;
+}
+
+/**
+ * Search Console rows of a period with a date dimension, asked month by month (three at a time), newest first. Search
+ * Console returns at most 25,000 rows per request, so one request for the whole period loses days on larger websites.
+ * $each receives every row. Stops at $max rows, always after a complete part: 'from' is the first day covered.
+ * Any failed request makes the whole call an error, so a gap is never mistaken for "no clicks".
+ */
+function gsc_rows_by_window(string $site, string $start, string $end, array $query, int $max, callable $each): array
+{
+    $n = 0;
+    $covered = $end;
+    foreach (array_chunk(google_windows($start, $end, 30), 3) as $batch) {
+        $req = fn(array $w, int $row): array => ['POST', gsc_query_url($site), $query + ['startDate' => $w[0], 'endDate' => $w[1], 'rowLimit' => 25000, 'startRow' => $row, 'dataState' => 'all'], 120];
+        $res = google_api_multi(array_map(fn($w) => $req($w, 0), $batch));
+        foreach ($batch as $i => $w) {
+            [$status, $json] = $res[$i];
+            unset($res[$i]);
+            for ($row = 0; ; $row += 25000) {
+                if ($row > 0) {
+                    [$status, $json] = google_api(...$req($w, $row));
+                }
+                if ($status !== 200) {
+                    return ['error' => google_error($status, $json, 'Google Search Console API')];
+                }
+                $got = $json['rows'] ?? [];
+                unset($json);
+                foreach ($got as $r) {
+                    $each($r);
+                }
+                $n += count($got);
+                if (count($got) < 25000 || $row >= 75000) {
+                    break;
+                }
+            }
+            $covered = $w[0];
+            if ($n >= $max) {
+                return ['from' => $covered];
+            }
+        }
+    }
+    return ['from' => $covered];
+}
+
+/** Yesterday where the website is (its time zone, else the workspace's): the last complete day. */
+function google_last_day($websiteId): string
+{
+    $tz = null;
+    foreach ((array) (state_read(STATE_WEBSITES_KEY) ?? []) as $w) {
+        if (is_array($w) && is_scalar($websiteId) && (string) ($w['id'] ?? '') === (string) $websiteId) {
+            $tz = $w['timezone'] ?? null;
+        }
+    }
+    foreach ([$tz, ((array) (state_read('sitelift_global_settings') ?? []))['timezone'] ?? null, 'Asia/Kolkata'] as $z) {
+        try {
+            if (is_string($z) && $z !== '') {
+                return (new DateTimeImmutable('yesterday', new DateTimeZone($z)))->format('Y-m-d');
+            }
+        } catch (Throwable $e) {
+            continue; // not a time zone
+        }
+    }
+    return gmdate('Y-m-d', strtotime('-1 day'));
 }
 
 /**
@@ -790,7 +870,8 @@ function gsc_merge_rows(array $rows, int $keyCols): array
  * Fetch GSC + GA4 data for one website and return compact rows.
  * Returns the response array, or ['__error' => [status, code, message]] when the request cannot run.
  * GSC rows: [date, query, page, clicks, impressions, ctr, position]
- * GSC pages: [page, clicks, impressions, ctr, position]
+ * GSC pages: [page, clicks, impressions, ctr, position], last 90 days; null + pagesError when only that request failed
+ * gsc.from / ga4.from: first day the rows cover (later than startDate when a very large website reaches the row limit)
  * GA4 rows: [date, landingPage, channelGroup, sessions, users, engagedSessions, engagementRate, keyEvents]
  */
 function google_fetch_data(array $b): array
@@ -801,41 +882,34 @@ function google_fetch_data(array $b): array
         return ['__error' => [400, 'NOT_CONNECTED', $e->getMessage()]];
     }
     $days = max(7, min(480, (int) ($b['days'] ?? 90)));
-    $end = gmdate('Y-m-d', strtotime('-1 day'));
-    $start = gmdate('Y-m-d', strtotime("-{$days} days"));
+    $end = google_last_day($b['websiteId'] ?? null);
+    $start = gmdate('Y-m-d', strtotime($end . ' -' . ($days - 1) . ' days'));
     $out = ['startDate' => $start, 'endDate' => $end];
 
     $site = trim((string) ($b['siteUrl'] ?? ''));
     if ($site !== '') {
         $rows = [];
-        $err = null;
-        for ($startRow = 0; $startRow < 50000; $startRow += 25000) {
-            [$status, $json] = gsc_query($site, [
-                'startDate' => $start, 'endDate' => $end,
-                'dimensions' => ['date', 'query', 'page'],
-                'rowLimit' => 25000, 'startRow' => $startRow, 'dataState' => 'all',
-            ]);
-            if ($status !== 200) {
-                $err = google_error($status, $json, 'Google Search Console API');
-                break;
-            }
-            foreach (($json['rows'] ?? []) as $r) {
-                $rows[] = [$r['keys'][0], $r['keys'][1], strip_tracking_params((string) $r['keys'][2]), (int) $r['clicks'], (int) $r['impressions'], round((float) $r['ctr'], 4), round((float) $r['position'], 1)];
-            }
-            if (count($json['rows'] ?? []) < 25000) {
-                break;
-            }
-        }
-        $pages = [];
-        if (!$err) {
-            [$status, $json] = gsc_query($site, ['startDate' => $start, 'endDate' => $end, 'dimensions' => ['page'], 'rowLimit' => 25000, 'dataState' => 'all']);
+        $r = gsc_rows_by_window($site, $start, $end, ['dimensions' => ['date', 'query', 'page']], 100000, function (array $r) use (&$rows) {
+            $rows[] = [$r['keys'][0], $r['keys'][1], strip_tracking_params((string) $r['keys'][2]), (int) $r['clicks'], (int) $r['impressions'], round((float) $r['ctr'], 4), round((float) $r['position'], 1)];
+        });
+        if (isset($r['error'])) {
+            $out['gsc'] = $r;
+        } else {
+            // The page list always describes the last 90 days, also when more history is fetched.
+            $pagesFrom = max($start, gmdate('Y-m-d', strtotime($end . ' -89 days')));
+            $out['gsc'] = ['rows' => gsc_merge_rows($rows, 3), 'from' => $r['from'], 'pages' => null, 'pagesFrom' => $pagesFrom];
+            unset($rows);
+            [$status, $json] = gsc_query($site, ['startDate' => $pagesFrom, 'endDate' => $end, 'dimensions' => ['page'], 'rowLimit' => 25000, 'dataState' => 'all']);
             if ($status === 200) {
-                foreach (($json['rows'] ?? []) as $r) {
-                    $pages[] = [strip_tracking_params((string) $r['keys'][0]), (int) $r['clicks'], (int) $r['impressions'], round((float) $r['ctr'], 4), round((float) $r['position'], 1)];
+                $pages = [];
+                foreach (($json['rows'] ?? []) as $p) {
+                    $pages[] = [strip_tracking_params((string) $p['keys'][0]), (int) $p['clicks'], (int) $p['impressions'], round((float) $p['ctr'], 4), round((float) $p['position'], 1)];
                 }
+                $out['gsc']['pages'] = gsc_merge_rows($pages, 1);
+            } else {
+                $out['gsc']['pagesError'] = google_error($status, $json, 'Google Search Console API');
             }
         }
-        $out['gsc'] = $err ? ['error' => $err] : ['rows' => gsc_merge_rows($rows, 3), 'pages' => gsc_merge_rows($pages, 1)];
     }
 
     $pid = clean_property_id((string) ($b['propertyId'] ?? ''));
@@ -846,26 +920,34 @@ function google_fetch_data(array $b): array
         foreach ($metricSets as $metrics) {
             $rows = [];
             $err = null;
-            for ($offset = 0; $offset < 100000; $offset += 50000) {
-                [$status, $json] = ga4_run_report($pid, [
-                    'dateRanges' => [['startDate' => $start, 'endDate' => $end]],
-                    // Landing page, not pagePath: with pagePath GA4 counts a session once for every page it viewed,
-                    // so the sum is far above the real session count. Landing page sessions add up to the property total.
-                    'dimensions' => [['name' => 'date'], ['name' => 'landingPage'], ['name' => 'sessionDefaultChannelGroup']],
-                    'metrics' => array_map(fn($m) => ['name' => $m], $metrics),
-                    'limit' => 50000, 'offset' => $offset,
-                ]);
-                if ($status !== 200) {
-                    $err = google_error($status, $json, 'Google Analytics Data API');
-                    break;
+            $from = $end;
+            // Two months at a time, newest first; stops after a complete part once there are 100,000 rows.
+            foreach (google_windows($start, $end, 60) as [$ws, $we]) {
+                for ($offset = 0; $offset < 200000; $offset += 50000) {
+                    [$status, $json] = ga4_run_report($pid, [
+                        'dateRanges' => [['startDate' => $ws, 'endDate' => $we]],
+                        // Landing page, not pagePath: with pagePath GA4 counts a session once for every page it viewed,
+                        // so the sum is far above the real session count. Landing page sessions add up to the property total.
+                        'dimensions' => [['name' => 'date'], ['name' => 'landingPage'], ['name' => 'sessionDefaultChannelGroup']],
+                        'metrics' => array_map(fn($m) => ['name' => $m], $metrics),
+                        'limit' => 50000, 'offset' => $offset,
+                    ]);
+                    if ($status !== 200) {
+                        $err = google_error($status, $json, 'Google Analytics Data API');
+                        break 2;
+                    }
+                    foreach (($json['rows'] ?? []) as $r) {
+                        $d = $r['dimensionValues'];
+                        $m = $r['metricValues'];
+                        $date = $d[0]['value'];
+                        $rows[] = [substr($date, 0, 4) . '-' . substr($date, 4, 2) . '-' . substr($date, 6, 2), $d[1]['value'], $d[2]['value'], (int) $m[0]['value'], (int) $m[1]['value'], (int) $m[2]['value'], round((float) $m[3]['value'], 4), (float) $m[4]['value']];
+                    }
+                    if (($json['rowCount'] ?? 0) <= $offset + 50000) {
+                        break;
+                    }
                 }
-                foreach (($json['rows'] ?? []) as $r) {
-                    $d = $r['dimensionValues'];
-                    $m = $r['metricValues'];
-                    $date = $d[0]['value'];
-                    $rows[] = [substr($date, 0, 4) . '-' . substr($date, 4, 2) . '-' . substr($date, 6, 2), $d[1]['value'], $d[2]['value'], (int) $m[0]['value'], (int) $m[1]['value'], (int) $m[2]['value'], round((float) $m[3]['value'], 4), (float) $m[4]['value']];
-                }
-                if (($json['rowCount'] ?? 0) <= $offset + 50000) {
+                $from = $ws;
+                if (count($rows) >= 100000) {
                     break;
                 }
             }
@@ -873,7 +955,7 @@ function google_fetch_data(array $b): array
                 break;
             }
         }
-        $out['ga4'] = $err ? ['error' => $err] : ['rows' => $rows];
+        $out['ga4'] = $err ? ['error' => $err] : ['rows' => $rows, 'from' => $from];
     }
     return $out;
 }
@@ -910,8 +992,8 @@ function google_extras_data(array $b): array
         return ['__error' => [400, 'NOT_CONNECTED', $e->getMessage()]];
     }
     $days = max(7, min(480, (int) ($b['days'] ?? 90)));
-    $end = gmdate('Y-m-d', strtotime('-1 day'));
-    $start = gmdate('Y-m-d', strtotime("-{$days} days"));
+    $end = google_last_day($b['websiteId'] ?? null);
+    $start = gmdate('Y-m-d', strtotime($end . ' -' . ($days - 1) . ' days'));
     $out = ['startDate' => $start, 'endDate' => $end];
 
     $types = ['discover', 'googleNews', 'news', 'image', 'video', 'webMultimodal'];

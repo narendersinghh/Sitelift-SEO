@@ -88,7 +88,7 @@ export const DomainTab: React.FC<{
     setRetryError(null);
     setRetryNote(null);
     try {
-      for (let i = 0; i < 40 && alive.current; i++) {
+      for (let i = 0; i < 400 && alive.current; i++) {
         const r = await auditApi.lostRetry(siteId);
         if (!alive.current) return;
         if (r.busy) {
@@ -98,6 +98,7 @@ export const DomainTab: React.FC<{
         }
         setRetryNote(r.note || null);
         if (r.done) break;
+        if (r.waitUntil) await new Promise(res => setTimeout(res, Math.min(15000, Math.max(1000, r.waitUntil! * 1000 - Date.now()))));
       }
       if (!alive.current) return;
       setReloadKey(k => k + 1);
@@ -318,6 +319,7 @@ export const DomainTab: React.FC<{
               <span>Archived URLs read: {fmtN(lost.archived)}</span>
               <span>Not found by the crawl: {fmtN(lost.candidates)}</span>
               <span>Checked live: {fmtN(lost.checked)}</span>
+              {!!lost.cut && <span className="text-amber-700">Not checked, the website asked to slow down: {fmtN(lost.cut)}</span>}
               <span className="font-semibold text-slate-800">Lost: {fmtN(lost.found)}</span>
             </div>
             {lost.candidates > lost.checked && <p className="text-[12px] text-slate-500">Only the {fmtN(lost.checked)} most recently archived URLs were checked, to keep the audit polite.</p>}

@@ -32,7 +32,7 @@ const btnSecondary = 'px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-[#101ec5] bo
 const fmtAt = (at: string | null) => {
   if (!at) return '';
   const d = new Date(at);
-  return isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  return isNaN(d.getTime()) ? '' : d.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
 };
 
 /** Status pill placed right after the card title. keyless: integrations without a key read "On" until tested. */

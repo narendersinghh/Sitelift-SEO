@@ -46,7 +46,7 @@ const ACCESS_PERM_LABELS = [
     'logs' => 'view activity and error logs',
 ];
 // Saved collections and the permissions that may change them (any one of them is enough). Unlisted
-// keys hold data written by syncs and are open to everyone who can see the project.
+// keys hold derived figures (project summaries) and are open to everyone who can see the project.
 const STATE_KEY_PERMS = [
     'sitelift_monthly_reports' => ['reports'],
     'sitelift_report_designs' => ['reports', 'settings'],
@@ -63,6 +63,12 @@ const STATE_KEY_PERMS = [
     'sitelift_activities' => ['keywords'],
     'sitelift_insights' => ['keywords', 'sync'],
     'sitelift_search_extras' => ['sync'],
+    'sitelift_gsc_metrics' => ['sync', 'keywords'],
+    'sitelift_page_metrics' => ['sync', 'keywords'],
+    'sitelift_rank_snapshots' => ['sync', 'keywords'],
+    'sitelift_sync_jobs' => ['sync'],
+    'sitelift_version_state' => ['settings'],
+    'sitelift_installer_state' => ['settings'],
 ];
 
 function user_level(array $u): string
@@ -105,28 +111,22 @@ function access_input(array $b): array
 }
 
 /** Project records: adding, removing or renaming needs "projects"; Google link fields need "connections". */
-function state_check_websites(array $me, $before, $value, array $deleted, bool $patch): void
+function state_check_websites(array $me, $before, $after): void
 {
     if (user_can($me, 'projects')) {
         return;
     }
     $old = [];
-    foreach (state_is_id_list($before) ? $before : [] as $w) {
-        $old[(string) $w['id']] = $w;
+    foreach (is_array($before) ? $before : [] as $w) {
+        $old[(string) ($w['id'] ?? '')] = $w;
     }
-    if ($deleted) {
-        foreach ($deleted as $id) {
-            if (isset($old[(string) $id])) {
-                require_perm($me, 'projects');
-            }
-        }
+    $value = is_array($after) ? $after : [];
+    if (array_diff_key($old, array_flip(array_map(fn($w) => (string) ($w['id'] ?? ''), $value)))) {
+        require_perm($me, 'projects'); // a project would disappear
     }
     $core = ['name', 'domain', 'timezone', 'brandTerms', 'status', 'trafficDeclineThreshold', 'business'];
     $link = ['gscSiteUrl', 'gaPropertyId', 'googleAuthSource'];
-    foreach (is_array($value) && array_is_list($value) ? $value : [] as $w) {
-        if (!is_array($w) || !isset($w['id'])) {
-            continue;
-        }
+    foreach ($value as $w) {
         $o = $old[(string) $w['id']] ?? null;
         if ($o === null) {
             require_perm($me, 'projects');
@@ -149,7 +149,7 @@ function state_check_websites(array $me, $before, $value, array $deleted, bool $
  * ('sync'), but pointing a project at another property needs 'connections' or 'projects', like the link
  * fields of the project itself. Copying the project's own saved link into the map stays allowed.
  */
-function state_check_connections(array $me, string $key, $before, $value, array $deleted): void
+function state_check_connections(array $me, string $key, $before, $value): void
 {
     if (user_can($me, 'connections', 'projects')) {
         return;
@@ -164,13 +164,11 @@ function state_check_connections(array $me, string $key, $before, $value, array 
         }
     }
     $linkOf = fn($entry) => is_array($entry) ? trim((string) ($entry[$field] ?? '')) : '';
-    foreach ($deleted as $k) {
-        if ($linkOf($old[(string) $k] ?? null) !== '') {
+    $value = is_array($value) ? $value : [];
+    foreach (array_diff_key($old, $value) as $entry) { // a link would disappear
+        if ($linkOf($entry) !== '') {
             require_perm($me, 'connections', 'projects');
         }
-    }
-    if (!is_array($value) || ($value !== [] && array_is_list($value))) {
-        return;
     }
     foreach ($value as $k => $entry) {
         $now = $linkOf($entry);
@@ -178,6 +176,89 @@ function state_check_connections(array $me, string $key, $before, $value, array 
             require_perm($me, 'connections', 'projects');
         }
     }
+}
+
+/**
+ * Last check of every save, on the result itself: a save may not turn a list into a map or into something else
+ * (that would drop every record), may not touch records of projects outside the user's scope, and projects and
+ * Google links only change with their own permission. $before is what is stored, $after what would be stored.
+ */
+function state_check_result(array $me, string $key, $before, $after, ?array $scope, array $siteIds): void
+{
+    if (is_array($before) && $before !== [] && (!is_array($after) || ($after !== [] && array_is_list($before) !== array_is_list($after)) || (state_is_id_list($before) && !state_is_id_list($after)))) {
+        json_error(422, 'BAD_SHAPE', 'This save does not match the stored data. Reload the page and try again.');
+    }
+    if ($key === STATE_WEBSITES_KEY && !state_is_id_list($after)) {
+        json_error(422, 'BAD_SHAPE', 'Invalid project list.');
+    }
+    if ($scope !== null && is_array($before) && $before !== []) {
+        $foreign = function ($v) use ($key, $scope, $siteIds): array {
+            $out = [];
+            foreach (is_array($v) ? $v : [] as $k => $item) {
+                $site = array_is_list($v) ? (is_array($item) && isset($item['id']) ? state_site_of($key, $item) : null) : (isset($siteIds[(string) $k]) ? (string) $k : null);
+                if (!state_allowed($site, $scope)) {
+                    $out[array_is_list($v) ? (string) $item['id'] : (string) $k] = md5(serialize($item));
+                }
+            }
+            ksort($out);
+            return $out;
+        };
+        if ($foreign($before) !== $foreign($after)) {
+            json_error(403, 'FORBIDDEN', 'You do not have access to these projects.');
+        }
+    }
+    if ($key === STATE_WEBSITES_KEY) {
+        state_check_websites($me, $before, $after);
+    } elseif ($key === 'sitelift_ga_connections' || $key === 'sitelift_gsc_connections') {
+        state_check_connections($me, $key, $before, $after);
+    }
+}
+
+/**
+ * Projects were deleted: their own Google key or sign-in goes at once; their synced data and research files move to
+ * backups/deleted-projects and are removed for good after 30 days.
+ */
+function state_projects_deleted(array $ids): void
+{
+    $base = data_dir() . '/backups/deleted-projects';
+    foreach (glob($base . '/*', GLOB_ONLYDIR) ?: [] as $d) {
+        if (@filemtime($d) < time() - 30 * 86400) {
+            state_rmdir($d);
+        }
+    }
+    foreach ($ids as $id) {
+        $id = (string) $id;
+        if (!state_valid_site_id($id)) {
+            continue;
+        }
+        foreach (array_merge([data_dir() . '/state/site/' . $id], glob(data_dir() . '/modules/*/' . $id, GLOB_ONLYDIR) ?: []) as $from) {
+            if (is_dir($from)) {
+                $to = $base . '/' . $id . '-' . gmdate('Ymd-His');
+                @mkdir($to, 0700, true);
+                @rename($from, $to . '/' . basename(dirname($from)));
+            }
+        }
+    }
+    if (is_file(data_dir() . '/google-sites.json')) {
+        require_once __DIR__ . '/google.php';
+        with_lock('google-sites', function () use ($ids) {
+            $all = google_sites();
+            $left = array_diff_key($all['sites'], array_flip(array_map('strval', $ids)));
+            if (count($left) !== count($all['sites'])) {
+                $all['sites'] = $left;
+                save_google_sites($all);
+            }
+        });
+    }
+}
+
+function state_rmdir(string $dir): void
+{
+    foreach (array_diff(scandir($dir) ?: [], ['.', '..']) as $f) {
+        $p = $dir . '/' . $f;
+        is_dir($p) && !is_link($p) ? state_rmdir($p) : @unlink($p);
+    }
+    @rmdir($dir);
 }
 
 /* ------------------------------ Secret fields ------------------------------ */
@@ -751,21 +832,22 @@ function state_save(string $r1, ?string $site, array $me, ?array $scope): void
     $front = $patch && is_array($body['front'] ?? null) ? $body['front'] : [];
     $order = $patch && is_array($body['order'] ?? null) ? $body['order'] : [];
     unset($body, $raw);
-    if ($r1 === STATE_WEBSITES_KEY) {
-        state_check_websites($me, state_read($r1), $value, $deleted, (bool) $patch);
-    }
-    if ($r1 === 'sitelift_ga_connections' || $r1 === 'sitelift_gsc_connections') {
-        state_check_connections($me, $r1, state_read($r1), $value, $deleted);
-    }
     $before = null;
     $stored = null;
     $size = 0;
-    $merged = with_lock('state-' . $r1 . ($site === null ? '' : '@' . $site), function () use ($r1, $site, $value, $deleted, $replace, $patch, $front, $order, $scope, &$before, &$stored, &$size) {
+    $merged = with_lock('state-' . $r1 . ($site === null ? '' : '@' . $site), function () use ($me, $r1, $site, $value, $deleted, $replace, $patch, $front, $order, $scope, &$before, &$stored, &$size) {
         $siteIds = state_site_ids();
         $before = $site === null ? state_read($r1) : state_read_site($r1, $site);
+        if ($patch && is_array($before) && $before !== [] && array_is_list($before) !== ($patch === 'list')) {
+            json_error(422, 'BAD_SHAPE', 'This save does not match the stored data. Reload the page and try again.');
+        }
         $merged = $patch ? state_patch($r1, $before, $value, $deleted, $patch, $front, $order, $scope, $siteIds) : state_merge($r1, $before, $value, $deleted, $replace, $scope, $siteIds);
         $merged = state_restore_secrets($r1, $merged, $before);
+        state_check_result($me, $r1, $before, $merged, $scope, $siteIds);
         $json = json_encode($merged, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if ($json === false) {
+            json_error(422, 'BAD_TEXT', 'This data contains characters that cannot be saved.');
+        }
         $size = strlen((string) $json);
         if ($site === null) {
             write_raw('state/' . $r1 . '.json', $json);
@@ -780,6 +862,9 @@ function state_save(string $r1, ?string $site, array $me, ?array $scope): void
         $stored = $merged;
         return state_filter($r1, $merged, $scope, $r1 === STATE_WEBSITES_KEY ? state_site_ids() : $siteIds);
     });
+    if ($r1 === STATE_WEBSITES_KEY && is_array($before) && ($gone = array_diff(array_column($before, 'id'), array_column((array) $stored, 'id')))) {
+        state_projects_deleted($gone);
+    }
     $merged = state_mask_secrets($r1, $merged);
     // Activity Log: one human-readable summary per save (no-op saves and machine data are skipped or condensed).
     if (function_exists('log_state_save')) {

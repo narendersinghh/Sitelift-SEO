@@ -149,7 +149,9 @@ function ai_proxy_route(array $me, string $r1, string $method): void
         $name = 'Anthropic';
         $url = $custom !== '' ? $custom : 'https://api.anthropic.com/v1/messages';
         $headers = ['x-api-key: ' . $key, 'anthropic-version: 2023-06-01'];
-        $payload = ['model' => $model !== '' ? $model : 'claude-sonnet-5-5', 'max_tokens' => $maxTokens, 'messages' => [['role' => 'user', 'content' => $prompt]], 'temperature' => min(1.0, $temperature)];
+        // 'claude-3-5-sonnet' was the preset of older versions: Anthropic has no such model.
+        // No temperature: current Claude models refuse it. Their thinking counts towards max_tokens, so leave room for the answer.
+        $payload = ['model' => $model !== '' && $model !== 'claude-3-5-sonnet' ? $model : 'claude-sonnet-5-6', 'max_tokens' => 16000, 'messages' => [['role' => 'user', 'content' => $prompt]]];
         if ($system !== '') {
             $payload['system'] = $system;
         }
@@ -186,6 +188,9 @@ function ai_proxy_route(array $me, string $r1, string $method): void
             $text .= is_array($part) ? (string) ($part['text'] ?? '') : '';
         }
     } elseif ($provider === 'anthropic') {
+        if (($j['stop_reason'] ?? '') === 'refusal') {
+            json_error(424, 'AI_REFUSED', 'Claude declined to answer this request.');
+        }
         $text = '';
         foreach ((array) ($j['content'] ?? []) as $c) {
             $text .= is_array($c) ? (string) ($c['text'] ?? '') : '';

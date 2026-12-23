@@ -256,6 +256,8 @@ export interface AuditSummary {
   links?: AuditLinksSummary | null;
   /** Homepage screenshots there are for this audit. */
   shots?: ('mobile' | 'desktop')[];
+  /** A copy of the homepage is kept, to show in the device frames where a screenshot is missing. */
+  page?: boolean;
   /** Findings left out by the "hidden issues" rules. */
   hidden?: number;
   /** Lost URLs check (Wayback Machine). Missing in audits made before the check existed. */
@@ -378,7 +380,7 @@ export interface AuditCompareIssue {
   info: boolean;
   /** null: the older audit did not have this check. */
   a: number | null;
-  b: number;
+  b: number | null;
   new: number;
   fixed: number;
   state: 'new' | 'fixed' | 'worse' | 'better' | 'moved' | 'same' | 'unknown';
@@ -417,6 +419,8 @@ export interface AuditLostSummary {
   checked: number;
   /** Lost: 404/410 or unreachable without a redirect. */
   found: number;
+  /** URLs left out because the website kept asking the crawler to slow down. */
+  cut?: number;
   skipped: 'off' | 'unavailable' | 'stopped' | 'list' | 'sitemap' | null;
   error: string | null;
   source: string | null;
@@ -432,6 +436,8 @@ export interface AuditLostRetryResponse {
   busy: boolean;
   /** false while archived URLs are still being checked: call again. */
   done: boolean;
+  /** The website asked for a pause: call again after this time (Unix seconds). */
+  waitUntil?: number | null;
   note?: string | null;
   lost?: AuditLostSummary;
 }

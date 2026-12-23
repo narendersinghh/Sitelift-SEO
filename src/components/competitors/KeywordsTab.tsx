@@ -70,7 +70,7 @@ export const KeywordsTab: React.FC<TabProps> = (props: TabProps) => {
               <SortTh k="keyword" sort={sort} onSort={toggle} firstDir="asc" className="sticky left-0 bg-slate-50 z-[1]">Keyword</SortTh>
               <SortTh k="weight" sort={sort} onSort={toggle} right title={a.run.weights?.label || 'Search Console impressions in the sample window (imputed or equal when unknown)'}>Weight</SortTh>
               <th className={thc}>Features</th>
-              <SortTh k={'pos:' + site} sort={sort} onSort={toggle} firstDir="asc" right title={site}><span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full" style={{ background: color(site) }} />You</span></SortTh>
+              <SortTh k={'pos:' + site} sort={sort} onSort={toggle} firstDir="asc" right title={site}><span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full shrink-0" style={{ background: color(site) }} />You</span></SortTh>
               {comps.map(c => (
                 <SortTh key={c} k={'pos:' + c} sort={sort} onSort={toggle} firstDir="asc" right title={c}>
                   <span className="inline-flex items-center gap-1 normal-case max-w-[90px]"><span className="w-2 h-2 rounded-full shrink-0" style={{ background: color(c) }} /><span className="truncate">{c}</span></span>

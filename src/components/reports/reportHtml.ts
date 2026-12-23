@@ -1443,13 +1443,14 @@ const csvCell = (v: unknown) => {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 /**
- * CSV of the key tables. Exclusions and the positive tone's row-level hiding apply (left-out rows and the
+ * CSV of the key tables of the sections shown in the report. Exclusions and the positive tone's row-level hiding apply (left-out rows and the
  * Declining pages block are not exported); manual text edits do not: the CSV keeps the measured data.
  */
 export const buildReportCsv = (raw: MonthlyReport, website: Website): string => {
-  const { report, sets, flags } = prepareReport(raw);
+  const { report, sets } = prepareReport(raw);
   const s = report.snapshotData;
   const out: unknown[][] = [];
+  const shown = new Set(visibleSections(report));
   const block = (title: string, head: string[], rows: unknown[][]) => {
     out.push([title], head, ...rows, []);
   };
@@ -1467,25 +1468,25 @@ export const buildReportCsv = (raw: MonthlyReport, website: Website): string => 
     ['conversions', 'Conversions', k.conversions.cur, k.conversions.prev],
     ['tasks', 'Tasks completed', k.completedTasks, null]
   ];
-  block('Key metrics', ['Metric', 'This period', 'Previous period'], metricRows.filter(([key]) => !sets.metrics.has(key)).map(([, label, cur, prev]) => [label, cur, prev]));
-  block('Top pages', ['Page', 'Category', 'Clicks', 'Prev clicks', 'Sessions', 'Prev sessions', 'Impressions', 'Position', 'Prev position'],
+  if (shown.has('summary')) block('Key metrics', ['Metric', 'This period', 'Previous period'], metricRows.filter(([key]) => !sets.metrics.has(key)).map(([, label, cur, prev]) => [label, cur, prev]));
+  if (shown.has('topPages')) block('Top pages', ['Page', 'Category', 'Clicks', 'Prev clicks', 'Sessions', 'Prev sessions', 'Impressions', 'Position', 'Prev position'],
     s.topPages.map(p => [p.path, p.category, p.clicks, p.prevClicks, p.sessions, p.prevSessions, p.impressions, p.position || null, p.prevPosition || null]));
-  block('Top queries', ['Query', 'Branded', 'Clicks', 'Prev clicks', 'Impressions', 'Prev impressions', 'CTR %', 'Position', 'Prev position'],
+  if (shown.has('topQueries')) block('Top queries', ['Query', 'Branded', 'Clicks', 'Prev clicks', 'Impressions', 'Prev impressions', 'CTR %', 'Position', 'Prev position'],
     [...s.topNonBrandedQueries, ...s.topBrandedQueries].map(q => [q.query, q.isBranded ? 'yes' : 'no', q.clicks, q.prevClicks, q.impressions, q.prevImpressions, q.ctr, q.position || null, q.prevPosition || null]));
-  block('Keyword rankings', ['Keyword', 'Rank', 'Previous rank', 'Checked this month', 'Rank source', 'Market', 'Category', 'URL'],
+  if (shown.has('keywords') || shown.has('appendix')) block('Keyword rankings', ['Keyword', 'Rank', 'Previous rank', 'Checked this month', 'Rank source', 'Market', 'Category', 'URL'],
     s.keywords.all.map(r => [r.keyword, r.rank, r.prevRank, r.checked ? 'yes' : 'no', r.checked && r.source ? (r.source === 'live' ? 'Live' : 'Estimate') : '', r.checked ? r.scope || '' : '', r.category, r.url]));
-  if (!flags.hideDeclines)
+  if (shown.has('declining'))
     block('Declining pages', ['Page', 'Category', 'Sessions', 'Prev sessions', 'Loss', 'Drop %', 'Clicks', 'Prev clicks', 'Priority', 'Planned actions'],
       s.declining.map(d => [d.path, d.category, d.sessions, d.prevSessions, d.loss, d.dropPct, d.clicks, d.prevClicks, d.priority, d.actions.map(a => `${a.title} (${a.status})`).join('; ')]));
-  block('Work', ['Status', 'Task', 'Type', 'Date', 'Page / keyword', 'Priority'], [
+  if (shown.has('work')) block('Work', ['Status', 'Task', 'Type', 'Date', 'Page / keyword', 'Priority'], [
     ...s.work.completed.map(a => ['Completed', a.title, a.typeLabel, a.date, a.page || a.keyword, a.priority]),
     ...s.work.inProgress.map(a => ['In progress', a.title, a.typeLabel, a.date, a.page || a.keyword, a.priority]),
     ...s.work.nextMonth.map(a => ['Next month', a.title, a.typeLabel, a.date, a.page || a.keyword, a.priority])
   ]);
-  block('Optimization results', ['Page', 'Result', 'Sessions before', 'Sessions after', 'Clicks before', 'Clicks after', 'Position before', 'Position after'],
+  if (shown.has('pipeline')) block('Optimization results', ['Page', 'Result', 'Sessions before', 'Sessions after', 'Clicks before', 'Clicks after', 'Position before', 'Position after'],
     s.pipelineWins.map(p => [p.path, p.outcomeLabel, p.before.sessions, p.after.sessions, p.before.clicks, p.after.clicks, p.before.position || null, p.after.position || null]));
   const a = s.aiVisibility;
-  if (a) {
+  if (a && shown.has('aiVisibility')) {
     const o = a.aiOverview;
     const ref = a.referrals;
     const b = a.branded;
@@ -1514,8 +1515,7 @@ export const buildReportCsv = (raw: MonthlyReport, website: Website): string => 
     if (ref.pages.length)
       block('Landing pages from AI assistants', ['Page', 'Sessions', 'Prev sessions', 'Key events', 'Main assistant'], ref.pages.map(x => [x.path, x.sessions, x.prevSessions, x.keyEvents, x.topSource]));
   }
-  // Research sections, when they are shown in the report
-  const shown = new Set(visibleSections(report));
+  // Research sections
   const sa = s.siteAudit;
   if (sa && shown.has('site_audit')) {
     block('Site audit (measured)', ['Metric', 'Value', 'Previous'], [

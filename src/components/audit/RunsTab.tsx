@@ -207,7 +207,7 @@ const STATE: Record<AuditCompareIssue['state'], { label: string; cls: string }> 
   better: { label: 'Fewer', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
   moved: { label: 'Other pages', cls: 'bg-amber-50 text-amber-900 border-amber-200' },
   same: { label: 'Same', cls: 'bg-slate-50 text-slate-600 border-slate-200' },
-  unknown: { label: 'New check', cls: 'bg-slate-50 text-slate-600 border-slate-200' }
+  unknown: { label: 'Not compared', cls: 'bg-slate-50 text-slate-600 border-slate-200' }
 };
 const LIMIT = 50;
 
@@ -423,11 +423,11 @@ const CompareView: React.FC<{
                               {i.title}
                             </span>
                             <SevBadge sev={i.sev} info={i.info} />
-                            <Badge className={STATE[i.state].cls} title={i.state === 'unknown' ? 'The older audit did not have this check' : undefined}>{STATE[i.state].label}</Badge>
+                            <Badge className={STATE[i.state].cls} title={i.state === 'unknown' ? 'One of the two audits did not have this check, or did not look at these pages' : undefined}>{STATE[i.state].label}</Badge>
                           </span>
                         </td>
                         <td className={tdCls + ' text-right tabular-nums'}>{i.a === null ? NA : fmtN(i.a)}</td>
-                        <td className={tdCls + ' text-right tabular-nums font-semibold'}>{fmtN(i.b)}</td>
+                        <td className={tdCls + ' text-right tabular-nums font-semibold'}>{i.b === null ? NA : fmtN(i.b)}</td>
                         <td className={tdCls + ' text-right tabular-nums'}>
                           {i.new ? <button type="button" className="text-rose-700 font-semibold hover:underline" onClick={() => showIssue(i, 'new_issue')}>+{fmtN(i.new)}</button> : <span className="text-slate-400">0</span>}
                         </td>

@@ -33,8 +33,9 @@ import {
   convertPipelineItemToDecliningPageItem
 } from '../services/optimizationPipelineEngine';
 import { storage } from '../services/storage';
-import { addDays, today } from '../utils/dates';
-import { ChangeCell, PositionCell, fmt, signed, th, td } from './ui/metrics';
+import { addDays, dateText, today } from '../utils/dates';
+import { downloadCsvRows } from '../utils/csv';
+import { ChangeCell, PositionCell, StackCell, fmt, signed, th, td } from './ui/metrics';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs } from './ui/CapsuleTabs';
 import { can } from '../services/permissions';
@@ -87,6 +88,14 @@ const SPRINT_TYPES: { value: ActivityType; label: string }[] = [
   { value: 'conversion_optimization', label: 'Conversion Optimization' }
 ];
 
+/** Change line of a before/after tile; nothing to compare until the work is done and new data came in. */
+const Delta = ({ measured, change, pct }: { measured?: boolean; change: number; pct: number }) =>
+  measured ? (
+    <div className={`text-[12px] font-bold mt-0.5 ${change === 0 ? 'text-slate-500' : change > 0 ? 'text-emerald-700' : 'text-rose-700'}`}>{signed(change)} ({signed(Number(pct), 1, '%')})</div>
+  ) : (
+    <div className="text-[12px] text-slate-500 mt-0.5">Not measured yet</div>
+  );
+
 interface OptimizationPipelineViewProps {
   website: Website;
   onOpenPageDetail: (item: DecliningPageItem) => void;
@@ -117,13 +126,16 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
   const [taskType, setTaskType] = useState<ActivityType>('content_refresh');
   const [taskPriority, setTaskPriority] = useState<'low' | 'medium' | 'high' | 'critical'>('high');
   const [taskAssignee, setTaskAssignee] = useState<Assignee>({});
-  const [taskDueDate, setTaskDueDate] = useState(() => addDays(today(), 14));
   const [taskPlannedDate, setTaskPlannedDate] = useState(() => today());
   const [taskNotes, setTaskNotes] = useState('');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [targetUrlError, setTargetUrlError] = useState('');
   const detailTitleId = useId();
   const addTitleId = useId();
+
+  // Tasks can also change on other screens (or in another session)
+  const tasksVer = storage.dataVersion('sitelift_activities');
+  const filtersOn = selectedBucket !== 'all' || selectedOutcome !== 'all' || selectedStage !== 'all' || !!searchQuery.trim();
 
   // Compute pipeline data
   const pipelineData = useMemo(() => {
@@ -134,7 +146,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
       searchQuery,
       sortBy
     });
-  }, [website.id, selectedBucket, selectedOutcome, selectedStage, searchQuery, sortBy, refreshTrigger]);
+  }, [website.id, selectedBucket, selectedOutcome, selectedStage, searchQuery, sortBy, refreshTrigger, tasksVer]);
 
   const { items, allBuckets, summary } = pipelineData;
 
@@ -146,14 +158,14 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
       measuring: all.filter(i => i.outcome === 'measuring').length,
       needsIteration: all.filter(i => i.outcome === 'negative_regression').length
     };
-  }, [website.id, refreshTrigger]);
+  }, [website.id, refreshTrigger, tasksVer]);
 
   const handleOpenAddModal = (prefillUrl?: string) => {
     if (prefillUrl) {
       setTargetUrlInput(prefillUrl);
       setTaskTitle(`Content & SEO refresh for ${prefillUrl.replace(/^https?:\/\/[^/]+/, '')}`);
     } else {
-      setTargetUrlInput(`https://${website.domain}/blog/`);
+      setTargetUrlInput('');
       setTaskTitle('');
     }
     setTargetUrlError('');
@@ -181,12 +193,12 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
       effort: 'medium' as const,
       impact: taskPriority === 'critical' ? ('critical' as const) : ('high' as const),
       relatedPageUrl: targetUrl,
-      month: taskPlannedDate.slice(0, 7),
+      month: (taskPlannedDate || today()).slice(0, 7),
       status: 'approved' as const,
       assignedUserId: taskAssignee.assignedUserId,
       assignedUser: taskAssignee.assignedUser,
-      dueDate: taskDueDate,
-      plannedDate: taskPlannedDate,
+      dueDate: addDays(taskPlannedDate || today(), 14),
+      plannedDate: taskPlannedDate || today(),
       notes: taskNotes,
       createdAt: new Date().toISOString()
     };
@@ -207,25 +219,24 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
 
   const handleQuickStatusChange = (activityId: string, newStatus: ActivityStatus) => {
     const allActivities = storage.getActivities(website.id);
-    const target = allActivities.find(a => a.id === activityId);
-    if (!target) return;
+    const found = allActivities.find(a => a.id === activityId);
+    if (!found) return;
+    const target = { ...found };
 
     target.status = newStatus;
     const nowStr = today();
     if (newStatus === 'in_progress' && !target.startedDate) {
       target.startedDate = nowStr;
     }
-    if (newStatus === 'completed') {
-      target.completedDate = nowStr;
-    }
+    target.completedDate = newStatus === 'completed' ? nowStr : undefined;
     storage.saveActivity(target);
     setRefreshTrigger(prev => prev + 1);
 
     if (selectedDetailItem) {
       setTimeout(() => {
         const updated = computeOptimizationPipeline(website.id);
-        const matched = updated.items.find(i => i.id === selectedDetailItem.id);
-        if (matched) setSelectedDetailItem(matched);
+        // no tasks left on the page (the last one was dismissed): close its details
+        setSelectedDetailItem(updated.items.find(i => i.id === selectedDetailItem.id) || null);
       }, 50);
     }
   };
@@ -249,13 +260,6 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
       'Last Activity Date'
     ];
 
-    // Every cell is quoted with embedded quotes doubled; text starting with = + - @ gets a leading
-    // apostrophe so spreadsheets do not run it as a formula (plain numbers like -12 stay numbers).
-    const csvCell = (v: string | number | null | undefined) => {
-      let t = v === null || v === undefined ? '' : String(v);
-      if (/^[=+\-@\t\r]/.test(t) && !/^[-+]?\d+(\.\d+)?%?$/.test(t)) t = `'${t}`;
-      return `"${t.replace(/"/g, '""')}"`;
-    };
     const rows = items.map(i => [
       i.pageUrl,
       i.category,
@@ -274,15 +278,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
       i.lastActivityDate
     ]);
 
-    const csvContent = [headers.map(csvCell).join(','), ...rows.map(r => r.map(csvCell).join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `optimization-pipeline-${website.domain}-${today()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsvRows(`optimization-pipeline-${website.domain}-${today()}.csv`, headers, rows);
   };
 
   const getBucketColor = (cat: string) => {
@@ -308,7 +304,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
             <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2.5">
               Optimization Pipeline
               <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                {summary.totalUrls} Tracked Pages
+                {summary.totalUrls} tracked {summary.totalUrls === 1 ? 'page' : 'pages'}
               </span>
             </h1>
           </div>
@@ -358,7 +354,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
           </div>
           <div className="text-2xl font-extrabold text-blue-950">{summary.totalUrls}</div>
           <div className="text-xs text-blue-700/80 mt-1 font-medium">
-            <span className="text-blue-900 font-bold">{summary.totalActivitiesTracked} activities</span> tracked
+            <span className="text-blue-900 font-bold">{summary.totalActivitiesTracked} {summary.totalActivitiesTracked === 1 ? 'activity' : 'activities'}</span> tracked
           </div>
         </div>
 
@@ -367,9 +363,9 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
             <span>Win Rate</span>
             <CheckCircle className="w-4 h-4 text-emerald-600" />
           </div>
-          <div className="text-2xl font-extrabold text-emerald-900">{summary.winRatePct}%</div>
+          <div className="text-2xl font-extrabold text-emerald-900">{summary.measuredCount ? `${summary.winRatePct}%` : 'n/a'}</div>
           <div className="text-xs text-emerald-700 mt-1 font-semibold">
-            <span className="text-emerald-900 font-bold">{summary.positiveWinsCount} positive wins</span> measured
+            {summary.measuredCount ? <><span className="text-emerald-900 font-bold">{summary.positiveWinsCount} of {summary.measuredCount}</span> measured {summary.measuredCount === 1 ? 'page' : 'pages'}</> : 'Nothing measured yet'}
           </div>
         </div>
 
@@ -379,10 +375,10 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
             <TrendingUp className="w-4 h-4 text-purple-600" />
           </div>
           <div className="text-2xl font-extrabold text-purple-900">
-            {signed(summary.netSessionsGained)}
+            {summary.measuredCount ? signed(summary.netSessionsGained) : 'n/a'}
           </div>
           <div className="text-xs text-purple-700/80 mt-1 font-medium">
-            Organic monthly sessions gained
+            {summary.measuredCount ? 'Sessions gained in 28 days' : 'Nothing measured yet'}
           </div>
         </div>
 
@@ -431,26 +427,17 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Search URLs, queries, or activities..."
+              aria-label="Search tracked pages"
+              placeholder="Search pages, keywords or tasks"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-10 pr-4 py-2 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:bg-white transition"
             />
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="grid grid-cols-2 sm:flex items-center gap-2">
             <select
-              value={selectedOutcome}
-              onChange={e => setSelectedOutcome(e.target.value)}
-              className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-500"
-            >
-              <option value="all">All Outcomes</option>
-              <option value="positive_win">Positive Wins (+Traffic)</option>
-              <option value="measuring">Measuring / In Progress</option>
-              <option value="negative_regression">Needs Iteration</option>
-            </select>
-
-            <select
+              aria-label="Stage"
               value={selectedStage}
               onChange={e => setSelectedStage(e.target.value)}
               className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-500"
@@ -462,6 +449,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
             </select>
 
             <select
+              aria-label="Sort by"
               value={sortBy}
               onChange={e => setSortBy(e.target.value as any)}
               className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 focus:outline-none focus:border-blue-500"
@@ -477,23 +465,25 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
 
       {/* Clean 1-Row URL Table */}
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-        <div className="p-3.5 bg-slate-50/70 border-b border-slate-200 flex items-center justify-between">
+        <div className="p-3.5 bg-slate-50/70 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
           <span className="text-xs font-bold text-slate-800">
             Optimized Pages & Outcome Verification ({items.length})
           </span>
           <span className="text-[12px] text-slate-500">
-            Click 'Details' or 'Research & Plan' to open detailed diagnosis & history
+            Click a row to see its results and history
           </span>
         </div>
 
         {items.length === 0 ? (
           <div className="p-12 text-center text-slate-400 space-y-3">
             <Layers className="w-8 h-8 mx-auto text-slate-300" />
-            <div className="text-sm font-semibold text-slate-800">No pages match current filters</div>
+            <div className="text-sm font-semibold text-slate-800">{filtersOn ? 'No pages match these filters' : 'No pages tracked yet'}</div>
             <p className="text-xs text-slate-500 max-w-sm mx-auto">
-              {canEdit ? 'Plan an optimization sprint on any URL or adjust your search filter criteria.' : 'Adjust your search filter criteria.'}
+              {filtersOn ? 'Clear the filters to see every tracked page.' : 'A page shows up here once a task is planned for it. Its results are measured after the task is completed.'}
             </p>
-            {canEdit && (
+            {filtersOn ? (
+              <button type="button" onClick={() => { setSelectedBucket('all'); setSelectedOutcome('all'); setSelectedStage('all'); setSearchQuery(''); }} className="px-4 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-xl text-xs font-bold">Clear filters</button>
+            ) : canEdit && (
             <button
               onClick={() => handleOpenAddModal()}
               className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 shadow-sm"
@@ -540,13 +530,13 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                         <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[11px] text-slate-500">
                           <span className="sm:hidden">{badge}</span>
                           <span className={`px-1.5 rounded font-semibold border shrink-0 ${getBucketColor(item.category)}`}>{item.category}</span>
-                          <span className="shrink-0">{item.activitiesCount} {item.activitiesCount === 1 ? 'task' : 'tasks'} · {item.lastActivityDate || item.firstPlannedDate}</span>
+                          <span className="shrink-0">{item.activitiesCount} {item.activitiesCount === 1 ? 'task' : 'tasks'} · {dateText(item.lastActivityDate || item.firstPlannedDate)}</span>
                           {item.primaryKeyword && <span className="text-blue-700 font-mono truncate" title={item.primaryKeyword}>↳ {item.primaryKeyword}</span>}
                         </div>
                       </td>
                       <td className={td + ' hidden sm:table-cell'}>{badge}</td>
                       <td className={td}>
-                        <ChangeCell cur={item.metrics.currentSessions} prev={item.metrics.baselineSessions} showPct />
+                        {item.measured ? <ChangeCell cur={item.metrics.currentSessions} prev={item.metrics.baselineSessions} showPct /> : <StackCell main={fmt(item.metrics.currentSessions || item.metrics.baselineSessions || null)} sub="not measured" />}
                       </td>
                       <td className={td + ' hidden md:table-cell'}>
                         <PositionCell cur={item.metrics.currentPosition} prev={item.metrics.baselinePosition} />
@@ -597,7 +587,7 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                     {selectedDetailItem.category}
                   </span>
                   <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                    {selectedDetailItem.stage.toUpperCase()}
+                    {({ planned: 'Planned', in_progress: 'In progress', completed: 'Completed', measuring: 'Measuring' } as Record<string, string>)[selectedDetailItem.stage]}
                   </span>
                   {selectedDetailItem.outcome === 'positive_win' && (
                     <span className="whitespace-nowrap shrink-0 px-2.5 py-0.5 rounded-lg text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 flex items-center gap-1">
@@ -625,32 +615,24 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
               <div className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
                 <BarChart3 className="w-4 h-4 text-emerald-600" />
-                Performance Verification (Baseline vs Post-Optimization)
+                Before and after the work
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
                   <div className="text-[12px] text-slate-500 font-medium">Organic Sessions</div>
                   <div className="text-base font-extrabold text-slate-900 mt-1">
-                    {selectedDetailItem.metrics.currentSessions.toLocaleString()}
+                    {fmt(selectedDetailItem.metrics.currentSessions || (selectedDetailItem.measured ? 0 : null))}
                   </div>
-                  <div className={`text-[12px] font-bold mt-0.5 ${
-                    selectedDetailItem.metrics.sessionsChange >= 0 ? 'text-emerald-700' : 'text-rose-700'
-                  }`}>
-                    {signed(selectedDetailItem.metrics.sessionsChange)} ({signed(Number(selectedDetailItem.metrics.sessionsChangePct),1,'%')})
-                  </div>
+                  <Delta measured={selectedDetailItem.measured} change={selectedDetailItem.metrics.sessionsChange} pct={selectedDetailItem.metrics.sessionsChangePct} />
                 </div>
 
                 <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
                   <div className="text-[12px] text-slate-500 font-medium">Search Clicks</div>
                   <div className="text-base font-extrabold text-slate-900 mt-1">
-                    {selectedDetailItem.metrics.currentClicks.toLocaleString()}
+                    {fmt(selectedDetailItem.metrics.currentClicks || (selectedDetailItem.measured ? 0 : null))}
                   </div>
-                  <div className={`text-[12px] font-bold mt-0.5 ${
-                    selectedDetailItem.metrics.clicksChange >= 0 ? 'text-emerald-700' : 'text-rose-700'
-                  }`}>
-                    {signed(selectedDetailItem.metrics.clicksChange)} ({signed(Number(selectedDetailItem.metrics.clicksChangePct),1,'%')})
-                  </div>
+                  <Delta measured={selectedDetailItem.measured} change={selectedDetailItem.metrics.clicksChange} pct={selectedDetailItem.metrics.clicksChangePct} />
                 </div>
 
                 <div className="bg-white p-3 rounded-lg border border-slate-200 shadow-xs">
@@ -716,14 +698,15 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                           {assigneeName(event) || 'Unassigned'}
                         </span>
                         <span>•</span>
-                        <span>Planned: <strong className="text-slate-800 font-mono">{event.plannedDate}</strong></span>
+                        <span>Planned: <strong className="text-slate-800 ">{dateText(event.plannedDate)}</strong></span>
                         {event.completedDate && (
                           <>
                             <span>•</span>
-                            <span className="text-emerald-700 font-semibold">Completed: <strong className="font-mono">{event.completedDate}</strong></span>
+                            <span className="text-emerald-700 font-semibold">Completed: <strong>{dateText(event.completedDate)}</strong></span>
                           </>
                         )}
                       </div>
+                      {event.notes && <p className="text-[12px] text-slate-600 whitespace-pre-line break-words">{event.notes}</p>}
                     </div>
 
                     {/* Status Changer */}
@@ -739,10 +722,11 @@ export const OptimizationPipelineView: React.FC<OptimizationPipelineViewProps> =
                         <option value="approved">Approved / Planned</option>
                         <option value="in_progress">In Progress</option>
                         <option value="completed">Completed</option>
+                        <option value="ignored">Dismissed</option>
                       </select>
                       ) : (
                         <span className="inline-flex items-center whitespace-nowrap shrink-0 bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-semibold text-slate-700">
-                          {({ suggested: 'Suggested', approved: 'Approved / Planned', in_progress: 'In Progress', completed: 'Completed', ignored: 'Ignored' } as Record<string, string>)[event.status] || event.status}
+                          {({ suggested: 'Suggested', approved: 'Approved / Planned', in_progress: 'In Progress', completed: 'Completed', ignored: 'Dismissed' } as Record<string, string>)[event.status] || event.status}
                         </span>
                       )}
                     </div>

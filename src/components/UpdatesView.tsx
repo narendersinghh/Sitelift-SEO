@@ -3,6 +3,7 @@ import { DownloadCloud, GitBranch, Tag, Lock, RefreshCw, CheckCircle2, AlertCirc
 import { api, errorMessage } from '../services/api';
 import { CapsuleTabs, capsuleTabPanelProps } from './ui/CapsuleTabs';
 import { Modal } from './ui/Modal';
+import { dateTimeText } from '../utils/dates';
 
 type SourceForm = { repo: string; mode: 'release' | 'commit'; branch: string; prerelease: boolean; assetPattern: string };
 
@@ -11,7 +12,7 @@ interface Installed { mode?: string; repo?: string; ref?: string; sha?: string; 
 interface Latest { mode: string; ref: string; sha: string; version: string; title: string; notes: string; date: string; author: string; url: string; prerelease?: boolean; asset?: { name: string; size: number } | null }
 interface Backup { id: string; createdAt: string; version: Installed }
 
-const when = (s?: string) => (s ? new Date(s).toLocaleString() : 'n/a');
+const when = dateTimeText;
 const card = 'bg-white rounded-2xl border border-slate-200 shadow-xs';
 const input = 'w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#101ec5]/30 focus:border-[#101ec5]';
 const label = 'block text-xs font-bold text-slate-700 mb-1';
@@ -187,7 +188,7 @@ export const UpdatesView: React.FC = () => {
         <div {...capsuleTabPanelProps('upd', 'backups')}>
       {/* Backups */}
       <div className={`${card} overflow-hidden`}>
-        <div className="p-5 pb-3 flex items-center gap-2"><History className="w-4 h-4 text-slate-500" /><h3 className="font-heading font-bold text-slate-900">Backups</h3><span className="text-xs text-slate-500">The last 3 versions are kept automatically. Your data is never touched.</span></div>
+        <div className="p-5 pb-3 flex flex-wrap items-center gap-x-2 gap-y-1"><History className="w-4 h-4 text-slate-500 shrink-0" /><h3 className="font-heading font-bold text-slate-900">Backups</h3><span className="text-xs text-slate-500">The last 3 versions are kept automatically. Your data is never touched.</span></div>
         {backups.length === 0 ? <div className="px-5 pb-5 text-xs text-slate-500">No backups yet. One is created before every update.</div> : (
           <ul className="divide-y divide-slate-100 border-t border-slate-100">
             {backups.map(b => (

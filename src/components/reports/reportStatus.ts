@@ -57,9 +57,6 @@ export const reportBadges = (r: MonthlyReport, latestId: string | null): ReportB
 };
 
 /** Short date, e.g. "Dec 6, 2026" ("n/a" when missing or invalid). */
-export const shortDate = (iso?: string) => {
-  const d = iso ? new Date(iso) : null;
-  return d && !isNaN(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'n/a';
-};
+export { dateText as shortDate } from '../../utils/dates';
 
 export const toneLabel = (r: MonthlyReport) => (isCurrentReport(r) && r.config.tone === 'positive' ? 'Positive' : 'Standard');

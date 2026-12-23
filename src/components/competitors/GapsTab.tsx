@@ -5,6 +5,7 @@ import type { CmpGap, CmpGapCluster } from '../../types/competitors';
 import { NeedsRun, MethodNote } from './OverviewTab';
 import { PageCompareModal } from './PageCompareModal';
 import { SerpModal } from './SerpModal';
+import { TrackKeyword, useKeywordTracker } from '../integrations/TrackKeyword';
 import { AiSummaryBox } from './AiSummaryBox';
 import { summariseGaps } from './ai';
 import { Card, FEATURE_LABEL, FEATURE_SHORT, MoreButton, PosCell, SortTh, SourceBadge, btnGhost, downloadCsv, input, num, tdc, thc, usePaged, useSort, WeightsBadge, weightMark, weightTitle } from './ui';
@@ -17,6 +18,7 @@ export const GapsTab: React.FC<TabProps> = (props: TabProps) => {
   const [minComps, setMinComps] = useState(1);
   const [compare, setCompare] = useState<{ keyword: string; competitor: string; url: string } | null>(null);
   const [serp, setSerp] = useState<string | null>(null);
+  const tracker = useKeywordTracker(website, { ...a?.run.market, tag: 'keyword-gap', external: data.scope === 'external' });
   const rows: CmpGap[] = useMemo(() => {
     if (!a) return [];
     const ql = q.trim().toLowerCase();
@@ -31,8 +33,8 @@ export const GapsTab: React.FC<TabProps> = (props: TabProps) => {
   const exportCsv = () =>
     downloadCsv(
       `keyword-gaps-${data.siteDomain}.csv`,
-      ['Keyword', 'Opportunity (weight x CTR)', 'Weight', 'Weight source', 'Your position', 'Checked to', 'Best competitor', 'Best competitor position', 'Best competitor URL', 'Competitors in top 10', 'SERP features'],
-      sorted.map(g => [g.keyword, g.score.toFixed(2), Math.round(g.weight), g.weightSource, g.sitePos ?? `not in top ${g.checkedTo}`, g.checkedTo, g.competitors[0].domain, g.competitors[0].pos, g.competitors[0].url, g.competitors.map(c => `${c.domain} #${c.pos}`).join('; '), g.features.join(' ')])
+      ['Keyword', 'Opportunity (weight x CTR)', 'Weight', 'Weight source', 'Your position', 'Checked to', 'Best competitor', 'Best competitor position', 'Best competitor URL', 'Competitors in top 10', 'SERP features', 'Tracked'],
+      sorted.map(g => [g.keyword, g.score.toFixed(2), Math.round(g.weight), g.weightSource, g.sitePos ?? `not in top ${g.checkedTo}`, g.checkedTo, g.competitors[0].domain, g.competitors[0].pos, g.competitors[0].url, g.competitors.map(c => `${c.domain} #${c.pos}`).join('; '), g.features.join(' '), tracker.has(g.keyword) ? 'yes' : 'no'])
     );
 
   return (
@@ -77,7 +79,7 @@ export const GapsTab: React.FC<TabProps> = (props: TabProps) => {
                 <tbody className="divide-y divide-slate-100">
                   {shown.map(g => (
                     <tr key={g.key} className="hover:bg-blue-50/40">
-                      <td className={`${tdc} max-w-[240px]`}><button type="button" className="text-left font-semibold text-slate-900 hover:text-[#101ec5] hover:underline truncate block max-w-full" title={g.keyword} onClick={() => setSerp(g.keyword)}>{g.keyword}</button></td>
+                      <td className={`${tdc} max-w-[240px]`}><button type="button" className="text-left font-semibold text-slate-900 hover:text-[#101ec5] hover:underline truncate block max-w-full" title={g.keyword} onClick={() => setSerp(g.keyword)}>{g.keyword}</button><div className="mt-1 empty:hidden"><TrackKeyword t={tracker} keyword={g.keyword} /></div></td>
                       <td className={tdc}>
                         <div className="flex items-center gap-2 min-w-[110px]">
                           <span className="font-mono w-10 text-right shrink-0">{num(g.score, g.score < 10 ? 1 : 0)}</span>
@@ -89,7 +91,7 @@ export const GapsTab: React.FC<TabProps> = (props: TabProps) => {
                         <div className="flex flex-wrap gap-x-2 gap-y-1">
                           {g.competitors.map(c => (
                             <span key={c.domain} className="inline-flex items-center gap-1 whitespace-nowrap" title={c.url}>
-                              <span className="w-2 h-2 rounded-full" style={{ background: color(c.domain) }} aria-hidden="true" />
+                              <span className="w-2 h-2 rounded-full shrink-0" style={{ background: color(c.domain) }} aria-hidden="true" />
                               <span className="text-slate-700">{c.domain}</span>
                               <PosCell p={c.pos} />
                             </span>
@@ -103,7 +105,7 @@ export const GapsTab: React.FC<TabProps> = (props: TabProps) => {
                       </td>
                     </tr>
                   ))}
-                  {shown.length === 0 && <tr><td colSpan={7} className="p-6 text-center text-slate-500">{a.gapCount === 0 ? 'No gaps in this sample.' : 'No gaps match these filters.'}</td></tr>}
+                  {shown.length === 0 && <tr><td colSpan={7} className="p-6 text-center text-slate-500">{a.gapCount === 0 ? 'No gaps in this sample. Add more keywords or competitors in Setup and run to look further.' : 'No gaps match these filters. Clear a filter to see more.'}</td></tr>}
                 </tbody>
               </table>
             </div>

@@ -30,6 +30,7 @@ import {
 import { API_BASE } from '../../services/api';
 import { can, allProjects } from '../../services/permissions';
 import { storage } from '../../services/storage';
+import { dateText } from '../../utils/dates';
 
 /* ------------------------------ Types ------------------------------ */
 
@@ -90,18 +91,19 @@ export function relativeTime(iso: string): string {
   if (h < 24) return `${h} h ago`;
   const d = Math.round(h / 24);
   if (d < 31) return `${d} ${d === 1 ? 'day' : 'days'} ago`;
-  return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  return dateText(iso);
 }
 
 export const exactTime = (iso: string) => {
   const d = new Date(iso);
-  return Number.isFinite(d.getTime()) ? d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' }) : iso;
+  return Number.isFinite(d.getTime()) ? d.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'medium' }) : iso;
 };
 
 const ACTION_LABELS: Record<string, string> = {
   login: 'Signed in',
   login_failed: 'Failed sign-in',
   logout: 'Signed out',
+  logout_others: 'Signed out on other devices',
   password_changed: 'Password changed',
   workspace_setup: 'Workspace set up',
   workspace_reset: 'Workspace data reset',
@@ -166,7 +168,7 @@ const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 export function actionIcon(action: string): { Icon: React.ElementType; tone: string } {
   if (action === 'login_failed') return { Icon: ShieldAlert, tone: 'text-rose-600 bg-rose-50' };
   if (action === 'login') return { Icon: LogIn, tone: 'text-emerald-700 bg-emerald-50' };
-  if (action === 'logout') return { Icon: LogOut, tone: 'text-slate-600 bg-slate-100' };
+  if (action === 'logout' || action === 'logout_others') return { Icon: LogOut, tone: 'text-slate-600 bg-slate-100' };
   if (action.includes('password')) return { Icon: KeyRound, tone: 'text-amber-700 bg-amber-50' };
   if (action === 'user_created') return { Icon: UserPlus, tone: 'text-teal-700 bg-teal-50' };
   if (action === 'user_deleted') return { Icon: UserMinus, tone: 'text-rose-600 bg-rose-50' };

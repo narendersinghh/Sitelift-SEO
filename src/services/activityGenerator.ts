@@ -1,8 +1,8 @@
 import { Activity, ActivityType, EffortLevel, ImpactLevel, SyncJob } from '../types';
 import { storage } from './storage';
-import { currentPeriod, declineOptions } from './comparePeriod';
+import { currentPeriod } from './comparePeriod';
 import { lastDataDate } from './siteTotals';
-import { computeDecliningPages } from './decliningPagesEngine';
+import { computeDecliningPages, defaultThresholds, projectDeclineOptions } from './decliningPagesEngine';
 import { aiService } from './aiService';
 import { currentMonth } from '../utils/dates';
 import { stableHash } from './insightEngine';
@@ -60,7 +60,7 @@ export async function generateMonthlyActivities(
 
   const ld = lastDataDate(websiteId);
   const per = currentPeriod([ld.ga, ld.gsc].filter(Boolean).sort().pop() || '');
-  const { items: decliningPages } = computeDecliningPages(websiteId, declineOptions(per));
+  const { items: decliningPages } = computeDecliningPages(websiteId, projectDeclineOptions(websiteId, per, defaultThresholds(websiteId)));
 
   const existingIds = new Set(existingActivities.map(a => a.id));
   const existingTitles = new Set(existingActivities.map(a => a.title.toLowerCase()));

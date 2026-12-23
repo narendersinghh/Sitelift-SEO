@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
-import { Layers, Plus, Trash2, Edit2, Search, Sparkles, X, Check, FolderTree, Filter, ListChecks, Info, Eye, EyeOff, RotateCcw } from 'lucide-react';
+import { Layers, Plus, Trash2, Edit2, Search, Sparkles, X, Check, FolderTree, Filter, ListChecks, Info, Eye, EyeOff, RotateCcw, ChevronDown } from 'lucide-react';
 import { Website, CategoryRule, MatchType, RuleCondition, PageScopeSettings } from '../types';
 import { storage } from '../services/storage';
 import { th, td, fmt } from './ui/metrics';
@@ -37,6 +37,8 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
   const canEdit = can('keywords');
   useSyncExternalStore(subscribeScope, scopeVersion, scopeVersion);
   useEffect(() => ensureSitemap(website.id), [website.id]);
+  const [showHow, setShowHow] = useState(() => { try { return localStorage.getItem('sitelift_cat_howto') === '1'; } catch { return false; } });
+  const toggleHow = () => setShowHow(v => { try { localStorage.setItem('sitelift_cat_howto', v ? '0' : '1'); } catch { /* the choice is just not remembered */ } return !v; });
   const [rules, setRules] = useState<CategoryRule[]>(() => storage.getCategoryRules(website.id));
   useEffect(() => setRules(storage.getCategoryRules(website.id)), [website.id]);
   const reload = () => { setRules(storage.getCategoryRules(website.id)); onRefresh(); };
@@ -285,12 +287,18 @@ export const CategoryRulesView: React.FC<CategoryRulesViewProps> = ({ website, o
           <div className="p-2 bg-blue-50 border border-blue-200 rounded-xl text-blue-700"><Layers className="w-5 h-5" /></div>
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">Page Scope & Categories</h1>
         </div>
-        <div className="text-xs text-slate-600 max-w-4xl space-y-1" data-testid="cat-howto">
-          <p><strong>How it works.</strong> 1. <strong>Scope</strong> decides which URLs are analysed: the sitemap URLs (or every URL with data), without checkout, thank-you and donation pages, archives, PDFs and your own exclude patterns. 404 URLs are not in the sitemap, so they drop out too.</p>
+        <div className="text-xs text-slate-600 max-w-4xl" data-testid="cat-howto">
+          Choose which pages are analysed and sort them into categories.{' '}
+          <button type="button" onClick={toggleHow} aria-expanded={showHow} aria-controls="cat-howto-text" className="inline-flex items-center gap-0.5 font-semibold text-[#101ec5] hover:underline">
+            How it works<ChevronDown className={`w-3.5 h-3.5 transition-transform ${showHow ? 'rotate-180' : ''}`} aria-hidden="true" />
+          </button>
+        </div>
+        {showHow && <div id="cat-howto-text" className="text-xs text-slate-600 max-w-4xl space-y-1">
+          <p>1. <strong>Scope</strong> decides which URLs are analysed: the sitemap URLs (or every URL with data), without checkout, thank-you and donation pages, archives, PDFs and your own exclude patterns. 404 URLs are not in the sitemap, so they drop out too.</p>
           <p>2. Every page gets a <strong>main category</strong>: Page or Blog (or one you add). Blog is detected from /blog/, /news/ or a post sitemap; main rules and pages you tick by hand override it.</p>
           <p>3. A page can also get a <strong>sub category</strong> (Service, Location, Product...): the first sub rule that matches. A sub rule can be limited to one main category.</p>
           <p>Each rule has <strong>include</strong> conditions (any one, or all) and <strong>exclude</strong> conditions that override them. Conditions test the URL or the sitemap file that lists the page. Pages ticked by hand always win.</p>
-        </div>
+        </div>}
         <CapsuleTabs label="Section:" value={tab} onChange={setTab} tabs={[{ id: 'rules', label: 'Categories & rules' }, { id: 'assign', label: 'Pick pages by hand' }, { id: 'scope', label: 'Analysis scope' }]} />
       </div>
 

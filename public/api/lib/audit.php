@@ -213,7 +213,7 @@ function audit_step(array $site, float $budget): array
             audit_cancel_now($siteId, $state);
             return ['cancelled' => true];
         }
-        if (!empty($state['pausedUntil']) && $state['pausedUntil'] > time()) {
+        if (!empty($state['pausedUntil']) && $state['pausedUntil'] > time() && !is_file($state['dir'] . '/stop.flag')) {
             return ['paused' => true];
         }
         unset($state['pausedUntil'], $state['note']);
@@ -384,26 +384,24 @@ function audit_phase_finalize(array &$state): void
     $runs = audit_runs($siteId);
     $prev = null;
     $prevIssues = [];
-    $noBase = [];
+    $prevCov = null;
     foreach ($runs as $r) {
         if ($r['id'] !== $state['id'] && ($r['status'] ?? '') === 'done' && (string) $r['startedAt'] < (string) $state['startedAt'] && audit_same_kind($r, $state)) {
             $prev = $r;
             $pd = audit_run_dir($siteId, $r['id']);
             foreach (audit_read_file($pd . '/issues.json', []) as $it) {
                 if ($inst = audit_apply_hidden([$it['id'] => $it['urls']], $rules)[$it['id']] ?? []) {
-                    $prevIssues[$it['id']] = array_flip(array_map(fn($i) => (string) $i[1], $inst));
+                    $prevIssues[$it['id']] = array_column($inst, 0, 1);
                 }
             }
-            // Checks the previous audit did not have yet are not "new".
-            $ps = audit_read_file($pd . '/summary.json', []);
-            foreach (AUDIT_CHECKS_SINCE as $k => $v) {
-                if ((int) ($ps['checks'] ?? 1) < $v || ($k === 'ext_broken' && empty($ps['links']['extChecked']))) {
-                    $noBase[$k] = true;
-                }
-            }
+            $prevCov = audit_coverage($pd, audit_read_file($pd . '/summary.json', []), audit_read_file($pd . '/pages_index.json', []));
             break;
         }
     }
+
+    // "New" and "fixed" only count where both audits looked: the same page, and the data source of the check.
+    $cov = audit_coverage($dir, ['checks' => AUDIT_CHECKS_VERSION, 'links' => $ins['links'] ?? null] + $state, $rows);
+    $covered = fn(?array $c, string $k, array $set) => $c === null ? [] : array_filter($set, fn($id, $u) => audit_covers($c, $k, (string) $u, $id), ARRAY_FILTER_USE_BOTH);
 
     $items = [];
     $sevCounts = ['error' => 0, 'warning' => 0, 'notice' => 0];
@@ -428,11 +426,11 @@ function audit_phase_finalize(array &$state): void
                 $pageIssues[$i[0]][$k] = true;
             }
         }
-        $urlsNow = array_flip(array_map(fn($i) => (string) $i[1], $uniq));
+        $urlsNow = array_column($uniq, 0, 1);
         $prevSet = $prevIssues[$k] ?? null;
-        $newCount = $prevSet === null ? count($urlsNow) : count(array_diff_key($urlsNow, $prevSet));
-        $fixedCount = $prevSet === null ? 0 : count(array_diff_key($prevSet, $urlsNow));
-        $cmp = $prev && !isset($noBase[$k]);
+        $newCount = count($covered($prevCov, (string) $k, array_diff_key($urlsNow, $prevSet ?? [])));
+        $fixedCount = count($covered($cov, (string) $k, array_diff_key($prevSet ?? [], $urlsNow)));
+        $cmp = $prev && ($prevSet !== null || $newCount > 0);
         if ($cmp) {
             $newInst += $newCount;
         }
@@ -453,8 +451,11 @@ function audit_phase_finalize(array &$state): void
     foreach ($prevIssues as $k => $set) {
         $now = array_values(array_filter($items, fn($i) => $i['id'] === $k));
         if (!$now && isset($defs[$k])) {
-            $fixed[] = ['id' => $k, 'sev' => $defs[$k][0], 'cat' => $defs[$k][1], 'title' => $defs[$k][2], 'prevCount' => count($set)];
-            $fixedInst += count($set);
+            $gone = count($covered($cov, (string) $k, $set));
+            if ($gone === count($set)) {
+                $fixed[] = ['id' => $k, 'sev' => $defs[$k][0], 'cat' => $defs[$k][1], 'title' => $defs[$k][2], 'prevCount' => count($set)];
+            }
+            $fixedInst += $gone;
         } elseif ($now) {
             $fixedInst += (int) $now[0]['fixedCount'];
         }
@@ -719,6 +720,7 @@ function audit_status(array $me, array $site): array
     $latest = $lr ? audit_read_file(audit_run_dir($siteId, $lr['id']) . '/summary.json', null) : null;
     if (is_array($latest)) {
         $latest['shots'] = audit_shots_for($siteId, audit_run_dir($siteId, $lr['id']), $runs);
+        $latest['page'] = is_file(audit_run_dir($siteId, $lr['id']) . '/page.html.gz');
     }
     $prop = null;
     try {
@@ -924,7 +926,7 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
     if ($r2 === 'summary' && $method === 'GET') {
         $d = audit_pick_run($siteId);
         $sum = $d ? audit_read_file($d . '/summary.json', null) : null;
-        json_out(['summary' => is_array($sum) ? ['shots' => audit_shots_for($siteId, $d)] + $sum : null]);
+        json_out(['summary' => is_array($sum) ? ['shots' => audit_shots_for($siteId, $d), 'page' => is_file($d . '/page.html.gz')] + $sum : null]);
     }
     if ($r2 === 'lost' && $r3 === 'retry' && $method === 'POST') {
         // Retry only the Lost URLs check (Wayback Machine) of the latest audit; the browser calls it until done.
@@ -943,6 +945,9 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
     }
     if ($r2 === 'shot') {
         audit_send_shot($siteId, audit_require_run($siteId), $r3);
+    }
+    if ($r2 === 'homepage') {
+        audit_send_page(audit_require_run($siteId));
     }
     if ($r2 === 'compare') {
         $cmp = audit_compare_runs($siteId, (string) ($_GET['a'] ?? ''), (string) ($_GET['b'] ?? ''));
@@ -996,7 +1001,9 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
         }
         $sum = audit_read_file($d . '/summary.json', []);
         $prevSet = null;
-        if (!empty($sum['prevRunId']) && $item['status'] !== null && is_file($pf = audit_run_dir($siteId, (string) $sum['prevRunId']) . '/issues.json')) {
+        $pd = audit_run_dir($siteId, (string) ($sum['prevRunId'] ?? ''));
+        if (!empty($sum['prevRunId']) && $item['status'] !== null && is_file($pf = $pd . '/issues.json')) {
+            $pc = audit_coverage($pd, audit_read_file($pd . '/summary.json', []), audit_read_file($pd . '/pages_index.json', []));
             foreach (audit_read_file($pf, []) as $it) {
                 if ($it['id'] === $r3) {
                     $prevSet = array_flip(array_map(fn($i) => (string) $i[1], $it['urls']));
@@ -1010,7 +1017,7 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
             if ($q !== '' && !str_contains(mb_strtolower($url . ' ' . $detail), $q)) {
                 continue;
             }
-            $rows[] = ['pageId' => $pid !== null && $pid >= 0 ? $pid : null, 'url' => $url, 'detail' => $detail, 'isNew' => $prevSet === null ? null : !isset($prevSet[(string) $url])];
+            $rows[] = ['pageId' => $pid !== null && $pid >= 0 ? $pid : null, 'url' => $url, 'detail' => $detail, 'isNew' => $prevSet === null || (!isset($prevSet[(string) $url]) && !audit_covers($pc, $r3, (string) $url, $pid)) ? null : !isset($prevSet[(string) $url])];
         }
         $off = max(0, (int) ($_GET['offset'] ?? 0));
         $lim = max(1, min(500, (int) ($_GET['limit'] ?? 100)));
@@ -1062,7 +1069,8 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
 }
 
 /** Filter, sort and page the page table. */
-function audit_pages_query(array $rows, array $g): array
+/** The rows of the page table that match the filters q, cls, indexable, issue, sev, sitemap and folder, sorted. */
+function audit_pages_filter(array $rows, array $g): array
 {
     $q = mb_strtolower(trim((string) ($g['q'] ?? '')));
     $cls = (string) ($g['cls'] ?? '');
@@ -1071,12 +1079,6 @@ function audit_pages_query(array $rows, array $g): array
     $sev = (string) ($g['sev'] ?? '');
     $sm = (string) ($g['sitemap'] ?? '');
     $folder = (string) ($g['folder'] ?? '');
-    $facets = ['2xx' => 0, '3xx' => 0, '4xx' => 0, '5xx' => 0, 'blocked' => 0, 'failed' => 0];
-    foreach ($rows as $r) {
-        if (isset($facets[$r['cls']])) {
-            $facets[$r['cls']]++;
-        }
-    }
     $rows = array_values(array_filter($rows, function ($r) use ($q, $cls, $idx, $issue, $sev, $sm, $folder) {
         if ($folder !== '' && !str_starts_with((string) parse_url($r['url'], PHP_URL_PATH), $folder)) {
             return false;
@@ -1109,6 +1111,18 @@ function audit_pages_query(array $rows, array $g): array
         default => $r['e'] * 10000 + $r['w'] * 100 + $r['n'],
     };
     usort($rows, fn($a, $b) => $dir * ($key($a) <=> $key($b)) ?: strcmp($a['url'], $b['url']));
+    return $rows;
+}
+
+function audit_pages_query(array $rows, array $g): array
+{
+    $facets = ['2xx' => 0, '3xx' => 0, '4xx' => 0, '5xx' => 0, 'blocked' => 0, 'failed' => 0];
+    foreach ($rows as $r) {
+        if (isset($facets[$r['cls']])) {
+            $facets[$r['cls']]++;
+        }
+    }
+    $rows = audit_pages_filter($rows, $g);
     $off = max(0, (int) ($g['offset'] ?? 0));
     $lim = max(1, min(500, (int) ($g['limit'] ?? 50)));
     $slice = array_map(function ($r) {
@@ -1207,7 +1221,7 @@ function audit_cron_task(array $site, array &$b, array &$ctx): void
         }
         $started = true;
         $b['auditStartedAt'] = gmdate('c');
-    } elseif (!empty($cur['pausedUntil']) && $cur['pausedUntil'] > time()) {
+    } elseif (!empty($cur['pausedUntil']) && $cur['pausedUntil'] > time() && !is_file($cur['dir'] . '/stop.flag')) {
         return;
     }
     $steps = 0;

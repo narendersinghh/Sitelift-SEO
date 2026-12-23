@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowLeft, Check, ChevronLeft, ChevronRight, CloudOff, Eye, Loader2, PencilLine, Redo2, RefreshCw, Save, Sparkles, Undo2 } from 'lucide-react';
 import { MonthlyReport, ReportSectionId, Website } from '../../../types';
-import { monthLabel } from '../../../utils/dates';
+import { dateTimeText, monthLabel } from '../../../utils/dates';
 import { MonthlyReportsApi } from '../useMonthlyReports';
 import { DownloadMenu } from '../DownloadMenu';
 import { downloadReport } from '../reportExport';
@@ -172,8 +172,8 @@ export const ReportBuilder: React.FC<{
   init: DraftInit;
   /** Kept in sync with the draft's unsaved state (the screen asks before leaving). */
   dirtyRef: React.MutableRefObject<boolean>;
-  /** Set to a function that writes the draft to this browser now (used by "Keep draft and leave"). */
-  flushRef?: React.MutableRefObject<(() => void) | null>;
+  /** Set to a function that writes the draft to this browser now and returns which draft it is ("Keep draft and leave"). */
+  flushRef?: React.MutableRefObject<(() => string) | null>;
   onCancel: () => void;
   onCreated: (rep: MonthlyReport) => void;
   onOpenReport: (id: string) => void;
@@ -214,7 +214,7 @@ export const ReportBuilder: React.FC<{
 
   // Leaving for another screen keeps the unsaved draft so it can be resumed from the reports list.
   const stash = draft.stashIfDirty;
-  useEffect(() => () => stash(), [stash]);
+  useEffect(() => () => void stash(), [stash]);
   if (flushRef) flushRef.current = stash;
 
   // The data is built as soon as the month is known (and again when it changes), so the preview fills in on Setup.
@@ -375,7 +375,7 @@ export const ReportBuilder: React.FC<{
             )
           }
         >
-          {restoredAt ? `Restored from this device (saved ${new Date(restoredAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}).` : 'Restored from this device.'} Nothing
+          {restoredAt ? `Restored from this device (saved ${dateTimeText(restoredAt)}).` : 'Restored from this device.'} Nothing
           is saved to the report until you {isNew ? 'create it' : 'save it'}.
         </Callout>
       )}

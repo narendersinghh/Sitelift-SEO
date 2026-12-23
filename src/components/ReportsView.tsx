@@ -7,8 +7,9 @@ import { ReportsRoute, useReportsRoute } from './reports/useReportsRoute';
 import { ReportListPage } from './reports/ReportListPage';
 import { ReportViewPage } from './reports/ReportViewPage';
 import { ReportBuilder } from './reports/builder/ReportBuilder';
-import { DraftInit, DraftState, clearStashedDraft, stashedDraft, stashedDraftSavedAt } from './reports/builder/useReportDraft';
+import { DraftInit, DraftState, clearStashedDraft, stashedDraft, stashedDraftSavedAt, stashedDrafts } from './reports/builder/useReportDraft';
 import { LeaveDialog } from './reports/LeaveDialog';
+import { ConfirmDialog } from './reports/reportUi';
 import { can } from '../services/permissions';
 
 interface ReportsViewProps {
@@ -28,13 +29,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
   const canEdit = can('reports');
   const canSettings = can('settings');
   const dirtyRef = useRef(false);
-  const flushRef = useRef<(() => void) | null>(null);
+  const flushRef = useRef<(() => string) | null>(null);
   /** Draft restored when the builder opened (worked out once per builder instance). */
   const restoreRef = useRef<{ key: string; state: DraftState | null; at: string | null } | null>(null);
-  const discardRef = useRef(false);
+  /** Draft thrown away on purpose (its report id, or 'new'). */
+  const discardRef = useRef('');
   const [pending, setPending] = useState<ReportsRoute | null>(null);
   /** Draft to resume in the builder (from the "unsaved report" notice). */
-  const [resume, setResume] = useState<DraftInit | null>(null);
+  const [resumeFor, setResumeFor] = useState<{ siteId: string; init: DraftInit } | null>(null);
+  const resume = resumeFor?.siteId === website.id ? resumeFor.init : null;
+  const setResume = (init: DraftInit | null) => setResumeFor(init && { siteId: website.id, init });
+  /** Asked for a new report while an unsaved new one is kept on this device. */
+  const [replaceNew, setReplaceNew] = useState<{ quick: boolean } | null>(null);
   const [nonce, setNonce] = useState(0);
 
   const guard = useCallback(
@@ -49,12 +55,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
 
   // A draft discarded on purpose is not kept (the builder keeps unsaved drafts when it closes).
   useEffect(() => {
-    if (!inBuilder(route)) {
-      dirtyRef.current = false;
-      if (discardRef.current) clearStashedDraft(website.id);
-      discardRef.current = false;
-    }
-  }, [route]);
+    if (!inBuilder(route)) dirtyRef.current = false;
+    if (discardRef.current) clearStashedDraft(website.id, discardRef.current);
+    discardRef.current = '';
+  }, [route, nonce]);
 
   // Another website: back to its list.
   const siteRef = useRef(website.id);
@@ -72,49 +76,43 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
     setNonce(n => n + 1);
     go({ view: 'edit', id: rep.id });
   };
-  const create = () => {
-    setResume(null);
-    setNonce(n => n + 1);
-    clearStashedDraft(website.id);
-    go({ view: 'new' });
-  };
   /** Quick create: a complete report with the last report's settings, opened on Review & edit. */
-  const quickCreate = () => {
-    setResume({ mode: 'new', quick: true });
+  const startNew = (quick: boolean) => {
+    setReplaceNew(null);
+    setResume(quick ? { mode: 'new', quick: true } : null);
     setNonce(n => n + 1);
-    clearStashedDraft(website.id);
+    clearStashedDraft(website.id, 'new');
     go({ view: 'new' });
   };
+  const askNew = (quick: boolean) => (stashedDraft(website.id, 'new') ? setReplaceNew({ quick }) : startNew(quick));
 
-  const stashed = route.view === 'list' ? stashedDraft(website.id) : null;
-  const unsavedDraft = stashed
-    ? {
-        label: stashed.mode === 'new' ? `A new ${monthLabel(stashed.month)} report` : `Your changes to the ${monthLabel(stashed.month)} report`,
-        savedAt: stashedDraftSavedAt(website.id),
-        onResume: () => {
-          setResume({ mode: 'restore', state: stashed });
-          setNonce(n => n + 1);
-          clearStashedDraft(website.id);
-          go(stashed.mode === 'new' || !stashed.sourceId ? { view: 'new' } : { view: 'edit', id: stashed.sourceId });
-        },
-        onDiscard: () => {
-          clearStashedDraft(website.id);
-          setNonce(n => n + 1);
-        }
-      }
-    : null;
+  const unsavedDrafts = (route.view === 'list' ? stashedDrafts(website.id) : []).map(({ id, state, savedAt }) => ({
+    id,
+    label: id === 'new' ? `A new ${monthLabel(state.month)} report` : `Your changes to the ${monthLabel(state.month)} report`,
+    savedAt,
+    onResume: () => {
+      // The kept copy stays until the builder saves or discards it (closing the tab right away must not lose it).
+      setResume({ mode: 'restore', state });
+      setNonce(n => n + 1);
+      go(id === 'new' ? { view: 'new' } : { view: 'edit', id });
+    },
+    onDiscard: () => {
+      clearStashedDraft(website.id, id);
+      setNonce(n => n + 1);
+    }
+  }));
 
   let body: React.ReactNode;
   if (route.view === 'view') {
     body = <ReportViewPage website={website} api={api} report={api.find(route.id)} onBack={toList} onEdit={edit} canEdit={canEdit} />;
   } else if (inBuilder(route) && canEdit) {
     const rep = route.view === 'edit' ? api.find(route.id) : null;
-    const builderKey = `${route.view}-${route.view === 'edit' ? route.id : ''}-${nonce}`;
+    const which = route.view === 'edit' ? route.id : 'new';
+    const builderKey = `${website.id}-${route.view}-${route.view === 'edit' ? route.id : ''}-${nonce}`;
     // Opening the builder (a reload, a link, Edit) brings back this report's unsaved draft kept on this device.
     if (restoreRef.current?.key !== builderKey) {
-      const st = resume ? null : stashedDraft(website.id);
-      const fits = !!st && (route.view === 'new' ? st.mode === 'new' || !st.sourceId : st.sourceId === route.id);
-      restoreRef.current = { key: builderKey, state: fits ? st : null, at: fits ? stashedDraftSavedAt(website.id) : null };
+      const st = resume ? null : stashedDraft(website.id, which);
+      restoreRef.current = { key: builderKey, state: st, at: st ? stashedDraftSavedAt(website.id, which) : null };
     }
     const restored = restoreRef.current.state;
     const init: DraftInit | null =
@@ -124,7 +122,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
         key={builderKey}
         restoredAt={restored ? restoreRef.current.at || '' : undefined}
         onDiscardRestored={() => {
-          clearStashedDraft(website.id);
+          discardRef.current = which;
+          clearStashedDraft(website.id, which);
           dirtyRef.current = false;
           setResume(null);
           setNonce(n => n + 1);
@@ -153,11 +152,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
       <ReportListPage
         website={website}
         api={api}
-        onCreate={create}
-        onQuickCreate={quickCreate}
+        onCreate={() => askNew(false)}
+        onQuickCreate={() => askNew(true)}
         onView={view}
         onEdit={edit}
-        unsavedDraft={unsavedDraft}
+        unsavedDrafts={unsavedDrafts}
         canEdit={canEdit}
         canSettings={canSettings}
       />
@@ -167,6 +166,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
   return (
     <>
       {body}
+      {replaceNew && (
+        <ConfirmDialog title="Drop the unsaved report?" confirmLabel="Start a new one" cancelLabel="Keep it" danger onConfirm={() => startNew(replaceNew.quick)} onClose={() => setReplaceNew(null)}>
+          A new report that was never saved is kept on this device. Starting another one deletes it. To keep it, close this message and use Continue editing.
+        </ConfirmDialog>
+      )}
       {pending && (
         <LeaveDialog
           onKeepEditing={() => setPending(null)}
@@ -181,8 +185,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ website }) => {
           onDiscard={() => {
             const next = pending;
             setPending(null);
-            clearStashedDraft(website.id);
-            discardRef.current = true;
+            discardRef.current = flushRef.current?.() || 'new';
             dirtyRef.current = false;
             setResume(null);
             go(next, true);

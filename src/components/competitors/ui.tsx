@@ -102,7 +102,7 @@ export const Card: React.FC<{ title?: React.ReactNode; badge?: React.ReactNode; 
 
 export const Kpi: React.FC<{ label: string; value: React.ReactNode; sub?: React.ReactNode; badge?: React.ReactNode }> = ({ label, value, sub, badge }: { label: string; value: React.ReactNode; sub?: React.ReactNode; badge?: React.ReactNode }) => (
   <div className="bg-white border border-slate-200 rounded-2xl shadow-xs p-4 min-w-0">
-    <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-slate-500 uppercase tracking-wide">
+    <div className="flex flex-wrap items-center content-start gap-1.5 lg:max-2xl:min-h-11 text-xs font-bold text-slate-500 uppercase tracking-wide">
       <span>{label}</span>
       {badge}
     </div>

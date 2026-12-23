@@ -6,6 +6,8 @@
 declare(strict_types=1);
 
 const SITELIFT_VERSION = '2.0.0';
+/** Read from the downloaded package by the updater of the installed version. */
+const SITELIFT_MIN_PHP = '8.1';
 
 function data_dir(): string
 {
@@ -290,6 +292,22 @@ function users(): array
 function save_users(array $users): void
 {
     write_json('users.json', array_values($users));
+}
+
+/** Change one user on the freshest copy of the list, so a sign-in and an edit at the same moment cannot undo each other. */
+function user_change(string $id, callable $fn): ?array
+{
+    return with_lock('users', function () use ($id, $fn) {
+        $all = users();
+        foreach ($all as $i => $u) {
+            if (($u['id'] ?? '') === $id) {
+                $all[$i] = $fn($u);
+                save_users($all);
+                return $all[$i];
+            }
+        }
+        return null;
+    });
 }
 
 function public_user(array $u): array

@@ -1,6 +1,7 @@
 import { api } from './api';
 import { storage } from './storage';
 import { Keyword, KeywordRankSnapshot, RankSource, SearchExtras, Website } from '../types';
+import { dayLabel } from './comparePeriod';
 import { addDays, dataEndDate, today } from '../utils/dates';
 import { ALL_MARKETS, countryIso3, marketLabel } from '../data/countryIso3';
 
@@ -10,6 +11,11 @@ export interface RankCheckResult {
   errors: string[];
   provider: string;
 }
+
+/** Rank movement since the previous day: dropping out of the results is a decline, a first rank is "new". */
+export const rankDroppedOut = (k: Pick<Keyword, 'currentRank' | 'previousRank' | 'lastTrackedAt'>) => !!k.previousRank && !k.currentRank && !!k.lastTrackedAt;
+export const rankMove = (k: Pick<Keyword, 'currentRank' | 'previousRank' | 'lastTrackedAt'>): 'improved' | 'declined' | 'stable' | 'new' | 'unranked' =>
+  rankDroppedOut(k) ? 'declined' : !k.currentRank ? 'unranked' : !k.previousRank ? 'new' : k.currentRank < k.previousRank ? 'improved' : k.currentRank > k.previousRank ? 'declined' : 'stable';
 
 /**
  * Estimate a keyword's position from Search Console data: impression-weighted average over the
@@ -67,7 +73,11 @@ function saveDailySnapshot(snap: KeywordRankSnapshot) {
   storage.upsertRankSnapshot(snap);
 }
 
-export async function checkKeywordRanks(website: Website, keywords: Keyword[], onProgress?: (done: number, total: number) => void): Promise<RankCheckResult> {
+/** Check positions. The project's data stays in memory until the check ends, also when another project is opened. */
+export const checkKeywordRanks = (website: Website, keywords: Keyword[], onProgress?: (done: number, total: number) => void): Promise<RankCheckResult> =>
+  storage.withSite(website.id, () => runRankCheck(website, keywords, onProgress));
+
+async function runRankCheck(website: Website, keywords: Keyword[], onProgress?: (done: number, total: number) => void): Promise<RankCheckResult> {
   const settings = storage.getGlobalSettings();
   const provider = settings.serpProvider || 'built_in';
   const result: RankCheckResult = { checked: 0, ranked: 0, errors: [], provider };
@@ -76,7 +86,10 @@ export async function checkKeywordRanks(website: Website, keywords: Keyword[], o
   const active = keywords.filter(k => k.status === 'active');
 
   /** `asOf` = the date the rank describes (today for live SERP checks, the GSC data end date for estimates). */
-  const apply = (k: Keyword, rank: number | null, url: string | undefined, asOf: string, source: RankSource, scope: string) => {
+  const apply = (checked: Keyword, rank: number | null, url: string | undefined, asOf: string, source: RankSource, scope: string) => {
+    // A check can take minutes: keep edits made meanwhile, and do not bring back a deleted keyword.
+    const k = storage.getKeywords(website.id).find(x => x.id === checked.id);
+    if (!k) return;
     // "Previous" = the rank of the latest earlier day. A re-check for the same day replaces that day's
     // snapshot and keeps its previous rank instead of comparing the day against itself.
     const snaps = storage.getKeywordRankSnapshots(website.id, k.id); // newest first
@@ -162,7 +175,7 @@ export async function checkKeywordRanks(website: Website, keywords: Keyword[], o
   if (!siteEnd && (!live || liveError)) {
     result.errors.push('No Search Console data yet. Connect Search Console for this website so the built-in engine can estimate positions.');
   } else if (siteEnd && siteEnd < addDays(todayStr, -5) && result.checked && (!live || liveError)) {
-    result.errors.push(`Search Console data ends on ${siteEnd}, so estimated positions are as of that date. Sync Google data for current positions.`);
+    result.errors.push(`Search Console data ends on ${dayLabel(siteEnd)}, so estimated positions are as of that date. Sync Google data for current positions.`);
   }
 
   storage.addSyncJob({

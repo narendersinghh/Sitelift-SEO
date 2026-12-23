@@ -151,7 +151,7 @@ export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: n
                   <Row label="Inlinks">{fmtN(p.inlinks)}</Row>
                   {p.ls != null && <Row label="Link score">{p.ls} of 100</Row>}
                   {(p.clicks !== null || p.impr !== null) && (
-                    <Row label="Search (30 d)">
+                    <Row label="Search (28 days)">
                       {fmtN(p.clicks)} clicks, {fmtN(p.impr)} impressions
                     </Row>
                   )}

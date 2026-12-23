@@ -28,6 +28,8 @@ import {
 import { Website, Keyword, ActivityType } from '../types';
 import { storage } from '../services/storage';
 import { fmt, PositionCell, StackCell, th, td } from './ui/metrics';
+import { dayLabel, rangeLabel } from '../services/comparePeriod';
+import { rankDroppedOut } from '../services/rankTracker';
 import { today, addDays, currentMonth, dataEndDate } from '../utils/dates';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs, capsuleTabPanelProps } from './ui/CapsuleTabs';
@@ -72,8 +74,8 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
   const currentRank = keyword.currentRank && keyword.currentRank > 0 ? keyword.currentRank : null;
   const previousRank = keyword.previousRank && keyword.previousRank > 0 ? keyword.previousRank : null;
   const rankDiff = currentRank && previousRank ? previousRank - currentRank : 0; // positive = improved, negative = dropped
-  const isDropped = rankDiff < 0;
-  const rankLabel = currentRank ? `#${currentRank}` : keyword.lastTrackedAt ? 'Not ranking' : '—';
+  const isDropped = rankDiff < 0 || rankDroppedOut(keyword);
+  const rankLabel = currentRank ? `#${currentRank}` : keyword.lastTrackedAt ? 'Not ranking' : 'n/a';
 
   // Connections: the GSC / GA4 connection records are the source of truth; the website fields are a fallback.
   const gscConn = storage.getGscConnections()[website.id];
@@ -181,7 +183,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
     diagnosisNarrative = `Branded query rank dropped. Check for review sites, third-party directories, or subdomains competing for "${keyword.keyword}".`;
   } else if (matchingGscQuery && matchingGscQuery.clicks === 0 && matchingGscQuery.impressions > 50) {
     primaryDropReasonLabel = 'Low CTR Optimization Opportunity';
-    diagnosisNarrative = `Google Search Console recorded ${matchingGscQuery.impressions.toLocaleString()} impressions but 0 clicks for this query in the last 28 days (avg position ${matchingGscQuery.position || '—'}). Optimize title tag and meta description to improve CTR.`;
+    diagnosisNarrative = `Google Search Console recorded ${matchingGscQuery.impressions.toLocaleString()} impressions but 0 clicks for this query in the last 28 days (avg position ${matchingGscQuery.position || 'n/a'}). Optimize title tag and meta description to improve CTR.`;
   }
 
   // Fetch actual rank history snapshots from storage
@@ -363,9 +365,9 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                   <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Current Google Rank</div>
                   <div className="text-2xl font-bold text-slate-900 mt-1 flex items-center gap-2">{rankLabel}<RankSourceBadge source={keyword.rankSource} scope={keyword.rankScope} asOf={keyword.lastTrackedAt} /></div>
                   <div className={`text-xs font-bold mt-0.5 flex items-center gap-1 ${
-                    rankDiff > 0 ? 'text-emerald-600' : rankDiff < 0 ? 'text-rose-600' : 'text-slate-500'
+                    rankDiff > 0 ? 'text-emerald-600' : isDropped ? 'text-rose-600' : 'text-slate-500'
                   }`}>
-                    {rankDiff > 0 ? `▲${rankDiff} positions up` : rankDiff < 0 ? `▼${Math.abs(rankDiff)} positions down` : currentRank && previousRank ? 'Stable position' : 'No previous rank'}
+                    {rankDiff > 0 ? `▲${rankDiff} positions up` : rankDiff < 0 ? `▼${Math.abs(rankDiff)} positions down` : currentRank && previousRank ? 'Stable position' : isDropped ? `▼ was #${previousRank}` : 'No previous rank'}
                   </div>
                   <div className="text-[11px] text-slate-500 mt-1">{keyword.rankScope ? `${keyword.rankSource === 'live' ? 'Live check' : 'Estimate'}: ${keyword.rankScope}` : `Market: ${marketLabel(keyword.country, keyword.device)}`}</div>
                 </div>
@@ -373,19 +375,19 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
                   <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">GSC Impressions (28d)</div>
                   <div className="text-2xl font-bold text-blue-700 mt-1">
-                    {gscRows.length ? realImpressions.toLocaleString() : '—'}
+                    {gscRows.length ? realImpressions.toLocaleString() : 'n/a'}
                   </div>
                   <div className="text-xs text-blue-800 font-bold mt-0.5">
                     {matchingGscQuery ? 'Exact query match in GSC' : relatedGscQueries.length > 0 ? 'Aggregated related queries' : gscRows.length ? 'No matching queries' : 'Awaiting GSC sync'}
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-1 break-all">{gscRows.length ? `${windowStart} to ${windowEnd}` : `GSC Site: ${gscSiteLabel}`}</div>
+                  <div className="text-[11px] text-slate-500 mt-1 break-all">{gscRows.length ? rangeLabel(windowStart, windowEnd) : `GSC Site: ${gscSiteLabel}`}</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
                   <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">GSC Organic Clicks (28d)</div>
-                  <div className="text-2xl font-bold text-emerald-700 mt-1">{realClicks.toLocaleString()}</div>
-                  <div className="text-xs text-slate-700 font-semibold mt-0.5">CTR: {realCtr !== null ? `${fmt(realCtr, 2)}%` : '—'}</div>
-                  <div className="text-[11px] text-slate-500 mt-1">GSC Avg Pos: {realGscPosition ? fmt(realGscPosition, 1) : '—'}</div>
+                  <div className="text-2xl font-bold text-emerald-700 mt-1">{gscRows.length ? realClicks.toLocaleString() : 'n/a'}</div>
+                  <div className="text-xs text-slate-700 font-semibold mt-0.5">CTR: {realCtr !== null ? `${fmt(realCtr, 2)}%` : 'n/a'}</div>
+                  <div className="text-[11px] text-slate-500 mt-1">GSC Avg Pos: {realGscPosition ? fmt(realGscPosition, 1) : 'n/a'}</div>
                 </div>
 
                 <div className="p-4 bg-white border border-slate-200 rounded-2xl shadow-xs">
@@ -516,7 +518,7 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                           <td className={`${td} max-w-0 w-full`}>
                             <div className="flex items-center gap-1.5 min-w-0">
                               <span className="font-bold text-slate-900 truncate" title={q.query}>{q.query}</span>
-                              {q.isBranded && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] px-1.5 bg-amber-100 text-amber-800 rounded font-bold border border-amber-200">Brand</span>}
+                              {q.isBranded && <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-1.5 bg-amber-100 text-amber-800 rounded font-bold border border-amber-200">Brand</span>}
                             </div>
                           </td>
                           <td className={td}><StackCell main={fmt(q.clicks)} sub={`${fmt(Number(q.ctr), 1)}% CTR`} /></td>
@@ -567,16 +569,16 @@ export const KeywordResearchModal: React.FC<KeywordResearchModalProps> = ({
                     )}
                     {rankSnapshots.map((snap, idx) => (
                       <tr key={idx} className="hover:bg-slate-50 transition-colors">
-                        <td className={`${td} font-mono text-slate-800 font-bold w-full`}>
-                          {snap.snapshotDate}
+                        <td className={`${td} text-slate-800 font-bold w-full`}>
+                          {dayLabel(snap.snapshotDate)}
                           {snap.device && snap.device !== (keyword.device || 'desktop') && <span className="ml-2 text-[11px] text-slate-400 capitalize font-sans font-normal">{snap.device}</span>}
                         </td>
                         <td className={`${td} whitespace-nowrap`}>
                           {snap.source ? <span className="inline-flex items-center gap-1.5"><RankSourceBadge source={snap.source} scope={snap.scope} asOf={snap.snapshotDate} /><span className="text-[11px] text-slate-500">{snap.scope}</span></span> : <span className="text-[11px] text-slate-400">n/a</span>}
                         </td>
                         <td className={`${td} text-right font-mono font-bold text-slate-900`}>{snap.rank ? `#${snap.rank}` : <span className="text-slate-400 font-normal">{snap.source === 'estimate' ? 'No GSC data' : 'Not in top 100'}</span>}</td>
-                        <td className={`${td} text-right font-mono font-bold whitespace-nowrap ${snap.rankChange > 0 ? 'text-emerald-700' : snap.rankChange < 0 ? 'text-rose-700' : 'text-slate-400'}`}>
-                          {snap.rankChange > 0 ? `▲${snap.rankChange}` : snap.rankChange < 0 ? `▼${Math.abs(snap.rankChange)}` : '='}
+                        <td className={`${td} text-right font-mono font-bold whitespace-nowrap ${snap.rankChange > 0 ? 'text-emerald-700' : snap.rankChange < 0 || (!snap.rank && snap.previousRank) ? 'text-rose-700' : 'text-slate-400'}`}>
+                          {snap.rankChange > 0 ? `▲${snap.rankChange}` : snap.rankChange < 0 ? `▼${Math.abs(snap.rankChange)}` : !snap.rank ? (snap.previousRank ? `▼ was #${snap.previousRank}` : 'n/a') : snap.previousRank ? '=' : 'new'}
                         </td>
                       </tr>
                     ))}

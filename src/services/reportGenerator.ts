@@ -663,7 +663,7 @@ export async function generateReportSnapshot(
   const span = dayOf(to);
   const prevFrom = pmFrom;
   const prevTo = isPartial ? (addDays(pmFrom, span - 1) > pmTo ? pmTo : addDays(pmFrom, span - 1)) : pmTo;
-  const range = (f: string, t: string) => `${shortDate(f)}–${dayOf(t)}, ${f.slice(0, 4)}`;
+  const range = (f: string, t: string) => `${shortDate(f)} to ${dayOf(t)}, ${f.slice(0, 4)}`;
   const label = isPartial ? `${range(from, to)} (month to date)` : monthLabel(monthStr);
   const prevLabel = isPartial ? range(prevFrom, prevTo) : monthLabel(prevYm);
   const inCur = (d: string) => d >= from && d <= to;
@@ -885,11 +885,11 @@ export async function generateReportSnapshot(
   const prevCheckedRows = kwRows.filter(r => r.prevChecked);
   const hasPrevRanks = prevCheckedRows.length > 0;
   const bucketDefs: { key: string; label: string; test: (r: number | null) => boolean }[] = [
-    { key: '1-3', label: '1–3', test: r => r !== null && r <= 3 },
-    { key: '4-10', label: '4–10', test: r => r !== null && r >= 4 && r <= 10 },
-    { key: '11-20', label: '11–20', test: r => r !== null && r >= 11 && r <= 20 },
-    { key: '21-50', label: '21–50', test: r => r !== null && r >= 21 && r <= 50 },
-    { key: '51-100', label: '51–100', test: r => r !== null && r >= 51 && r <= 100 },
+    { key: '1-3', label: '1 to 3', test: r => r !== null && r <= 3 },
+    { key: '4-10', label: '4 to 10', test: r => r !== null && r >= 4 && r <= 10 },
+    { key: '11-20', label: '11 to 20', test: r => r !== null && r >= 11 && r <= 20 },
+    { key: '21-50', label: '21 to 50', test: r => r !== null && r >= 21 && r <= 50 },
+    { key: '51-100', label: '51 to 100', test: r => r !== null && r >= 51 && r <= 100 },
     { key: 'none', label: 'Not ranking', test: r => r === null }
   ];
   const buckets = bucketDefs.map(b => ({

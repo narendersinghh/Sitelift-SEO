@@ -330,6 +330,18 @@ function upd_copy(string $src, string $dst): void
     }
 }
 
+function upd_size(string $p): int
+{
+    if (!is_dir($p)) {
+        return (int) @filesize($p);
+    }
+    $n = 0;
+    foreach (array_diff(scandir($p) ?: [], ['.', '..']) as $f) {
+        $n += upd_size($p . '/' . $f);
+    }
+    return $n;
+}
+
 function upd_is_app(string $d): bool
 {
     return is_file($d . '/index.html') && is_file($d . '/api/index.php') && is_file($d . '/api/lib/core.php');
@@ -363,7 +375,8 @@ function upd_entries(string $dir): array
     return array_values(array_filter(scandir($dir) ?: [], fn($f) => $f !== '.' && $f !== '..' && $f !== 'storage' && ($f[0] !== '.' || $f === '.htaccess')));
 }
 
-function upd_backup(string $label): string
+/** Copy the installed app to backups/. The oldest backups go, except $keep (the one being restored). */
+function upd_backup(string $label, string $keep = ''): string
 {
     $root = upd_app_root();
     $id = gmdate('Ymd-His') . '-' . preg_replace('/[^A-Za-z0-9._-]/', '', $label);
@@ -375,7 +388,9 @@ function upd_backup(string $label): string
     write_raw('backups/' . $id . '/.sitelift-backup.json', json_encode(['id' => $id, 'createdAt' => gmdate('c'), 'version' => upd_installed()]));
     $all = upd_backups();
     foreach (array_slice($all, UPD_KEEP_BACKUPS) as $old) {
-        upd_rrmdir(data_dir() . '/backups/' . $old['id']);
+        if ($old['id'] !== $keep) {
+            upd_rrmdir(data_dir() . '/backups/' . $old['id']);
+        }
     }
     return $id;
 }
@@ -421,38 +436,68 @@ function upd_keep_old_assets(string $oldDir, string $newDir): void
     }
 }
 
-/** Replace the app files with those in $src. Old api/ is removed so no stale files remain; old assets/ scripts and styles are kept for 30 days (open tabs). */
+/**
+ * Replace the app files with those in $src. Everything is copied next to the app first; then the folders are only
+ * renamed, and renamed back if one of them fails, so the app is always completely old or completely new. Old assets/
+ * scripts and styles are kept for 30 days (open tabs).
+ */
 function upd_swap(string $src): void
 {
+    if (!upd_is_app($src)) {
+        throw new RuntimeException('The files to install are missing or incomplete.');
+    }
     $root = upd_app_root();
-    foreach (upd_entries($src) as $e) {
-        if ($e === '.sitelift-backup.json') {
-            continue;
-        }
-        $to = $root . '/' . $e;
-        if (is_dir($src . '/' . $e)) {
-            $tmp = $to . '.new-' . bin2hex(random_bytes(3));
-            upd_copy($src . '/' . $e, $tmp);
-            if ($e === 'assets') {
-                upd_keep_old_assets($to, $tmp);
-            }
-            $old = $to . '.old-' . bin2hex(random_bytes(3));
-            if (is_dir($to) && !@rename($to, $old)) {
-                upd_rrmdir($tmp);
-                throw new RuntimeException('Could not replace ' . $e . '/ (permission denied).');
-            }
-            if (!@rename($tmp, $to)) {
-                @rename($old, $to);
-                throw new RuntimeException('Could not move the new ' . $e . '/ into place.');
-            }
-            upd_rrmdir($old);
-        } else {
-            upd_copy($src . '/' . $e, $to);
+    foreach (glob($root . '/{.sl-swap-*,*.new-??????,*.old-??????}', GLOB_BRACE | GLOB_ONLYDIR) ?: [] as $left) {
+        if (@filemtime($left) < time() - 3600) {
+            upd_rrmdir($left); // left by an update that was cut off
         }
     }
-    if (function_exists('opcache_reset')) {
-        @opcache_reset();
+    $tmp = $root . '/.sl-swap-' . bin2hex(random_bytes(6));
+    $list = array_values(array_filter(upd_entries($src), fn($e) => $e !== '.sitelift-backup.json'));
+    usort($list, fn($a, $b) => ($a === 'index.html') <=> ($b === 'index.html')); // the start page last
+    try {
+        foreach (['new', 'old'] as $d) {
+            if (!@mkdir($tmp . '/' . $d, 0755, true)) {
+                throw new RuntimeException('The app folder is not writable.');
+            }
+        }
+        foreach ($list as $e) {
+            upd_copy($src . '/' . $e, $tmp . '/new/' . $e);
+        }
+        if (is_dir($tmp . '/new/assets')) {
+            upd_keep_old_assets($root . '/assets', $tmp . '/new/assets');
+        }
+        $done = [];
+        foreach ($list as $e) {
+            $had = file_exists($root . '/' . $e);
+            if (($had && !@rename($root . '/' . $e, $tmp . '/old/' . $e)) || !@rename($tmp . '/new/' . $e, $root . '/' . $e)) {
+                $done[] = $e;
+                foreach (array_reverse($done) as $x) {
+                    if (file_exists($tmp . '/old/' . $x)) {
+                        @rename($root . '/' . $x, $tmp . '/new/' . $x);
+                        @rename($tmp . '/old/' . $x, $root . '/' . $x);
+                    }
+                }
+                throw new RuntimeException('Could not replace ' . $e . ' (permission denied).');
+            }
+            $done[] = $e;
+        }
+    } finally {
+        upd_rrmdir($tmp);
+        if (function_exists('opcache_reset')) {
+            @opcache_reset();
+        }
     }
+}
+
+/** One update or rollback at a time: two would clear each other's files. */
+function upd_exclusive(callable $fn)
+{
+    $fp = @fopen(data_dir() . '/.lock-update', 'c');
+    if ($fp && !flock($fp, LOCK_EX | LOCK_NB)) {
+        json_error(409, 'UPDATE_RUNNING', 'Another update is running. Wait a minute, then check again.');
+    }
+    return $fn(); // the lock ends with the request
 }
 
 function upd_install(array $c, array $user): array
@@ -495,13 +540,22 @@ function upd_install(array $c, array $user): array
             ? 'This ' . ($latest['mode'] === 'commit' ? 'commit on "' . $latest['ref'] . '"' : 'release') . ' has no built app (no release/ folder). Choose a branch that has one in App Updates, Update source (the default is ' . UPD_DEFAULT_REPO . ', branch ' . UPD_DEFAULT_BRANCH . '), or run "npm run release" and commit the release/ folder.'
             : 'No Sitelift app (index.html + api/) was found in the download.');
     }
+    // Checks before anything is touched: PHP version the new files need, and room for the backup and the new files.
+    if (preg_match("/const SITELIFT_MIN_PHP = '([0-9.]+)'/", (string) @file_get_contents($app . '/api/lib/core.php'), $m) && version_compare(PHP_VERSION, $m[1], '<')) {
+        upd_rrmdir($work);
+        json_error(422, 'PHP_TOO_OLD', 'This version needs PHP ' . $m[1] . ' or newer, and this server runs PHP ' . PHP_VERSION . '. Choose a newer PHP version in your hosting panel, then update again.');
+    }
+    $free = @disk_free_space(data_dir());
+    if ($free !== false && $free < 3 * upd_size($app)) {
+        upd_rrmdir($work);
+        json_error(507, 'NO_SPACE', 'There is not enough free disk space for the update. Free some space on the server, then update again.');
+    }
     $backup = upd_backup('before-' . ($latest['version'] ?: 'update'));
     try {
         upd_swap($app);
     } catch (Throwable $e) {
-        upd_swap(data_dir() . '/backups/' . $backup);
         upd_rrmdir($work);
-        json_error(500, 'INSTALL_FAILED', $e->getMessage() . ' Your previous version was restored.');
+        json_error(500, 'INSTALL_FAILED', $e->getMessage() . ' Your current version was not changed.');
     }
     upd_rrmdir($work);
     $inst = [
@@ -555,7 +609,7 @@ function updates_route(string $r1, string $r2, string $method): void
     if ($r1 === 'install' && $method === 'POST') {
         throttle('upd-install', 6, 600);
         @set_time_limit(600);
-        json_out(['success' => true] + upd_install($c, $user));
+        upd_exclusive(fn() => json_out(['success' => true] + upd_install($c, $user)));
     }
     if ($r1 === 'rollback' && $method === 'POST') {
         $id = (string) (body()['id'] ?? '');
@@ -567,14 +621,20 @@ function updates_route(string $r1, string $r2, string $method): void
         if (!upd_is_app($dir)) {
             json_error(422, 'BAD_BACKUP', 'That backup is incomplete and cannot be restored.');
         }
-        $meta = json_decode((string) @file_get_contents($dir . '/.sitelift-backup.json'), true) ?: [];
-        $safety = upd_backup('before-rollback');
-        upd_swap($dir);
-        $prev = $meta['version'] ?? [];
-        $prev['installedAt'] = gmdate('c');
-        $prev['restoredFrom'] = $id;
-        write_json(UPD_INSTALLED, $prev);
-        json_out(['success' => true, 'installed' => $prev, 'backupId' => $safety]);
+        upd_exclusive(function () use ($dir, $id) {
+            $meta = json_decode((string) @file_get_contents($dir . '/.sitelift-backup.json'), true) ?: [];
+            $safety = upd_backup('before-rollback', $id);
+            try {
+                upd_swap($dir);
+            } catch (Throwable $e) {
+                json_error(500, 'ROLLBACK_FAILED', $e->getMessage() . ' Your current version was not changed.');
+            }
+            $prev = $meta['version'] ?? [];
+            $prev['installedAt'] = gmdate('c');
+            $prev['restoredFrom'] = $id;
+            write_json(UPD_INSTALLED, $prev);
+            json_out(['success' => true, 'installed' => $prev, 'backupId' => $safety]);
+        });
     }
     json_error(404, 'NOT_FOUND', 'Unknown updates endpoint.');
 }

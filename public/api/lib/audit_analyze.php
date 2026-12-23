@@ -47,6 +47,9 @@ function audit_phase_analyze(array &$state, float $deadline): void
             continue;
         }
         $id = (int) $r['id'];
+        if (isset($P[$id])) {
+            continue; // written twice when a crawl step was cut off
+        }
         $u = (string) $r['u'];
         $h = $r['html'] ?? null;
         $st = $r['st'];

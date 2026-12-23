@@ -5,7 +5,8 @@ import { moduleLabel } from '../../services/modules';
 
 /** Reports never show em dashes: titles get a colon, other text a comma. */
 export const cleanTitle = (t: string) => (t || '').replace(/\s*\u2014\s*/g, ': ');
-export const noDash = (t: string) => t.replace(/\s*\u2014\s*/g, ', ');
+/** Em dashes and spaced en dashes become a comma, a number range (1\u20133) becomes "1 to 3". */
+export const noDash = (t: string) => t.replace(/(\d)\u2013(?=\d)/g, '$1 to ').replace(/\s*\u2014\s*|\s+\u2013\s+/g, ', ');
 const deepClean = (v: unknown): unknown =>
   typeof v === 'string' ? noDash(v) : Array.isArray(v) ? v.map(deepClean) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deepClean(x)])) : v;
 /** A copy of a stored report with em dashes removed from every text (older reports were saved with them). */

@@ -44,15 +44,16 @@ import {
   Plug
 } from 'lucide-react';
 import { AppSettings, AiSettings, SerpProvider, CompanyProfile } from '../types';
-import { storage } from '../services/storage';
+import { googleRetentionDays, storage } from '../services/storage';
 import { api } from '../services/api';
-import { aiService } from '../services/aiService';
+import { aiService, defaultAiModel } from '../services/aiService';
 import { triggerAutomatedRun, getAutomationStatus } from '../services/automationRunner';
 import { GoogleConnectionPanel } from './GoogleConnectionPanel';
 import { CapsuleTabs } from './ui/CapsuleTabs';
 import { CompanyProfileSettings } from './reports/CompanyProfileSettings';
 import { ActivityRetentionSetting } from './logs/ActivityRetentionSetting';
 import { can, isFullAdmin } from '../services/permissions';
+import { ALL_TIMEZONES } from '../data/geoConstants';
 
 interface SettingsViewProps {
   onRefresh: () => void;
@@ -69,11 +70,16 @@ const initialSettingsTab = (): TabType => {
 
 /** Allowed retention window for every data type (days). */
 const RETENTION_MIN = 30;
+/** Synced Google rows: the last 90 days can always be compared with the 90 days before. */
+const RETENTION_MIN_GOOGLE = 200;
 const RETENTION_MAX = 1095;
-const retentionError = (v: number): string =>
-  !Number.isFinite(v) || !Number.isInteger(v) || v < RETENTION_MIN || v > RETENTION_MAX
-    ? `Enter a whole number of days between ${RETENTION_MIN} and ${RETENTION_MAX}.`
+const retentionError = (v: number, min = RETENTION_MIN): string =>
+  !Number.isFinite(v) || !Number.isInteger(v) || v < min || v > RETENTION_MAX
+    ? `Enter a whole number of days between ${min} and ${RETENTION_MAX}.`
     : '';
+
+/** Unsaved form values, kept in memory (never stored: they can hold keys) while the user looks at another screen. */
+let keptForm: { user: string; form: string } | null = null;
 
 export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
   const [activeTab, setActiveTab] = useState<TabType>(initialSettingsTab);
@@ -118,8 +124,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
   const [automationResult, setAutomationResult] = useState<{ ok: boolean; title: string; lines: string[] } | null>(null);
 
   // Cron & Retention State
-  const [dailyMetricsDays, setDailyMetricsDays] = useState(settings.defaultRetentionDaysDailyMetrics || 365);
-  const [gscQueryDays, setGscQueryDays] = useState(settings.defaultRetentionDaysGscQueries || 180);
+  const [dailyMetricsDays, setDailyMetricsDays] = useState(googleRetentionDays(settings.defaultRetentionDaysDailyMetrics));
+  const [gscQueryDays, setGscQueryDays] = useState(googleRetentionDays(settings.defaultRetentionDaysGscQueries));
   const [rankSnapshotDays, setRankSnapshotDays] = useState(settings.defaultRetentionDaysRankSnapshots || 730);
   const [syncLogsDays, setSyncLogsDays] = useState(settings.defaultRetentionDaysSyncLogs || 60);
   const [storeRawApiResponses, setStoreRawApiResponses] = useState(settings.storeRawApiResponses ?? false);
@@ -137,11 +143,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
   const [aiEnabled, setAiEnabled] = useState(existingAi.enabled ?? true);
   const [aiProvider, setAiProvider] = useState<'gemini' | 'openai' | 'anthropic' | 'openrouter' | 'custom'>(existingAi.provider || 'gemini');
   const [aiApiKey, setAiApiKey] = useState(existingAi.apiKey || '');
-  const [aiModel, setAiModel] = useState(existingAi.model || (existingAi.provider === 'gemini' ? 'gemini-2.5-flash' : existingAi.provider === 'openrouter' ? 'openai/gpt-4o-mini' : 'gpt-4o-mini'));
+  const [aiModel, setAiModel] = useState(existingAi.model || defaultAiModel(existingAi.provider));
   const [aiEndpoint, setAiEndpoint] = useState(existingAi.customEndpoint || '');
   const [aiTemperature, setAiTemperature] = useState(existingAi.temperature ?? 0.7);
   const [isTestingAi, setIsTestingAi] = useState(false);
-  const [aiTestResult, setAiTestResult] = useState<string | null>(null);
+  const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+
+  // Everything "Save Changes" writes (the AI switch and the company profiles save at once).
+  const fields: [any, (v: any) => void][] = [
+    [appName, setAppName], [timezone, setTimezone], [dateFormat, setDateFormat], [defaultReportDay, setDefaultReportDay],
+    [serpProvider, setSerpProvider], [serpApiKey, setSerpApiKey], [serpApiEndpoint, setSerpApiEndpoint], [googleApiKey, setGoogleApiKey],
+    [brightDataApiToken, setBrightDataApiToken], [brightDataZone, setBrightDataZone], [brightDataDepthLimit, setBrightDataDepthLimit],
+    [dailyMetricsDays, setDailyMetricsDays], [gscQueryDays, setGscQueryDays], [rankSnapshotDays, setRankSnapshotDays], [syncLogsDays, setSyncLogsDays],
+    [storeRawApiResponses, setStoreRawApiResponses],
+    [aiProvider, setAiProvider], [aiApiKey, setAiApiKey], [aiModel, setAiModel], [aiEndpoint, setAiEndpoint], [aiTemperature, setAiTemperature]
+  ];
+  const form = JSON.stringify(fields.map(f => f[0]));
+  const [savedForm, setSavedForm] = useState(form);
+  const dirty = canSettings && form !== savedForm;
+  const applyForm = (json: string) => (JSON.parse(json) as unknown[]).forEach((v, i) => fields[i][1](v));
+  const userId = storage.getAuthUser()?.id || '';
+
+  useEffect(() => {
+    if (canSettings && keptForm?.user === userId) applyForm(keptForm.form);
+    const onHash = () => { if (/^#\/?settings\?.*section=/.test(window.location.hash)) setActiveTab(initialSettingsTab()); };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+  useEffect(() => {
+    keptForm = dirty ? { user: userId, form } : null;
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty, form]);
 
   // Modals
   const [showResetModal, setShowResetModal] = useState(false);
@@ -195,9 +230,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
     setAiTestResult(null);
     try {
       const reply = await aiService.testConnection({ provider: aiProvider, apiKey: aiApiKey, model: aiModel, customEndpoint: aiEndpoint, temperature: Number(aiTemperature) });
-      setAiTestResult(`✓ ${aiProvider} (${aiModel}) replied: “${reply.slice(0, 120)}”`);
+      setAiTestResult({ ok: true, message: `${aiModel || defaultAiModel(aiProvider)} replied: "${reply.slice(0, 120)}"` });
     } catch (e: any) {
-      setAiTestResult(`✗ ${e?.message || 'Connection failed.'}`);
+      setAiTestResult({ ok: false, message: e?.message || 'Could not connect.' });
     }
     setIsTestingAi(false);
   };
@@ -219,10 +254,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
     if (e) e.preventDefault();
     if (!canSettings) return;
 
-    if ([dailyMetricsDays, gscQueryDays, rankSnapshotDays, syncLogsDays].some(v => retentionError(v))) {
+    if ([dailyMetricsDays, gscQueryDays].some(v => retentionError(v, RETENTION_MIN_GOOGLE)) || [rankSnapshotDays, syncLogsDays].some(v => retentionError(v))) {
       setActiveTab('retention');
       setSavedMessage('');
-      setErrorMessage(`Not saved: data retention must be between ${RETENTION_MIN} and ${RETENTION_MAX} days for every data type.`);
+      setErrorMessage(`Not saved: keep page metrics and search queries for ${RETENTION_MIN_GOOGLE} to ${RETENTION_MAX} days, the others for ${RETENTION_MIN} to ${RETENTION_MAX} days.`);
       return;
     }
     setErrorMessage('');
@@ -231,7 +266,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
       enabled: aiEnabled,
       provider: aiProvider,
       apiKey: aiApiKey.trim(),
-      model: aiModel.trim() || (aiProvider === 'gemini' ? 'gemini-2.5-flash' : aiProvider === 'openrouter' ? 'openai/gpt-4o-mini' : 'gpt-4o-mini'),
+      model: aiModel.trim() || defaultAiModel(aiProvider),
       customEndpoint: aiEndpoint.trim(),
       temperature: Number(aiTemperature)
     };
@@ -262,7 +297,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
     storage.saveSettings(updated);
     storage.saveCompanyProfile(company);
     setSettings(updated);
-    setSavedMessage('Settings successfully saved and applied.');
+    setSavedForm(form);
+    setSavedMessage('Settings saved.');
     setTimeout(() => setSavedMessage(''), 3500);
     onRefresh();
   };
@@ -315,8 +351,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
       {/* Header */}
       <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
-            <Settings className="w-5 h-5 text-blue-600" />
+          <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-start gap-2">
+            <Settings className="w-5 h-5 mt-1 shrink-0 text-blue-600" />
             System & Application Settings
           </h1>
           <p className="text-xs text-slate-500 mt-1">
@@ -351,6 +387,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
         </div>
       )}
 
+      {dirty && (
+        <div role="status" className="sticky top-20 z-20 p-3 bg-amber-50 border border-amber-300 rounded-2xl text-xs text-amber-950 flex items-center justify-between flex-wrap gap-2 shadow-sm">
+          <span className="font-semibold flex items-center gap-2"><AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />You have unsaved changes.</span>
+          <span className="flex items-center gap-2">
+            <button type="button" onClick={() => { applyForm(savedForm); setErrorMessage(''); }} className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 font-semibold rounded-lg">Discard</button>
+            <button type="button" onClick={() => handleSave()} className="px-3 py-1.5 bg-[#101ec5] hover:bg-blue-800 text-white font-semibold rounded-lg">Save changes</button>
+          </span>
+        </div>
+      )}
+
       {/* Tab Navigation */}
       <CapsuleTabs
         ariaLabel="Settings sections"
@@ -361,9 +407,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
           { id: 'integrations', label: 'Integrations', icon: Plug },
           { id: 'modules', label: 'Modules', icon: Blocks },
           { id: 'company', label: 'Company', icon: Building2 },
-          { id: 'ai', label: 'AI Intelligence', icon: Bot },
-          { id: 'automation', label: 'Cron & Automation', icon: Clock },
-          { id: 'retention', label: 'Storage & Retention', icon: Database },
+          { id: 'ai', label: 'AI', icon: Bot },
+          { id: 'automation', label: 'Automation', icon: Clock },
+          { id: 'retention', label: 'Storage', icon: Database },
           { id: 'maintenance', label: 'Database & Reset', icon: Trash2 }
         ]}
       />
@@ -549,9 +595,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
       {activeTab === 'ai' && (
         <fieldset disabled={!canSettings} className="space-y-6 min-w-0">
           <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 shadow-xs">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Bot className="w-5 h-5 text-purple-600" />
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2">
+                <Bot className="w-5 h-5 text-purple-600 shrink-0" />
                 <div>
                   <h2 className="text-sm font-bold text-slate-900">
                     AI Task Planning & Executive Report Generator
@@ -580,10 +626,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   onChange={e => {
                     const p = e.target.value as any;
                     setAiProvider(p);
-                    if (p === 'gemini') setAiModel('gemini-2.5-flash');
-                    else if (p === 'openrouter') setAiModel('openai/gpt-4o-mini');
-                    else if (p === 'openai') setAiModel('gpt-4o-mini');
-                    else if (p === 'anthropic') setAiModel('claude-3-5-sonnet');
+                    setAiTestResult(null);
+                    if (p !== 'custom') setAiModel(defaultAiModel(p));
                   }}
                   className="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                 >
@@ -603,9 +647,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   onChange={e => setAiModel(e.target.value)}
                   placeholder={
                     aiProvider === 'openrouter'
-                      ? 'e.g. openai/gpt-4o-mini, anthropic/claude-3.5-sonnet'
+                      ? 'provider/model, e.g. openai/gpt-4o-mini'
                       : aiProvider === 'gemini'
                       ? 'gemini-2.5-flash or gemini-2.5-pro'
+                      : aiProvider === 'anthropic'
+                      ? 'claude-sonnet-5-6, claude-opus-5-6 or claude-haiku-5-5'
                       : 'gpt-4o-mini'
                   }
                   className="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none font-mono"
@@ -626,6 +672,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                         ? 'sk-or-v1-...'
                         : aiProvider === 'gemini'
                         ? 'AIzaSy...'
+                        : aiProvider === 'anthropic'
+                        ? 'sk-ant-...'
                         : 'sk-...'
                     }
                     className="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 font-mono focus:bg-white focus:border-blue-500 focus:outline-none pr-10"
@@ -649,10 +697,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   min="0.1"
                   max="1.0"
                   step="0.05"
+                  aria-label="Creativity"
                   value={aiTemperature}
+                  disabled={aiProvider === 'anthropic'}
                   onChange={e => setAiTemperature(Number(e.target.value))}
-                  className="w-full accent-purple-600"
+                  className="w-full accent-purple-600 disabled:opacity-40"
                 />
+                {aiProvider === 'anthropic' && <p className="text-[12px] text-slate-500">Not used: Claude models no longer have this setting.</p>}
                 <div className="flex justify-between text-[11px] text-slate-500 mt-1">
                   <span>0.1 (Strict Fact Focus)</span>
                   <span>0.7 (Balanced SEO Advice)</span>
@@ -680,14 +731,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
             </div>
 
             {aiTestResult && (
-              <div className="p-3.5 bg-purple-50/70 border border-purple-200 rounded-xl text-xs text-purple-950 space-y-1">
-                <span className="font-bold flex items-center gap-1.5 text-purple-800">
-                  <CheckCircle2 className="w-4 h-4 text-purple-600" />
-                  Connection Verified
+              <div role="status" className={`p-3.5 border rounded-xl text-xs space-y-1 ${aiTestResult.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-950' : 'bg-rose-50 border-rose-200 text-rose-950'}`}>
+                <span className="font-bold flex items-center gap-1.5">
+                  {aiTestResult.ok ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <AlertCircle className="w-4 h-4 text-rose-600" />}
+                  {aiTestResult.ok ? 'The connection works' : 'The connection failed'}
                 </span>
-                <p className="font-mono text-[12px] leading-relaxed bg-white p-2.5 rounded-lg border border-purple-100">
-                  {aiTestResult}
-                </p>
+                <p className="text-[12px] leading-relaxed break-words">{aiTestResult.message}</p>
               </div>
             )}
           </div>
@@ -809,16 +858,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                     onChange={e => setTimezone(e.target.value)}
                     className="w-full px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
                   >
-                    <option value="UTC">UTC (Universal)</option>
-                    <option value="America/New_York">America/New_York (EST/EDT)</option>
-                    <option value="America/Chicago">America/Chicago (CST/CDT)</option>
-                    <option value="America/Los_Angeles">America/Los_Angeles (PST/PDT)</option>
-                    <option value="Europe/London">Europe/London (GMT/BST)</option>
-                    <option value="Europe/Paris">Europe/Paris (CET/CEST)</option>
-                    <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
-                    <option value="Asia/Singapore">Asia/Singapore (SGT)</option>
-                    <option value="Asia/Tokyo">Asia/Tokyo (JST)</option>
-                    <option value="Australia/Sydney">Australia/Sydney (AEST)</option>
+                    {!ALL_TIMEZONES.some(t => t.value === timezone) && <option value={timezone}>{timezone}</option>}
+                    {Array.from(new Set(ALL_TIMEZONES.map(t => t.group))).map(group => (
+                      <optgroup key={group} label={group}>
+                        {ALL_TIMEZONES.filter(t => t.group === group).map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+                      </optgroup>
+                    ))}
                   </select>
                 </div>
               </fieldset>
@@ -846,7 +891,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
               Data Retention Policies
             </div>
             <p className="text-xs text-slate-600">
-              Keep database size lightweight on shared hosting. The daily automation run deletes granular rows older than these limits. Each value must be between {RETENTION_MIN} and {RETENTION_MAX} days.
+              Rows older than these limits are deleted once a day. Page metrics and search queries are kept for at least {RETENTION_MIN_GOOGLE} days, so 90 days can always be compared with the 90 days before. The longest is {RETENTION_MAX} days.
             </p>
 
             <fieldset disabled={!canSettings} className="min-w-0 space-y-4">
@@ -857,20 +902,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <input
                     id="retention-dailyMetricsDays"
                     type="number"
-                    min={RETENTION_MIN}
+                    min={RETENTION_MIN_GOOGLE}
                     max={RETENTION_MAX}
                     step={1}
                     value={Number.isFinite(dailyMetricsDays) ? dailyMetricsDays : ''}
                     onChange={e => setDailyMetricsDays(e.target.value === '' ? NaN : Number(e.target.value))}
-                    aria-invalid={!!retentionError(dailyMetricsDays)}
-                    aria-describedby={retentionError(dailyMetricsDays) ? 'retention-dailyMetricsDays-error' : undefined}
-                    className={`w-full px-2.5 py-1.5 bg-white border rounded-lg text-slate-900 font-mono font-bold ${retentionError(dailyMetricsDays) ? 'border-rose-400' : 'border-slate-300'}`}
+                    aria-invalid={!!retentionError(dailyMetricsDays, RETENTION_MIN_GOOGLE)}
+                    aria-describedby={retentionError(dailyMetricsDays, RETENTION_MIN_GOOGLE) ? 'retention-dailyMetricsDays-error' : undefined}
+                    className={`w-full px-2.5 py-1.5 bg-white border rounded-lg text-slate-900 font-mono font-bold ${retentionError(dailyMetricsDays, RETENTION_MIN_GOOGLE) ? 'border-rose-400' : 'border-slate-300'}`}
                   />
                   <span className="text-slate-500 font-medium">days</span>
                 </div>
-                {retentionError(dailyMetricsDays) && (
+                {retentionError(dailyMetricsDays, RETENTION_MIN_GOOGLE) && (
                   <p id="retention-dailyMetricsDays-error" className="text-[12px] text-rose-600 mt-1 font-medium">
-                    {retentionError(dailyMetricsDays)}
+                    {retentionError(dailyMetricsDays, RETENTION_MIN_GOOGLE)}
                   </p>
                 )}
               </div>
@@ -881,20 +926,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onRefresh }) => {
                   <input
                     id="retention-gscQueryDays"
                     type="number"
-                    min={RETENTION_MIN}
+                    min={RETENTION_MIN_GOOGLE}
                     max={RETENTION_MAX}
                     step={1}
                     value={Number.isFinite(gscQueryDays) ? gscQueryDays : ''}
                     onChange={e => setGscQueryDays(e.target.value === '' ? NaN : Number(e.target.value))}
-                    aria-invalid={!!retentionError(gscQueryDays)}
-                    aria-describedby={retentionError(gscQueryDays) ? 'retention-gscQueryDays-error' : undefined}
-                    className={`w-full px-2.5 py-1.5 bg-white border rounded-lg text-slate-900 font-mono font-bold ${retentionError(gscQueryDays) ? 'border-rose-400' : 'border-slate-300'}`}
+                    aria-invalid={!!retentionError(gscQueryDays, RETENTION_MIN_GOOGLE)}
+                    aria-describedby={retentionError(gscQueryDays, RETENTION_MIN_GOOGLE) ? 'retention-gscQueryDays-error' : undefined}
+                    className={`w-full px-2.5 py-1.5 bg-white border rounded-lg text-slate-900 font-mono font-bold ${retentionError(gscQueryDays, RETENTION_MIN_GOOGLE) ? 'border-rose-400' : 'border-slate-300'}`}
                   />
                   <span className="text-slate-500 font-medium">days</span>
                 </div>
-                {retentionError(gscQueryDays) && (
+                {retentionError(gscQueryDays, RETENTION_MIN_GOOGLE) && (
                   <p id="retention-gscQueryDays-error" className="text-[12px] text-rose-600 mt-1 font-medium">
-                    {retentionError(gscQueryDays)}
+                    {retentionError(gscQueryDays, RETENTION_MIN_GOOGLE)}
                   </p>
                 )}
               </div>

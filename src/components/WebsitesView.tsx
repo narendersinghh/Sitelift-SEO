@@ -14,7 +14,8 @@ import {
 import { BusinessProfile, Website, WebsiteStatus } from '../types';
 import { can } from '../services/permissions';
 import { BusinessProfileEditor } from './projects/BusinessProfileEditor';
-import { hasBusiness } from '../services/businessAi';
+import { isEmptyBusiness } from '../services/businessAi';
+import { compact } from './ui/metrics';
 import { storage } from '../services/storage';
 import { storedTotals } from '../services/projectSummaries';
 import { googleApi } from '../services/google';
@@ -32,7 +33,7 @@ function normalizeDomainInput(input: string): { domain: string; error?: undefine
   host = host.split(/[/?#\\]/)[0];
   host = host.slice(host.lastIndexOf('@') + 1); // drop user:pass@
   host = host.replace(/:\d*$/, ''); // drop :port
-  if (!host) return { error: 'Enter the domain after the scheme, e.g. https://example.com → example.com.' };
+  if (!host) return { error: 'Enter the domain after the scheme, e.g. example.com.' };
   if (/\s/.test(host)) return { error: 'A domain cannot contain spaces.' };
   if (host.includes('..') || host.startsWith('.')) return { error: 'The domain has an empty part (e.g. two dots in a row).' };
   try {
@@ -83,7 +84,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
   // Form State
   const [name, setName] = useState('');
   const [domain, setDomain] = useState('');
-  const [timezone, setTimezone] = useState('Asia/Kolkata');
+  const [timezone, setTimezone] = useState('');
   const [brandTerms, setBrandTerms] = useState('');
   const [business, setBusiness] = useState<BusinessProfile | undefined>(undefined);
   const [domainError, setDomainError] = useState('');
@@ -98,18 +99,26 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
     const parsed = normalizeDomainInput(domain);
     const nameErr = name.trim() ? '' : 'Enter a project name.';
     setNameError(nameErr);
+    // The fields are at the top of a long form: bring the one with the problem into view.
+    const show = (id: string) => document.getElementById(id)?.focus();
     if (parsed.error !== undefined) {
       setDomainError(parsed.error);
+      show('website-domain');
       return;
     }
     const cleanDomain = parsed.domain;
-    const dup = websites.find(w => w.id !== editingSite?.id && sameDomain(w.domain || '', cleanDomain));
+    // An unchanged domain is not checked again: two older projects with one domain must stay editable.
+    const dup = !(editingSite && sameDomain(editingSite.domain || '', cleanDomain)) && websites.find(w => w.id !== editingSite?.id && sameDomain(w.domain || '', cleanDomain));
     if (dup) {
       setDomainError(`This domain is already added (${dup.name}).`);
+      show('website-domain');
       return;
     }
     setDomainError('');
-    if (nameErr) return;
+    if (nameErr) {
+      show('website-name');
+      return;
+    }
 
     const brandArray = brandTerms
       .split(',')
@@ -122,10 +131,10 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
         ...editingSite,
         name: name.trim(),
         domain: cleanDomain,
-        timezone,
+        timezone, // '' = follow the workspace
         trafficDeclineThreshold: 20, // default standard decline threshold
         brandTerms: brandArray.length > 0 ? brandArray : [name.toLowerCase().trim()],
-        ...(hasBusiness(business) ? { business } : {}),
+        business: isEmptyBusiness(business) ? undefined : business, // emptied on purpose = removed
         updatedAt: new Date().toISOString()
       };
       storage.saveWebsite(updated);
@@ -136,11 +145,11 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
         name: name.trim(),
         domain: cleanDomain,
         status: 'active',
-        timezone,
+        timezone, // '' = follow the workspace
         trafficDeclineThreshold: 20,
         brandTerms: brandArray.length > 0 ? brandArray : [name.toLowerCase().trim()],
         googleAuthSource: 'global',
-        ...(hasBusiness(business) ? { business } : {}),
+        ...(isEmptyBusiness(business) ? {} : { business }),
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
       };
@@ -163,7 +172,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
     setEditingSite(site);
     setName(site.name);
     setDomain(site.domain);
-    setTimezone(site.timezone || globalSettings.timezone || 'Asia/Kolkata');
+    setTimezone(site.timezone || '');
     setBrandTerms((site.brandTerms || []).join(', '));
     setBusiness(site.business);
     setDomainError('');
@@ -213,7 +222,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
               setDomain('');
               setBrandTerms('');
               setBusiness(undefined);
-              setTimezone(globalSettings.timezone || 'Asia/Kolkata');
+              setTimezone('');
               setDomainError('');
               setNameError('');
               setShowAddModal(true);
@@ -243,7 +252,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
               setDomain('');
               setBrandTerms('');
               setBusiness(undefined);
-              setTimezone(globalSettings.timezone || 'Asia/Kolkata');
+              setTimezone('');
               setDomainError('');
               setNameError('');
               setShowAddModal(true);
@@ -261,8 +270,13 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
             const isActive = activeWebsite?.id === site.id;
             // the open project from its data; the others from their kept summary (n/a before the first one)
             const kept = storage.isSiteLoaded(site.id) ? null : storedTotals(site.id, null);
-            const sessions = kept ? kept.sessions : storage.isSiteLoaded(site.id) ? storage.getSeoPageMetrics(site.id).reduce((acc, m) => acc + m.sessions, 0) : null;
-            const clicks = kept ? kept.clicks : storage.isSiteLoaded(site.id) ? storage.getGscMetrics(site.id).reduce((acc, m) => acc + m.clicks, 0) : null;
+            const hasGa = !!gaConns[site.id]?.propertyId || !!site.gaPropertyId;
+            const hasGsc = !!gscConns[site.id]?.siteUrl || !!site.gscSiteUrl;
+            const rawSessions = kept ? kept.sessions : storage.isSiteLoaded(site.id) ? storage.getSeoPageMetrics(site.id).reduce((acc, m) => acc + m.sessions, 0) : null;
+            const rawClicks = kept ? kept.clicks : storage.isSiteLoaded(site.id) ? storage.getGscMetrics(site.id).reduce((acc, m) => acc + m.clicks, 0) : null;
+            // 0 without a Google connection means "no data", not "no visitors"
+            const sessions = rawSessions || (hasGa ? rawSessions : null);
+            const clicks = rawClicks || (hasGsc ? rawClicks : null);
 
             return (
               <div
@@ -280,12 +294,7 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <h3 className="text-sm font-bold text-slate-900 truncate">{site.name}</h3>
-                        {isActive && (
-                          <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 border border-blue-200 font-bold tracking-wider uppercase">
-                            Selected
-                          </span>
-                        )}
+                        <h3 className="text-sm font-bold text-slate-900 truncate" title={site.name}>{site.name}</h3>
                       </div>
                       <a
                         href={`https://${site.domain}`}
@@ -311,24 +320,24 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
                 </div>
 
                 {/* Attributes Grid */}
-                <div className="grid grid-cols-3 gap-2.5 text-xs pt-2 border-t border-slate-100">
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-2 xl:grid-cols-4 gap-2.5 text-xs pt-2 border-t border-slate-100">
                   <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
-                    <div className="text-[11px] text-slate-500 uppercase font-bold">Tracked Keywords</div>
-                    <div className="font-bold text-slate-900 mt-0.5">{kwCount} {kwCount === 1 ? 'keyword' : 'keywords'}</div>
+                    <div className="text-[11px] text-slate-500 uppercase font-bold">Keywords</div>
+                    <div className="font-bold text-slate-900 mt-0.5">{kwCount.toLocaleString()}</div>
                   </div>
-                  <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
-                    <div className="text-[11px] text-slate-500 uppercase font-bold" title="Totals of all GA4 sessions and Search Console clicks synced for this project">Sessions & Clicks (all data)</div>
-                    <div className="font-bold text-blue-700 mt-0.5 font-mono">
-                      {sessions === null ? 'n/a' : sessions.toLocaleString()} / {clicks === null ? 'n/a' : clicks.toLocaleString()}
+                  {([['Sessions', sessions, 'All GA4 sessions synced for this project'], ['Clicks', clicks, 'All Search Console clicks synced for this project']] as const).map(([label, n, hint]) => (
+                    <div key={label} className="p-2.5 bg-slate-50 rounded-xl border border-slate-200" title={n === null ? `${hint}: no data yet` : `${hint}: ${n.toLocaleString()}`}>
+                      <div className="text-[11px] text-slate-500 uppercase font-bold">{label}</div>
+                      <div className={`font-bold mt-0.5 ${n === null ? 'text-slate-500' : 'text-blue-700'}`}>{n === null ? 'n/a' : compact(n)}</div>
                     </div>
-                  </div>
+                  ))}
                   <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200">
                     <div className="text-[11px] text-slate-500 uppercase font-bold flex items-center gap-1">
                       <Clock className="w-3 h-3 text-blue-600" />
                       Timezone
                     </div>
-                    <div className="font-bold text-slate-900 mt-0.5 truncate" title={site.timezone || `Workspace default (${globalSettings.timezone || 'Asia/Kolkata'})`}>
-                      {site.timezone || globalSettings.timezone || 'Asia/Kolkata'}
+                    <div className="font-bold text-slate-900 mt-0.5 break-words" title={site.timezone || `Workspace default (${globalSettings.timezone || 'Asia/Kolkata'})`}>
+                      {(site.timezone || globalSettings.timezone || 'Asia/Kolkata').replace(/_/g, ' ').replace(/\//g, '/\u200b')}
                     </div>
                     {!site.timezone && <div className="text-[11px] text-slate-500">Workspace default</div>}
                   </div>
@@ -483,16 +492,15 @@ export const WebsitesView: React.FC<WebsitesViewProps> = ({
               </div>
 
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label htmlFor="website-timezone" className="block text-slate-700 font-bold">Project Timezone</label>
-                  <span className="text-[11px] text-blue-700 font-bold">Overrides Global System Timezone</span>
-                </div>
+                <label htmlFor="website-timezone" className="block text-slate-700 font-bold mb-1">Project Timezone</label>
                 <select
                   id="website-timezone"
                   value={timezone}
                   onChange={e => setTimezone(e.target.value)}
                   className="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-700 font-semibold focus:border-blue-500 focus:outline-none"
                 >
+                  <option value="">Workspace default ({globalSettings.timezone || 'Asia/Kolkata'})</option>
+                  {timezone && !ALL_TIMEZONES.some(t => t.value === timezone) && <option value={timezone}>{timezone}</option>}
                   {timezoneGroups.map(group => (
                     <optgroup key={group} label={group}>
                       {ALL_TIMEZONES.filter(t => t.group === group).map(t => (

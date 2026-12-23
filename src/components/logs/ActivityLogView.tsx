@@ -65,7 +65,7 @@ export const ActivityLogView: React.FC<Props> = ({ onOpenSettings }) => {
       if (user) p.set('user', user);
       if (action) p.set('action', action);
       if (q) p.set('q', q);
-      return 'logs/activity?' + p.toString();
+      return p.toString();
     },
     [days, user, action, q]
   );
@@ -75,7 +75,7 @@ export const ActivityLogView: React.FC<Props> = ({ onOpenSettings }) => {
     setLoading(true);
     setError('');
     try {
-      const res = await api<ActivityResponse>(query(0));
+      const res = await api<ActivityResponse>('logs/activity?' + query(0));
       if (id !== reqId.current) return;
       setData(res);
       setItems(res.items);
@@ -93,7 +93,7 @@ export const ActivityLogView: React.FC<Props> = ({ onOpenSettings }) => {
   const loadMore = async () => {
     setLoadingMore(true);
     try {
-      const res = await api<ActivityResponse>(query(items.length));
+      const res = await api<ActivityResponse>('logs/activity?' + query(items.length));
       setItems(prev => [...prev, ...res.items.filter(i => !prev.some(p => p.id === i.id))]);
       setData(res);
     } catch (e) {
@@ -105,7 +105,8 @@ export const ActivityLogView: React.FC<Props> = ({ onOpenSettings }) => {
   const download = async () => {
     setDownloading(true);
     try {
-      await downloadFromApi(`logs/activity/export?days=${days}`, `sitelift-activity-${today()}.txt`);
+      // the same filters as the list on screen
+      await downloadFromApi('logs/activity/export?' + query(0), `sitelift-activity-${today()}.txt`);
     } catch (e) {
       setError(errorMessage(e, 'Download failed.'));
     }
@@ -180,7 +181,7 @@ export const ActivityLogView: React.FC<Props> = ({ onOpenSettings }) => {
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
               <span>Refresh</span>
             </button>
-            <button type="button" onClick={download} disabled={downloading} className={`${btnPrimary} flex-1 sm:flex-none`}>
+            <button type="button" onClick={download} disabled={downloading} className={`${btnPrimary} flex-1 sm:flex-none`} title={filtered ? 'Downloads only the entries that match the filters' : 'Downloads every entry of this period'}>
               {downloading ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Download className="w-3.5 h-3.5" aria-hidden="true" />}
               <span>Download .txt</span>
             </button>

@@ -293,7 +293,7 @@ export const VolumeTab: React.FC<{ m: MarketCtx; onEditSeeds?: () => void }> = (
                 <tbody className="divide-y divide-slate-100">
                   {sorted.slice(0, limit).map(r => (
                     <tr key={r.keyword} className="hover:bg-slate-50/70">
-                      <td className="px-2.5 py-1.5 max-w-[320px]">
+                      <td className="px-2.5 py-1.5 min-w-[180px] max-w-[320px]">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-medium text-slate-900 break-words">{r.keyword}</span>
                           {r.from.map(f => (
@@ -312,7 +312,7 @@ export const VolumeTab: React.FC<{ m: MarketCtx; onEditSeeds?: () => void }> = (
                   {!rows.length && (
                     <tr>
                       <td colSpan={5} className="px-3 py-6 text-center text-slate-500">
-                        No keywords yet.
+                        No keywords yet. Start the demand run above to collect them.
                       </td>
                     </tr>
                   )}

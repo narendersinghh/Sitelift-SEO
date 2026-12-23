@@ -1,8 +1,9 @@
 import { storage, ProjectSummary, ProjectSummaryPeriod } from './storage';
-import { computeDecliningPages } from './decliningPagesEngine';
+import { canCompareDeclines, computeDecliningPages, loadThresholds, projectDeclineOptions } from './decliningPagesEngine';
 import { gaTotals, gscTotals } from './siteTotals';
-import { declineOptions, ResolvedPeriod } from './comparePeriod';
+import type { ResolvedPeriod } from './comparePeriod';
 import { fingerprint } from './fingerprint';
+import { sitemapApi } from './sitemapPages';
 
 /**
  * Overview numbers of projects that are not open. Only the open project's data is in the browser, so the
@@ -16,7 +17,7 @@ const MAX_PERIODS = 6;
 /** Key of a period's numbers: the dates and everything else that changes them for this project. */
 export function summaryKey(siteId: string, period: ResolvedPeriod): string {
   const site = storage.getWebsites().find(w => w.id === siteId);
-  const deps = JSON.stringify([storage.getGlobalSettings().seoChannels || null, storage.getCategoryRules(siteId), site || null, storage.getHiddenPagePaths(siteId).length]);
+  const deps = JSON.stringify([storage.getGlobalSettings().seoChannels || null, storage.getCategoryRules(siteId), site || null, storage.getHiddenPagePaths(siteId), loadThresholds(siteId), 2]);
   return [period.from, period.to, period.prevFrom, period.prevTo, fingerprint(deps).toString(36)].join('|');
 }
 
@@ -26,13 +27,13 @@ export function computePeriod(siteId: string, period: ResolvedPeriod): ProjectSu
   const gaPrev = gaTotals(siteId, period.prevFrom, period.prevTo);
   const sc = gscTotals(siteId, period.from, period.to);
   const scPrev = gscTotals(siteId, period.prevFrom, period.prevTo);
-  const d = computeDecliningPages(siteId, declineOptions(period)).summary;
+  const d = computeDecliningPages(siteId, projectDeclineOptions(siteId, period)).summary;
   return {
-    sessions: ga.sessions,
-    sessionsPrev: gaPrev.has ? gaPrev.sessions : null,
-    clicks: sc.clicks,
-    clicksPrev: scPrev.has ? scPrev.clicks : null,
-    declining: d ? d.totalDecliningPages : null,
+    sessions: ga.has ? ga.sessions : null,
+    sessionsPrev: gaPrev.complete ? gaPrev.sessions : null,
+    clicks: sc.has ? sc.clicks : null,
+    clicksPrev: scPrev.complete ? scPrev.clicks : null,
+    declining: d && canCompareDeclines(siteId, period) ? d.totalDecliningPages : null,
     loss: d ? d.totalTrafficLoss : null
   };
 }
@@ -82,6 +83,8 @@ export function refreshSummaries(siteIds: string[], period: ResolvedPeriod, onDo
       let ok = true;
       try {
         await storage.withSite(id, async () => {
+          // The sitemap decides which pages count (the stored copy, read once per project and session).
+          if (!sitemapApi.peek(id)) await sitemapApi.get(id).catch(() => { /* every URL counts */ });
           await new Promise(r => setTimeout(r, 0)); // let the screen paint between projects
           if (stop) return;
           recordSummary(id, period, computePeriod(id, period));

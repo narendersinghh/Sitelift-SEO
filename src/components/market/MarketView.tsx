@@ -121,7 +121,7 @@ export const MarketView: React.FC<{ website: Website }> = ({ website }) => {
                   { id: 'volume' as Tab, label: 'Search volume', icon: Search, count: m.demand?.keywords.length || undefined },
                   { id: 'trends' as Tab, label: 'Google Trends', icon: LineChart },
                   { id: 'ktopics' as Tab, label: 'Topics', icon: Layers },
-                  { id: 'ideas' as Tab, label: 'Questions & ideas', icon: Lightbulb, count: m.ideas.length || undefined },
+                  { id: 'ideas' as Tab, label: 'Ideas', title: 'Questions and keyword ideas', icon: Lightbulb, count: m.ideas.length || undefined },
                   { id: 'brief' as Tab, label: 'AI brief', icon: Bot },
                   { id: 'settings' as Tab, label: 'Settings', icon: Settings2 }
                 ]
@@ -129,13 +129,13 @@ export const MarketView: React.FC<{ website: Website }> = ({ website }) => {
             ...(hasData
               ? [
                   { id: 'overview' as Tab, label: 'Overview', icon: Activity },
-                  { id: 'demand' as Tab, label: 'Trends & seasonality', icon: TrendingUp },
+                  { id: 'demand' as Tab, label: 'Seasonality', title: 'Trends and seasonality', icon: TrendingUp },
                   { id: 'topics' as Tab, label: 'Topics', icon: Layers, count: a ? a.topics.filter(t => !t.isBrand && !t.isOther).length : undefined }
                 ]
               : []),
             { id: 'volume' as Tab, label: 'Search volume', icon: Search, count: m.demand?.keywords.length || undefined },
             { id: 'trends' as Tab, label: 'Google Trends', icon: LineChart },
-            { id: 'ideas' as Tab, label: 'Questions & ideas', icon: Lightbulb, count: m.ideas.length || undefined },
+            { id: 'ideas' as Tab, label: 'Ideas', title: 'Questions and keyword ideas', icon: Lightbulb, count: m.ideas.length || undefined },
             { id: 'brief' as Tab, label: 'AI brief', icon: Bot },
             { id: 'settings' as Tab, label: 'Settings', icon: Settings2 }
           ]}

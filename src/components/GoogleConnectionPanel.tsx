@@ -3,6 +3,7 @@ import { CheckCircle2, Copy, Check, ExternalLink, Upload, KeyRound, LogIn, Shiel
 import { OAuthHealthNote } from './ui/OAuthHealthNote';
 import { googleApi, GoogleStatus, GoogleApiError, GooglePropertiesResult, startGoogleOAuthPopup } from '../services/google';
 import { isFullAdmin } from '../services/permissions';
+import { dateText } from '../utils/dates';
 
 export const CopyButton: React.FC<{ value: string; label?: string; className?: string }> = ({ value, label = 'Copy', className = '' }) => {
   const [copied, setCopied] = useState(false);
@@ -316,7 +317,7 @@ export const GoogleConnectionPanel: React.FC<{ onChange?: () => void }> = ({ onC
                     <code className="text-xs sm:text-sm font-semibold text-slate-900 break-all bg-white border border-emerald-200 rounded-lg px-2.5 py-1.5">{sa.email}</code>
                     <CopyButton value={sa.email} label="Copy email" />
                   </div>
-                  <div className="text-[12px] text-slate-500">Project: {sa.projectId || 'n/a'} {sa.savedAt ? `· added ${new Date(sa.savedAt).toLocaleDateString()}` : ''}</div>
+                  <div className="text-[12px] text-slate-500">Project: {sa.projectId || 'n/a'} {sa.savedAt ? `· added ${dateText(sa.savedAt)}` : ''}</div>
                   {admin && (
                   <div className="flex gap-2 pt-1">
                     <button type="button" onClick={() => setReplacing(true)} className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-blue-700">

@@ -152,14 +152,14 @@ export const CurveChart: React.FC<{ curves: { id: string; label: string; color: 
         <div className="pointer-events-none absolute top-2 z-10 bg-white border border-slate-200 shadow-lg rounded-xl p-2.5 text-xs min-w-[160px]" style={{ left: Math.max(0, Math.min(x(hover) + 10, W - 170)) }}>
           <div className="font-bold text-slate-900 mb-1">Position {hover + 1}</div>
           {curves.map(c => (
-            <div key={c.id} className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ background: c.color }} /><span className="text-slate-700">{c.label}</span><span className="ml-auto pl-2 font-mono font-bold">{fmt(c.values[hover] * 100, 2)}%</span></div>
+            <div key={c.id} className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full shrink-0" style={{ background: c.color }} /><span className="text-slate-700">{c.label}</span><span className="ml-auto pl-2 font-mono font-bold">{fmt(c.values[hover] * 100, 2)}%</span></div>
           ))}
-          {points && <div className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ background: points.color }} /><span className="text-slate-700">{points.label}</span><span className="ml-auto pl-2 font-mono font-bold">{points.values[hover] === null ? 'n/a' : fmt((points.values[hover] as number) * 100, 2) + '%'}</span></div>}
+          {points && <div className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full shrink-0" style={{ background: points.color }} /><span className="text-slate-700">{points.label}</span><span className="ml-auto pl-2 font-mono font-bold">{points.values[hover] === null ? 'n/a' : fmt((points.values[hover] as number) * 100, 2) + '%'}</span></div>}
         </div>
       )}
       <ul className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-xs text-slate-700" aria-label="Legend">
         {curves.map(c => <li key={c.id} className="inline-flex items-center gap-1.5"><span className="w-3 rounded" style={{ background: c.color, height: 3 }} />{c.label}</li>)}
-        {points && <li className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: points.color }} />{points.label}</li>}
+        {points && <li className="inline-flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: points.color }} />{points.label}</li>}
       </ul>
     </div>
   );

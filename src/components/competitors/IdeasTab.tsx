@@ -120,7 +120,7 @@ export const IdeasTab: React.FC<TabProps> = (props: TabProps) => {
         {(loading || busy) && <div className="mt-3"><Spinner label={loading ? 'Loading...' : 'Asking Google Ads...'} /></div>}
         {err && <Notice tone="error" className="mt-3">{err}</Notice>}
         {ok && <Notice tone="ok" className="mt-3">{ok}</Notice>}
-        {!loading && !ideas && !busy && !err && <p className="text-xs text-slate-500 mt-3">No ideas stored for {domain} yet.</p>}
+        {!loading && !ideas && !busy && !err && <p className="text-xs text-slate-500 mt-3">No ideas stored for {domain} yet.{data.canRun ? ' Press Get keyword ideas to fetch them.' : ''}</p>}
         {ideas && ideas.rows.length > 0 && (
           <>
             <div className="flex flex-col sm:flex-row sm:items-center gap-2 mt-3">
@@ -140,15 +140,15 @@ export const IdeasTab: React.FC<TabProps> = (props: TabProps) => {
                     <SortTh k="volume" sort={sort} onSort={toggle} right title="Average monthly searches (Google Ads, rounded)">Searches / mo</SortTh>
                     <SortTh k="competitionIndex" sort={sort} onSort={toggle} right title="Advertiser competition (Google Ads)">Ads comp.</SortTh>
                     <SortTh k="highBid" sort={sort} onSort={toggle} right title="Top of page bid range, account currency">Bid range</SortTh>
-                    <SortTh k="compPos" sort={sort} onSort={toggle} right firstDir="asc" title={domain}><span className="inline-flex items-center gap-1 normal-case"><span className="w-2 h-2 rounded-full" style={{ background: color(domain) }} />Them</span></SortTh>
-                    <SortTh k="sitePos" sort={sort} onSort={toggle} right firstDir="asc" title={site}><span className="inline-flex items-center gap-1 normal-case"><span className="w-2 h-2 rounded-full" style={{ background: color(site) }} />{data.scope === 'external' ? 'Site' : 'You'}</span></SortTh>
+                    <SortTh k="compPos" sort={sort} onSort={toggle} right firstDir="asc" title={domain}><span className="inline-flex items-center gap-1 normal-case"><span className="w-2 h-2 rounded-full shrink-0" style={{ background: color(domain) }} />Them</span></SortTh>
+                    <SortTh k="sitePos" sort={sort} onSort={toggle} right firstDir="asc" title={site}><span className="inline-flex items-center gap-1 normal-case"><span className="w-2 h-2 rounded-full shrink-0" style={{ background: color(site) }} />{data.scope === 'external' ? 'Site' : 'You'}</span></SortTh>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {shown.map(r => (
                     <tr key={r.keyword} className={picked.has(r.keyword) ? 'bg-blue-50/50' : ''}>
                       <td className={tdc}><input type="checkbox" className="w-4 h-4 accent-[#101ec5]" aria-label={`Pick ${r.keyword}`} disabled={!data.canRun || r.inList} checked={r.inList || picked.has(r.keyword)} onChange={() => pick(r.keyword)} /></td>
-                      <td className={`${tdc} max-w-[280px]`}>
+                      <td className={`${tdc} min-w-[180px] max-w-[280px]`}>
                         <span className="inline-flex items-center gap-1.5 max-w-full">
                           <span className="font-semibold text-slate-900 truncate" title={r.keyword}>{r.keyword}</span>
                           {r.inList && <Pill tone="green">In list</Pill>}

@@ -149,6 +149,9 @@ export async function analyzeBusiness(input: { name: string; domain: string; web
 /** True when the profile has something worth using. */
 export const hasBusiness = (b?: BusinessProfile | null) => !!b && !!(b.summary || b.industry || b.offerings?.length || b.targetAudience?.length);
 
+/** True when no field of the profile holds any text (then it is not saved at all). */
+export const isEmptyBusiness = (b?: BusinessProfile | null) => !b || BUSINESS_FIELDS.every(f => { const v = (b as any)[f.key]; return Array.isArray(v) ? !v.length : !String(v || '').trim(); });
+
 /** Compact text block for AI prompts (reports, section rewrites, task planning). */
 export function businessContext(website?: Pick<Website, 'name' | 'domain' | 'business'> | null): string {
   const b = website?.business;

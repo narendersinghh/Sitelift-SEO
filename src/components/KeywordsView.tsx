@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useId } from 'react';
+import React, { useState, useEffect, useId, useMemo } from 'react';
 import { RankSourceBadge } from './ui/RankSourceBadge';
 import { keywordPageUrl, keywordPageLabel, rankingOtherPage, normalizeKeywordTarget } from '../utils/keywordUrl';
 import {
@@ -25,10 +25,13 @@ import {
 } from 'lucide-react';
 import { Website, Keyword, KeywordPriority, KeywordIntent, KeywordStatus } from '../types';
 import { storage } from '../services/storage';
-import { th, td } from './ui/metrics';
-import { checkKeywordRanks } from '../services/rankTracker';
+import { fmt, th, td } from './ui/metrics';
+import { dayLabel } from '../services/comparePeriod';
+import { today } from '../utils/dates';
+import { downloadCsvRows } from '../utils/csv';
+import { checkKeywordRanks, rankDroppedOut, rankMove } from '../services/rankTracker';
 import { KeywordResearchModal } from './KeywordResearchModal';
-import { ALL_COUNTRIES, ALL_TIMEZONES } from '../data/geoConstants';
+import { ALL_COUNTRIES } from '../data/geoConstants';
 import { Modal } from './ui/Modal';
 import { CapsuleTabs } from './ui/CapsuleTabs';
 import { can } from '../services/permissions';
@@ -89,6 +92,15 @@ const parseCsv = (text: string): string[][] => {
   return rows.filter(r => r.some(c => c !== ''));
 };
 
+const PAGE_SIZE = 50;
+const FILTER_SELECT = 'w-full min-w-0 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-700 font-medium focus:border-blue-500 focus:outline-none';
+const MOVE_LABEL = { improved: 'Improved', declined: 'Declined', stable: 'Stable', new: 'First rank', unranked: '' };
+type SortKey = 'keyword' | 'rank' | 'change' | 'checked' | 'volume';
+/** Positions gained (+) or lost (-); leaving the results counts as falling below 100. null = nothing to compare. */
+const rankDelta = (k: Keyword) => (!k.previousRank ? null : k.currentRank ? k.previousRank - k.currentRank : rankDroppedOut(k) ? Math.min(-1, k.previousRank - 101) : null);
+const sortValue = (k: Keyword, key: SortKey): string | number | null =>
+  key === 'keyword' ? k.keyword.toLowerCase() : key === 'rank' ? k.currentRank || null : key === 'change' ? rankDelta(k) : key === 'volume' ? k.volume?.value ?? null : k.lastTrackedAt || null;
+
 const HEADER_FIRST_CELLS = new Set(['keyword', 'keywords', 'query']);
 
 interface KeywordsViewProps {
@@ -109,14 +121,17 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
 
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
-  const [intentFilter, setIntentFilter] = useState('all');
-  const [statusFilter, setStatusFilter] = useState('active');
+  const [statusFilter] = useState('active');
   const [brandFilter, setBrandFilter] = useState('all');
   const [deviceFilter, setDeviceFilter] = useState('all');
   const [countryFilter, setCountryFilter] = useState('all');
-  const [rankTrendFilter, setRankTrendFilter] = useState<'all' | 'improved' | 'declined' | 'stable'>('all');
+  const [rankTrendFilter, setRankTrendFilter] = useState<'all' | 'improved' | 'declined' | 'stable' | 'new'>('all');
+  const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' } | null>(null);
+  const [currentPage, setCurrentPage] = useState(1);
 
   const [showAddModal, setShowAddModal] = useState(false);
+  /** The tracked keyword being changed in the form (null = adding a new one). */
+  const [editing, setEditing] = useState<Keyword | null>(null);
   const [showCsvModal, setShowCsvModal] = useState(false);
   const [showGscImportModal, setShowGscImportModal] = useState(false);
   const [isTracking, setIsTracking] = useState(false);
@@ -146,9 +161,8 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
   const csvTitleId = useId();
   const gscTitleId = useId();
 
-  // GSC Metrics for Import
-  const gscMetrics = storage.getGscMetrics(website.id);
-  const topGscQueries = Array.from(new Set(gscMetrics.map(g => g.query))).slice(0, 15);
+  /** Search Console queries offered for tracking, most impressions first. */
+  const [gscIdeas, setGscIdeas] = useState<{ query: string; impressions: number }[]>([]);
 
   const refreshList = () => {
     setKeywords(storage.getKeywords(website.id));
@@ -234,54 +248,113 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
   const existingKeys = () => new Set(storage.getKeywords(website.id).map(k => keywordKey(website.id, k.keyword, k.country, k.device)));
 
   const handleBulkDeleteKeywords = () => {
-    const ids: string[] = Array.from(selectedKeywordIds);
+    const ids = selectedShown.map(k => k.id);
     if (ids.length === 0) return;
-    if (!window.confirm(`Are you sure you want to remove ${ids.length} selected keyword${ids.length === 1 ? '' : 's'} from tracking?`)) return;
+    if (!window.confirm(`Remove ${ids.length} selected keyword${ids.length === 1 ? '' : 's'} from tracking? The rank history is deleted too.`)) return;
     storage.bulkDeleteKeywords(website.id, ids);
     setSelectedKeywordIds(new Set());
     refreshList();
-    setKeywordActionToast(`Removed ${ids.length} keywords from tracking`);
+    setKeywordActionToast(`Removed ${ids.length} keyword${ids.length === 1 ? '' : 's'} from tracking`);
     setTimeout(() => setKeywordActionToast(null), 3000);
   };
 
-  // Filtered List
-  const filteredKeywords = keywords.filter(kw => {
-    if (statusFilter !== 'all' && kw.status !== statusFilter) return false;
-    if (categoryFilter !== 'all' && kw.category !== categoryFilter) return false;
-    if (intentFilter !== 'all' && kw.intent !== intentFilter) return false;
-    if (deviceFilter !== 'all' && (kw.device || 'mobile') !== deviceFilter) return false;
-    if (countryFilter !== 'all' && (kw.country || 'IN') !== countryFilter) return false;
-    if (brandFilter === 'branded' && !kw.isBranded) return false;
-    if (brandFilter === 'non_branded' && kw.isBranded) return false;
-    
-    // Rank Movement / Trend Filter
-    if (rankTrendFilter === 'improved') {
-      if (!kw.currentRank || !kw.previousRank || kw.currentRank >= kw.previousRank) return false;
-    } else if (rankTrendFilter === 'declined') {
-      if (!kw.currentRank || !kw.previousRank || kw.currentRank <= kw.previousRank) return false;
-    } else if (rankTrendFilter === 'stable') {
-      // Stable means rank is tracked and hasn't changed or has 0 delta
-      if (!kw.currentRank) return false;
-      if (kw.previousRank != null && kw.currentRank !== kw.previousRank) return false;
+  // Filtered and sorted list
+  const filteredKeywords = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = keywords.filter(kw => {
+      if (statusFilter !== 'all' && kw.status !== statusFilter) return false;
+      if (categoryFilter !== 'all' && (kw.category || '') !== categoryFilter) return false;
+      if (deviceFilter !== 'all' && (kw.device || 'mobile') !== deviceFilter) return false;
+      if (countryFilter !== 'all' && (kw.country || 'IN').toUpperCase() !== countryFilter) return false;
+      if (brandFilter === 'branded' && !kw.isBranded) return false;
+      if (brandFilter === 'non_branded' && kw.isBranded) return false;
+      if (rankTrendFilter !== 'all' && rankMove(kw) !== rankTrendFilter) return false;
+      return !q || kw.keyword.toLowerCase().includes(q);
+    });
+    if (!sort) return list;
+    const dir = sort.dir === 'asc' ? 1 : -1;
+    // Keywords without a value stay at the end in both directions.
+    return list.sort((a, b) => {
+      const x = sortValue(a, sort.key), y = sortValue(b, sort.key);
+      if (x === null || y === null) return (x === null ? 1 : 0) - (y === null ? 1 : 0);
+      return (typeof x === 'string' ? x.localeCompare(y as string) : x - (y as number)) * dir;
+    });
+  }, [keywords, searchQuery, statusFilter, categoryFilter, deviceFilter, countryFilter, brandFilter, rankTrendFilter, sort]);
+  useEffect(() => setCurrentPage(1), [searchQuery, categoryFilter, deviceFilter, countryFilter, brandFilter, rankTrendFilter, sort]);
+  const totalPages = Math.ceil(filteredKeywords.length / PAGE_SIZE) || 1;
+  const page = Math.min(currentPage, totalPages);
+  const pageKeywords = filteredKeywords.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  /** Bulk actions only touch keywords in the current results, never ones a filter hides. */
+  const selectedShown = selectedKeywordIds.size ? filteredKeywords.filter(k => selectedKeywordIds.has(k.id)) : [];
+  const pickSort = (key: SortKey) => setSort(s => (s?.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'keyword' || key === 'rank' ? 'asc' : 'desc' }));
+
+  const exportCsv = () =>
+    downloadCsvRows(
+      `keywords-${website.domain}-${today()}.csv`,
+      ['Keyword', 'Rank', 'Previous rank', 'Best rank', 'Movement', 'Rank source', 'Ranking page', 'Target page', 'Category', 'Priority', 'Intent', 'Brand', 'Country', 'Device', 'Monthly searches', 'Last checked'],
+      filteredKeywords.map(k => [k.keyword, k.currentRank, k.previousRank, k.bestRank, MOVE_LABEL[rankMove(k)], !k.lastTrackedAt ? '' : k.rankSource === 'live' ? 'Live check' : 'Search Console estimate', k.rankedUrl, k.targetUrl, k.category, k.priority, k.intent, k.isBranded ? 'yes' : 'no', k.country, k.device, k.volume?.value ?? null, k.lastTrackedAt?.slice(0, 10)])
+    );
+
+  // Metrics, and the values in use for the filters and the form
+  const { activeKeywords, top3, top10, moves, categories, countries } = useMemo(() => {
+    const active = keywords.filter(k => k.status === 'active');
+    const m = { improved: 0, declined: 0, stable: 0, new: 0, unranked: 0 };
+    let a = 0, b = 0;
+    for (const k of active) {
+      m[rankMove(k)]++;
+      if (k.currentRank && k.currentRank <= 3) a++;
+      if (k.currentRank && k.currentRank <= 10) b++;
     }
+    const names = (v: string[]) => Array.from(new Set(v.filter(Boolean))).sort((x, y) => x.localeCompare(y));
+    return { activeKeywords: active, top3: a, top10: b, moves: m, categories: names(keywords.map(k => k.category)), countries: names(keywords.map(k => (k.country || 'IN').toUpperCase())) };
+  }, [keywords]);
+  const formCategories = Array.from(new Set(['Commercial', 'Informational', 'Comparison', 'Brand', ...categories]));
 
-    if (searchQuery && !kw.keyword.toLowerCase().includes(searchQuery.toLowerCase())) return false;
-    return true;
-  });
+  /** The market most keywords are tracked in, else the project's country. */
+  const market = useMemo(() => {
+    const n = new Map<string, number>();
+    for (const k of keywords) { const key = `${(k.country || 'IN').toUpperCase()}|${k.device || 'mobile'}`; n.set(key, (n.get(key) || 0) + 1); }
+    const [country, device] = (Array.from(n).sort((a, b) => b[1] - a[1])[0]?.[0] || `${(website.defaultCountry || 'IN').toUpperCase()}|${website.defaultDevice || 'mobile'}`).split('|');
+    return { country, device: device as 'desktop' | 'mobile' };
+  }, [keywords]);
 
-  // Calculate Metrics
-  const activeKeywords = keywords.filter(k => k.status === 'active');
-  const top3 = activeKeywords.filter(k => k.currentRank && k.currentRank <= 3).length;
-  const top10 = activeKeywords.filter(k => k.currentRank && k.currentRank <= 10).length;
-  const rankGains = activeKeywords.filter(k => k.currentRank && k.previousRank && k.currentRank < k.previousRank).length;
-  const rankDrops = activeKeywords.filter(k => k.currentRank && k.previousRank && k.currentRank > k.previousRank).length;
-  const rankStable = activeKeywords.filter(k => k.currentRank && (k.previousRank == null || k.currentRank === k.previousRank)).length;
+  const openGscImport = () => {
+    // Read when the dialog opens: the query rows of a project can be a very long list.
+    const seen = existingKeys();
+    const sum = new Map<string, { query: string; impressions: number }>();
+    for (const g of storage.getGscMetrics(website.id)) {
+      const k = normKeyword(g.query);
+      const x = sum.get(k);
+      if (x) x.impressions += g.impressions || 0;
+      else sum.set(k, { query: g.query, impressions: g.impressions || 0 });
+    }
+    setGscIdeas(Array.from(sum.values()).filter(x => x.impressions > 0 && !seen.has(keywordKey(website.id, x.query, market.country, market.device))).sort((a, b) => b.impressions - a.impressions).slice(0, 30));
+    setShowGscImportModal(true);
+  };
+
+  /** Open the form for a new keyword, or to change a tracked one. */
+  const openForm = (kw: Keyword | null) => {
+    setEditing(kw);
+    setNewKeyword(kw?.keyword || '');
+    setNewTargetUrl(kw?.targetUrl || '');
+    setNewPriority(kw?.priority || 'medium');
+    setNewCategory(kw?.category || 'Commercial');
+    setNewIntent(kw?.intent || 'commercial');
+    setNewTags((kw?.tags || []).join(', '));
+    setNewCountry((kw?.country || market.country).toUpperCase());
+    setNewDevice(kw?.device || market.device);
+    setAddError('');
+    setShowAddModal(true);
+  };
+  const marketChanged = !!editing && keywordKey(website.id, '', editing.country, editing.device) !== keywordKey(website.id, '', newCountry, newDevice);
 
   // Single Add Handler
   const handleAddKeyword = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newKeyword.trim()) return;
-    if (existingKeys().has(keywordKey(website.id, newKeyword, newCountry, newDevice))) {
+    const ownKey = editing ? keywordKey(website.id, editing.keyword, editing.country, editing.device) : '';
+    const key = keywordKey(website.id, newKeyword, newCountry, newDevice);
+    if (key !== ownKey && existingKeys().has(key)) {
       setAddError(`"${newKeyword.trim()}" is already tracked for ${newCountry} · ${newDevice}.`);
       return;
     }
@@ -294,6 +367,26 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
 
     const isBranded = (website.brandTerms || []).some(b => newKeyword.toLowerCase().includes(b.toLowerCase()));
 
+    const tags = newTags.split(',').map(t => t.trim()).filter(Boolean);
+    if (editing) {
+      const now = storage.getKeywords(website.id).find(k => k.id === editing.id);
+      if (!now) {
+        setAddError('This keyword was deleted in the meantime.');
+        return;
+      }
+      const next: Keyword = { ...now, targetUrl: target.url, priority: newPriority, category: newCategory, intent: newIntent, tags, country: newCountry, device: newDevice };
+      if (marketChanged) {
+        // Ranks and volume belong to the old market, so the keyword starts again with an empty history.
+        storage.deleteKeyword(now.id);
+        Object.assign(next, { id: `kw-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`, currentRank: null, previousRank: null, bestRank: null, rankedUrl: undefined, rankSource: undefined, rankScope: undefined, serpFeatures: undefined, volume: undefined, lastTrackedAt: null, createdAt: new Date().toISOString() });
+      }
+      storage.saveKeyword(next);
+      setShowAddModal(false);
+      refreshList();
+      showToast(`Saved "${next.keyword}".`);
+      return;
+    }
+
     const kw: Keyword = {
       id: `kw-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
       websiteId: website.id,
@@ -302,7 +395,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       priority: newPriority,
       category: newCategory,
       intent: newIntent,
-      tags: newTags ? newTags.split(',').map(t => t.trim()) : [],
+      tags,
       country: newCountry,
       language: 'en',
       device: newDevice,
@@ -316,8 +409,6 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
     };
 
     storage.saveKeyword(kw);
-    setNewKeyword('');
-    setNewTargetUrl('');
     setShowAddModal(false);
     refreshList();
   };
@@ -333,6 +424,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
     const device = csvDefaultDevice || 'mobile';
     let added = 0;
     let skipped = 0;
+    let otherSite = 0;
 
     rows.forEach((parts, idx) => {
       const kwText = (parts[0] || '').replace(/\s+/g, ' ').trim();
@@ -344,7 +436,9 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       }
       seen.add(key);
 
-      const targetUrl = normalizeKeywordTarget(parts[1] || '', website.domain).url;
+      const target = normalizeKeywordTarget(parts[1] || '', website.domain);
+      if (target.error) otherSite++;
+      const targetUrl = target.url;
       const cat = parts[2] || 'Commercial';
       const isBranded = (website.brandTerms || []).some(b => kwText.toLowerCase().includes(b.toLowerCase()));
 
@@ -381,13 +475,13 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
     setCsvText('');
     setShowCsvModal(false);
     refreshList();
-    showToast(`Imported ${added} keyword${added === 1 ? '' : 's'}${skipped ? `, skipped ${skipped} duplicate${skipped === 1 ? '' : 's'}` : ''}.`);
+    showToast(`Imported ${added} keyword${added === 1 ? '' : 's'}${skipped ? `, skipped ${skipped} duplicate${skipped === 1 ? '' : 's'}` : ''}.${otherSite ? ` ${otherSite} target page${otherSite === 1 ? ' is' : 's are'} not on ${website.domain} and ${otherSite === 1 ? 'was' : 'were'} left empty.` : ''}`);
   };
 
   // Quick import from GSC query
   const handleImportGscQuery = (query: string) => {
-    if (existingKeys().has(keywordKey(website.id, query, 'IN', 'mobile'))) {
-      showToast(`"${query}" is already tracked (IN · mobile); skipped.`);
+    if (existingKeys().has(keywordKey(website.id, query, market.country, market.device))) {
+      showToast(`"${query}" is already tracked (${market.country} · ${market.device}); skipped.`);
       return;
     }
     const isBranded = (website.brandTerms || []).some(b => query.toLowerCase().includes(b.toLowerCase()));
@@ -400,9 +494,9 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       category: isBranded ? 'Brand' : 'Commercial',
       intent: isBranded ? 'navigational' : 'commercial',
       tags: ['gsc-import'],
-      country: 'IN', // Default India
+      country: market.country,
       language: 'en',
-      device: 'mobile', // Default Mobile
+      device: market.device,
       status: 'active',
       isBranded,
       currentRank: null,
@@ -463,6 +557,14 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
     return found ? `${found.name} (${found.code})` : code;
   };
 
+  const sortTh = (key: SortKey, label: string, cls = '', title?: string) => (
+    <th className={`${th} ${cls}`} title={title} aria-sort={sort?.key === key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+      <button type="button" onClick={() => pickSort(key)} className="inline-flex items-center gap-1 uppercase font-bold hover:text-slate-900">
+        {label}<span aria-hidden="true" className={sort?.key === key ? 'text-[#101ec5]' : 'text-slate-300'}>{sort?.key === key ? (sort.dir === 'asc' ? '▲' : '▼') : '↕'}</span>
+      </button>
+    </th>
+  );
+
   return (
     <div className="space-y-6">
       
@@ -502,7 +604,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
           {canEdit && (
           <>
           <button
-            onClick={() => setShowGscImportModal(true)}
+            onClick={openGscImport}
             className="flex items-center gap-1.5 px-4 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-xl text-xs font-bold shadow-xs transition-all"
           >
             <Sparkles className="w-3.5 h-3.5 text-amber-600" />
@@ -512,6 +614,8 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
           <button
             onClick={() => {
               setCsvError('');
+              setCsvDefaultCountry(market.country);
+              setCsvDefaultDevice(market.device);
               setShowCsvModal(true);
             }}
             className="flex items-center gap-1.5 px-4 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-xl text-xs font-bold shadow-xs transition-all"
@@ -533,13 +637,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
           )}
 
           <button
-            onClick={() => {
-              setNewKeyword('');
-              setNewCountry('IN');
-              setNewDevice('mobile');
-              setAddError('');
-              setShowAddModal(true);
-            }}
+            onClick={() => openForm(null)}
             className="flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-xl text-xs font-bold text-white shadow-xs transition-all"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -577,11 +675,11 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
         </div>
 
         <div className="p-4 bg-purple-50/60 border border-purple-200 rounded-2xl shadow-xs">
-          <div className="text-xs text-purple-800 font-bold uppercase tracking-wider">Top 3 & Top 10</div>
+          <div className="text-xs text-purple-800 font-bold uppercase tracking-wider">Top Rankings</div>
           <div className="text-2xl font-extrabold text-purple-950 mt-1">
-            {top3} <span className="text-xs text-purple-600 font-medium">/ {top10}</span>
+            {top3} <span className="text-xs font-bold">in top 3</span>
           </div>
-          <div className="text-xs text-purple-700/80 mt-0.5 font-medium">Top SERP tiers</div>
+          <div className="text-xs text-purple-700/80 mt-0.5 font-medium">{top10} in top 10</div>
         </div>
 
         <div
@@ -596,8 +694,8 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
             <span className="whitespace-nowrap">Improved (↑)</span>
             <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded bg-emerald-200 text-emerald-900 font-bold">Gains</span>
           </div>
-          <div className="text-2xl font-extrabold text-emerald-900 mt-1">{rankGains ? `+${rankGains}` : '0'}</div>
-          <div className="text-xs text-emerald-700 mt-0.5 font-semibold">Gained higher rank</div>
+          <div className="text-2xl font-extrabold text-emerald-900 mt-1">{moves.improved}</div>
+          <div className="text-xs text-emerald-700 mt-0.5 font-semibold">Ranking higher than before</div>
         </div>
 
         <div
@@ -612,13 +710,13 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
             <span className="whitespace-nowrap">Declined (↓)</span>
             <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded bg-rose-200 text-rose-900 font-bold">Drops</span>
           </div>
-          <div className="text-2xl font-extrabold text-rose-900 mt-1">{rankDrops ? `−${rankDrops}` : '0'}</div>
-          <div className="text-xs text-rose-700 mt-0.5 font-semibold">Dropped in SERP</div>
+          <div className="text-2xl font-extrabold text-rose-900 mt-1">{moves.declined}</div>
+          <div className="text-xs text-rose-700 mt-0.5 font-semibold">Fell, or no longer ranking</div>
         </div>
 
         <div
           onClick={() => setRankTrendFilter(rankTrendFilter === 'stable' ? 'all' : 'stable')}
-          className={`p-4 rounded-2xl border transition-all cursor-pointer shadow-xs ${
+          className={`col-span-2 sm:col-span-1 p-4 rounded-2xl border transition-all cursor-pointer shadow-xs ${
             rankTrendFilter === 'stable'
               ? 'bg-cyan-100/80 border-cyan-500 ring-2 ring-cyan-400'
               : 'bg-cyan-50/60 border-cyan-200 hover:bg-cyan-100/50'
@@ -628,7 +726,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
             <span className="whitespace-nowrap">Stable (=)</span>
             <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] px-2 py-0.5 rounded bg-cyan-200 text-cyan-900 font-bold">Neutral</span>
           </div>
-          <div className="text-2xl font-extrabold text-cyan-950 mt-1">{rankStable}</div>
+          <div className="text-2xl font-extrabold text-cyan-950 mt-1">{moves.stable}</div>
           <div className="text-xs text-cyan-700 mt-0.5 font-semibold">Position unchanged</div>
         </div>
       </div>
@@ -644,9 +742,10 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
               onChange={setRankTrendFilter}
               tabs={[
                 { id: 'all', label: 'All Keywords', count: activeKeywords.length },
-                { id: 'improved', label: 'Improved', dotClassName: 'bg-emerald-500', count: rankGains },
-                { id: 'declined', label: 'Declined', dotClassName: 'bg-rose-500', count: rankDrops },
-                { id: 'stable', label: 'Stable', dotClassName: 'bg-cyan-500', count: rankStable }
+                { id: 'improved', label: 'Improved', dotClassName: 'bg-emerald-500', count: moves.improved },
+                { id: 'declined', label: 'Declined', dotClassName: 'bg-rose-500', count: moves.declined },
+                { id: 'stable', label: 'Stable', dotClassName: 'bg-cyan-500', count: moves.stable },
+                { id: 'new', label: 'First rank', dotClassName: 'bg-[#101ec5]', count: moves.new, title: 'Ranked for the first time, so there is no earlier position to compare' }
               ]}
             />
           </div>
@@ -656,89 +755,36 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3">
-          
-          <div className="relative md:col-span-2">
+        <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-6 gap-3">
+          <div className="relative col-span-2 lg:col-span-4 xl:col-span-2">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
             <input
               type="text"
               placeholder="Search tracked keywords..."
+              aria-label="Search tracked keywords"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:bg-white"
             />
           </div>
-
-          <div>
-            <select
-              value={rankTrendFilter}
-              onChange={e => setRankTrendFilter(e.target.value as any)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 focus:border-blue-500 focus:outline-none"
-            >
-              <option value="all">All Movements</option>
-              <option value="improved">Improved (↑ Gains)</option>
-              <option value="declined">Declined (↓ Drops)</option>
-              <option value="stable">Stable (= No Change)</option>
-            </select>
-          </div>
-
-          <div>
-            <select
-              value={deviceFilter}
-              onChange={e => setDeviceFilter(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-700 font-medium"
-            >
-              <option value="all">All Devices</option>
-              <option value="mobile">Mobile</option>
-              <option value="desktop">Desktop</option>
-            </select>
-          </div>
-
-          <div>
-            <select
-              value={countryFilter}
-              onChange={e => setCountryFilter(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-700 font-medium"
-            >
-              <option value="all">All Countries</option>
-              <option value="IN">India (IN)</option>
-              <option value="US">United States (US)</option>
-              <option value="GB">United Kingdom (GB)</option>
-              <option value="CA">Canada (CA)</option>
-              <option value="AU">Australia (AU)</option>
-              <option value="DE">Germany (DE)</option>
-              <option value="FR">France (FR)</option>
-              <option value="SG">Singapore (SG)</option>
-              <option value="AE">UAE (AE)</option>
-            </select>
-          </div>
-
-          <div>
-            <select
-              value={categoryFilter}
-              onChange={e => setCategoryFilter(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-700 font-medium"
-            >
-              <option value="all">All Categories</option>
-              <option value="Commercial">Commercial</option>
-              <option value="Informational">Informational</option>
-              <option value="Comparison">Comparison</option>
-              <option value="Brand">Brand</option>
-            </select>
-          </div>
-
-          <div>
-            <select
-              value={brandFilter}
-              onChange={e => setBrandFilter(e.target.value)}
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-700 font-medium"
-            >
-              <option value="all">All Intent</option>
-              <option value="non_branded">Non-Brand</option>
-              <option value="branded">Brand Phrases</option>
-            </select>
-          </div>
-
+          <select value={deviceFilter} onChange={e => setDeviceFilter(e.target.value)} aria-label="Device" className={FILTER_SELECT}>
+            <option value="all">All Devices</option>
+            <option value="mobile">Mobile</option>
+            <option value="desktop">Desktop</option>
+          </select>
+          <select value={countryFilter} onChange={e => setCountryFilter(e.target.value)} aria-label="Country" className={FILTER_SELECT}>
+            <option value="all">All Countries</option>
+            {countries.map(c => <option key={c} value={c}>{getCountryName(c)}</option>)}
+          </select>
+          <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} aria-label="Category" className={FILTER_SELECT}>
+            <option value="all">All Categories</option>
+            {categories.map(c => <option key={c} value={c}>{c}</option>)}
+          </select>
+          <select value={brandFilter} onChange={e => setBrandFilter(e.target.value)} aria-label="Brand or non-brand" className={FILTER_SELECT}>
+            <option value="all">Brand & Other</option>
+            <option value="non_branded">Non-Brand</option>
+            <option value="branded">Brand Phrases</option>
+          </select>
         </div>
       </div>
 
@@ -751,13 +797,16 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       )}
 
       {/* Bulk Action Toolbar */}
-      {canEdit && selectedKeywordIds.size > 0 && (
-        <div className="flex items-center justify-between p-3.5 bg-blue-50 border border-blue-200 rounded-2xl shadow-xs text-xs">
+      {canEdit && selectedShown.length > 0 && (
+        <div className="flex flex-wrap gap-2 items-center justify-between p-3.5 bg-blue-50 border border-blue-200 rounded-2xl shadow-xs text-xs">
           <div className="flex items-center gap-2 text-blue-900 font-bold">
             <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded-md bg-blue-600 text-white font-mono text-[12px]">
-              {selectedKeywordIds.size}
+              {selectedShown.length}
             </span>
-            <span>keyword{selectedKeywordIds.size > 1 ? 's' : ''} selected</span>
+            <span>keyword{selectedShown.length > 1 ? 's' : ''} selected</span>
+            {selectedShown.length < filteredKeywords.length && pageKeywords.every(k => selectedKeywordIds.has(k.id)) && (
+              <button type="button" onClick={() => setSelectedKeywordIds(new Set(filteredKeywords.map(k => k.id)))} className="whitespace-nowrap underline font-semibold">Select all {filteredKeywords.length} results</button>
+            )}
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -771,7 +820,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
               className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold flex items-center gap-1.5 shadow-xs transition-all"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              <span>Delete Selected ({selectedKeywordIds.size})</span>
+              <span className="whitespace-nowrap">Delete Selected ({selectedShown.length})</span>
             </button>
           </div>
         </div>
@@ -780,16 +829,36 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
       {/* Keywords Table */}
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
         {filteredKeywords.length === 0 ? (
-          <div className="p-12 text-center text-slate-400">
+          <div className="px-4 py-12 text-center text-slate-400">
             <KeyRound className="w-10 h-10 mx-auto text-slate-300 mb-3" />
-            <div className="text-sm font-semibold text-slate-800">No Keywords Match Filters</div>
-            {canEdit && (
+            <div className="text-sm font-semibold text-slate-800">{keywords.length ? 'No keyword matches these filters' : 'No keywords tracked yet'}</div>
+            {canEdit && !keywords.length && (
             <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
               Add keywords manually, import from GSC queries, or upload a CSV file to monitor mobile/desktop SERP ranks.
             </p>
             )}
           </div>
         ) : (
+          <>
+          <div className="px-4 py-2.5 border-b border-slate-100 text-[12px] text-slate-500 flex items-center justify-between gap-2 flex-wrap">
+            <span className="font-mono">{fmt(filteredKeywords.length)} keyword{filteredKeywords.length === 1 ? '' : 's'}</span>
+            <span className="flex items-center gap-2">
+              <select aria-label="Sort by" value={sort ? `${sort.key}:${sort.dir}` : ''} onChange={e => { const [key, dir] = e.target.value.split(':'); setSort(key ? { key: key as SortKey, dir: dir as 'asc' | 'desc' } : null); }} className="sm:hidden px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs font-semibold text-slate-700">
+                <option value="">Sort: as added</option>
+                <option value="rank:asc">Best rank first</option>
+                <option value="rank:desc">Worst rank first</option>
+                <option value="change:desc">Biggest gain first</option>
+                <option value="change:asc">Biggest drop first</option>
+                <option value="keyword:asc">Keyword A to Z</option>
+                <option value="keyword:desc">Keyword Z to A</option>
+                <option value="checked:desc">Last checked first</option>
+                <option value="checked:asc">Oldest check first</option>
+                {showVolume && <option value="volume:desc">Most searches first</option>}
+                {showVolume && <option value="volume:asc">Fewest searches first</option>}
+              </select>
+              <button type="button" onClick={exportCsv} title="Download the keywords listed below as a CSV file" className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 px-2.5 py-1 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700"><Download className="w-3.5 h-3.5" />CSV</button>
+            </span>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200">
@@ -798,39 +867,38 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                   <th className="w-10 py-2.5 px-3 text-center">
                     <input
                       type="checkbox"
-                      checked={filteredKeywords.length > 0 && filteredKeywords.every(kw => selectedKeywordIds.has(kw.id))}
+                      checked={pageKeywords.length > 0 && pageKeywords.every(kw => selectedKeywordIds.has(kw.id))}
                       onChange={() => {
-                        if (filteredKeywords.every(kw => selectedKeywordIds.has(kw.id))) {
-                          setSelectedKeywordIds(prev => {
-                            const next = new Set(prev);
-                            filteredKeywords.forEach(kw => next.delete(kw.id));
-                            return next;
-                          });
-                        } else {
-                          setSelectedKeywordIds(prev => {
-                            const next = new Set(prev);
-                            filteredKeywords.forEach(kw => next.add(kw.id));
-                            return next;
-                          });
-                        }
+                        const all = pageKeywords.every(kw => selectedKeywordIds.has(kw.id));
+                        setSelectedKeywordIds(prev => {
+                          const next = new Set(prev);
+                          pageKeywords.forEach(kw => (all ? next.delete(kw.id) : next.add(kw.id)));
+                          return next;
+                        });
                       }}
                       className="w-3.5 h-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                      aria-label="Select all listed keywords"
+                      aria-label="Select all keywords on this page of results"
                     />
                   </th>
                   )}
-                  <th className={th}>Keyword</th>
-                  <th className={th + ' text-right'} title="Current Google position, change since the last check and best position">Rank</th>
-                  {showVolume && <th className={th + ' text-right hidden sm:table-cell'} title={integ?.volumeLabel || 'Monthly searches'}>Volume</th>}
+                  {sortTh('keyword', 'Keyword')}
+                  {sortTh('rank', 'Rank', 'text-right', 'Current Google position and best position')}
+                  {sortTh('change', 'Change', 'text-right hidden sm:table-cell', 'Positions gained or lost since the check before')}
+                  {showVolume && sortTh('volume', 'Volume', 'text-right hidden sm:table-cell', integ?.volumeLabel || 'Monthly searches')}
                   <th className={th + ' hidden md:table-cell'}>Market</th>
-                  <th className={th + ' w-20'}><span className="sr-only">Actions</span></th>
+                  {sortTh('checked', 'Last checked', 'text-right hidden lg:table-cell')}
+                  <th className={th + ' sm:w-28'}><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
-                {filteredKeywords.map(kw => {
-                  const rankChange = kw.previousRank && kw.currentRank ? kw.previousRank - kw.currentRank : 0;
-                  const isGain = rankChange > 0;
-                  const isLoss = rankChange < 0;
+                {pageKeywords.map(kw => {
+                  const move = rankMove(kw);
+                  const delta = kw.previousRank && kw.currentRank ? Math.abs(kw.previousRank - kw.currentRank) : 0;
+                  const change =
+                    move === 'improved' ? <span className="font-semibold text-emerald-700">▲{delta}</span>
+                    : move === 'declined' ? <span className="font-semibold text-rose-700">{kw.currentRank ? `▼${delta}` : `▼ was #${kw.previousRank}`}</span>
+                    : move === 'new' ? <span className="font-semibold text-[#101ec5]">new</span>
+                    : null;
 
                   return (
                     <tr key={kw.id} onClick={() => setSelectedKeywordForResearch(kw)} className={`hover:bg-blue-50/40 transition-colors cursor-pointer ${selectedKeywordIds.has(kw.id) ? 'bg-blue-50/60' : ''}`}>
@@ -846,17 +914,15 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                       </td>
                       )}
                       <td className={td + ' max-w-0 w-full'}>
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="font-semibold text-slate-900 truncate" title={kw.keyword}>{kw.keyword}</span>
-                          {kw.isBranded && <span className="shrink-0 text-[10px] px-1.5 rounded bg-purple-100 text-purple-800 border border-purple-200 font-bold">Brand</span>}
+                        <div className="font-semibold text-slate-900 break-words sm:truncate" title={kw.keyword}>{kw.keyword}</div>
+                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 mt-0.5 min-w-0 text-[11px] text-slate-500">
+                          {kw.isBranded && <span className="whitespace-nowrap shrink-0 px-1.5 rounded bg-purple-100 text-purple-800 border border-purple-200 font-bold">Brand</span>}
                           {(kw.priority === 'critical' || kw.priority === 'high') && (
-                            <span className={`shrink-0 text-[10px] px-1.5 rounded capitalize font-semibold border ${kw.priority === 'critical' ? 'bg-rose-100 text-rose-800 border-rose-200' : 'bg-amber-100 text-amber-800 border-amber-200'}`}>{kw.priority}</span>
+                            <span className={`whitespace-nowrap shrink-0 px-1.5 rounded capitalize font-semibold border ${kw.priority === 'critical' ? 'bg-rose-100 text-rose-800 border-rose-200' : 'bg-amber-100 text-amber-800 border-amber-200'}`}>{kw.priority}</span>
                           )}
-                        </div>
-                        <div className="flex items-center gap-2 mt-0.5 min-w-0 text-[11px] text-slate-500">
                           <span className="shrink-0">{kw.category}</span>
-                          <span className={`truncate ${keywordPageUrl(kw) ? 'font-mono' : 'italic'}`} title={kw.rankedUrl ? `Ranking page: ${kw.rankedUrl}` : kw.targetUrl ? `Target page: ${kw.targetUrl}` : `Any page on ${website.domain}`}>{keywordPageLabel(kw)}</span>
-                          {rankingOtherPage(kw) && <span className="whitespace-nowrap shrink-0 text-[10px] px-1.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold" title={`Target page: ${kw.targetUrl}`}>not target page</span>}
+                          <span className={`min-w-0 max-w-full truncate ${keywordPageUrl(kw) ? 'font-mono' : 'italic'}`} title={kw.rankedUrl ? `Ranking page: ${kw.rankedUrl}` : kw.targetUrl ? `Target page: ${kw.targetUrl}` : `Any page on ${website.domain}`}>{keywordPageLabel(kw)}</span>
+                          {rankingOtherPage(kw) && <span className="whitespace-nowrap shrink-0 px-1.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold" title={`Target page: ${kw.targetUrl}`}>not target page</span>}
                           {showVolume && kw.volume && <span className="sm:hidden whitespace-nowrap shrink-0 font-semibold text-slate-600" title={kw.volume.label}>{fmtVolume(kw.volume.value)}/mo</span>}
                         </div>
                       </td>
@@ -868,18 +934,20 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                               <span className={`font-mono font-extrabold text-sm ${kw.currentRank <= 3 ? 'text-emerald-700' : kw.currentRank <= 10 ? 'text-blue-700' : 'text-slate-800'}`}>#{kw.currentRank}</span>
                             </div>
                             <div className="text-[11px] font-mono mt-0.5">
-                              {rankChange !== 0 && <span className={`font-semibold ${isGain ? 'text-emerald-700' : 'text-rose-700'}`}>{isGain ? '▲' : '▼'}{Math.abs(rankChange)} </span>}
+                              {change && <span className="sm:hidden">{change} </span>}
                               <span className="text-slate-400">{kw.bestRank ? `best #${kw.bestRank}` : ''}</span>
                             </div>
                           </div>
                         ) : (
                           <div className="text-right text-[12px] text-slate-400 whitespace-nowrap" title={kw.rankSource === 'estimate' ? `No Search Console impressions for ${kw.rankScope || 'this keyword'} in the last 28 days` : undefined}>
                             {!kw.lastTrackedAt ? 'Not checked yet' : kw.rankSource === 'estimate' ? 'No GSC data' : 'Not in top 100'}
+                            {change && <div className="sm:hidden text-[11px] font-mono mt-0.5">{change}</div>}
                           </div>
                         )}
                       </td>
+                      <td className={td + ' hidden sm:table-cell text-right font-mono whitespace-nowrap'}>{change || <span className="text-slate-400">{move === 'stable' ? '=' : 'n/a'}</span>}</td>
                       {showVolume && (
-                        <td className={td + ' hidden sm:table-cell text-right whitespace-nowrap'} title={kw.volume ? `${kw.volume.label}. ${kw.volume.country}, ${kw.volume.language}, ${new Date(kw.volume.fetchedAt).toLocaleDateString()}` : 'n/a: press Get volumes'}>
+                        <td className={td + ' hidden sm:table-cell text-right whitespace-nowrap'} title={kw.volume ? `${kw.volume.label}. ${kw.volume.country}, ${kw.volume.language}, ${dayLabel(kw.volume.fetchedAt)}` : 'n/a: press Get volumes'}>
                           <span className={`font-mono text-xs ${kw.volume && kw.volume.value !== null ? 'font-bold text-slate-800' : 'text-slate-400'}`}>{fmtVolume(kw.volume?.value)}</span>
                         </td>
                       )}
@@ -889,19 +957,25 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                           <span className="font-bold uppercase">{kw.country || 'IN'}</span>
                         </span>
                       </td>
+                      <td className={td + ' hidden lg:table-cell text-right whitespace-nowrap text-slate-600'}>{dayLabel(kw.lastTrackedAt)}</td>
                       <td className={td + ' text-right whitespace-nowrap'} onClick={e => e.stopPropagation()}>
                         <button
                           onClick={() => setSelectedKeywordForResearch(kw)}
-                          className="p-1.5 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white transition"
+                          className="hidden sm:inline-block p-1.5 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white transition"
                           title="Research & plan"
                           aria-label="Research and plan"
                         >
                           <BarChart3 className="w-4 h-4" />
                         </button>
                         {canEdit && (
+                        <button onClick={() => openForm(kw)} className="p-1.5 sm:ml-1 rounded-lg text-slate-500 hover:text-[#101ec5] hover:bg-blue-50 transition" title="Edit keyword" aria-label={`Edit ${kw.keyword}`}>
+                          <Edit2 className="w-4 h-4" />
+                        </button>
+                        )}
+                        {canEdit && (
                         <button
                           onClick={() => handleDeleteKeyword(kw.id)}
-                          className="p-1.5 ml-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                          className="hidden sm:inline-block p-1.5 ml-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
                           title="Delete keyword"
                           aria-label="Delete keyword"
                         >
@@ -915,10 +989,21 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
               </tbody>
             </table>
           </div>
+          {totalPages > 1 && (
+            <div className="p-4 border-t border-slate-200 bg-slate-50 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
+              <span>Showing <b className="text-slate-900">{fmt((page - 1) * PAGE_SIZE + 1)}</b> to <b className="text-slate-900">{fmt(Math.min(page * PAGE_SIZE, filteredKeywords.length))}</b> of <b className="text-slate-900">{fmt(filteredKeywords.length)}</b> keywords</span>
+              <span className="flex items-center gap-2">
+                <button type="button" onClick={() => setCurrentPage(page - 1)} disabled={page === 1} className="px-3 py-1.5 bg-white hover:bg-slate-100 disabled:opacity-40 border border-slate-300 rounded-xl text-slate-700 font-semibold">Previous</button>
+                <span className="whitespace-nowrap shrink-0 px-3 py-1 bg-white border border-slate-300 rounded-lg text-[#101ec5] font-mono font-bold">Page {page} of {totalPages}</span>
+                <button type="button" onClick={() => setCurrentPage(page + 1)} disabled={page === totalPages} className="px-3 py-1.5 bg-white hover:bg-slate-100 disabled:opacity-40 border border-slate-300 rounded-xl text-slate-700 font-semibold">Next</button>
+              </span>
+            </div>
+          )}
+          </>
         )}
       </div>
 
-      {/* Add Keyword Modal */}
+      {/* Add / edit keyword */}
       {canEdit && showAddModal && (
         <Modal
           onClose={() => setShowAddModal(false)}
@@ -929,7 +1014,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
         >
             <h3 id={addTitleId} className="pr-10 text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
               <KeyRound className="w-4 h-4 text-blue-600" />
-              Add Keyword to Track
+              {editing ? 'Edit Keyword' : 'Add Keyword to Track'}
             </h3>
 
             <form onSubmit={handleAddKeyword} className="space-y-3.5 text-xs">
@@ -938,6 +1023,8 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                 <input
                   type="text"
                   placeholder="e.g. enterprise project management software"
+                  aria-label="Keyword"
+                  readOnly={!!editing}
                   value={newKeyword}
                   onChange={e => {
                     setNewKeyword(e.target.value);
@@ -967,7 +1054,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Target Country (All Countries)</label>
+                  <label className="block text-slate-700 font-semibold mb-1">Country</label>
                   <select
                     value={newCountry}
                     onChange={e => {
@@ -985,7 +1072,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                 </div>
 
                 <div>
-                  <label className="block text-slate-700 font-semibold mb-1">Target Device</label>
+                  <label className="block text-slate-700 font-semibold mb-1">Device</label>
                   <select
                     value={newDevice}
                     onChange={e => {
@@ -994,13 +1081,15 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                     }}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-800 focus:border-blue-500 focus:outline-none"
                   >
-                    <option value="mobile">Mobile (Smartphone Crawler)</option>
-                    <option value="desktop">Desktop (Desktop Crawler)</option>
+                    <option value="mobile">Mobile</option>
+                    <option value="desktop">Desktop</option>
                   </select>
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              {marketChanged && <p className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[12px] text-amber-900">Positions differ per country and device. Saving deletes the rank history of this keyword and starts a new one.</p>}
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-slate-700 font-semibold mb-1">Priority</label>
                   <select
@@ -1022,14 +1111,11 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                     onChange={e => setNewCategory(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-slate-800"
                   >
-                    <option value="Commercial">Commercial</option>
-                    <option value="Informational">Informational</option>
-                    <option value="Comparison">Comparison</option>
-                    <option value="Brand">Brand</option>
+                    {formCategories.map(c => <option key={c} value={c}>{c}</option>)}
                   </select>
                 </div>
 
-                <div>
+                <div className="col-span-2 sm:col-span-1">
                   <label className="block text-slate-700 font-semibold mb-1">Intent</label>
                   <select
                     value={newIntent}
@@ -1071,7 +1157,7 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
                   type="submit"
                   className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-sm transition-all"
                 >
-                  Save Keyword
+                  {editing ? 'Save Changes' : 'Save Keyword'}
                 </button>
               </div>
             </form>
@@ -1179,18 +1265,26 @@ export const KeywordsView: React.FC<KeywordsViewProps> = ({ website, onRefresh }
             </div>
 
             <p className="text-xs text-slate-500">
-              Click any query below to automatically add it to your tracking queue (targeted for India Mobile SERP):
+              Queries with the most impressions that you do not track yet. Added keywords are checked for {getCountryName(market.country)}, {market.device}.
             </p>
 
             <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
-              {topGscQueries.map((query, idx) => {
-                const isTracked = keywords.some(k => keywordKey(website.id, k.keyword, k.country, k.device) === keywordKey(website.id, query, 'IN', 'mobile'));
+              {gscIdeas.length === 0 && (
+                <p className="p-6 text-center text-xs text-slate-500">
+                  {storage.getGscMetrics(website.id).length ? 'Every query with impressions is already tracked for this market.' : 'No Search Console queries yet. Link Search Console under Connections and sync, then come back.'}
+                </p>
+              )}
+              {gscIdeas.map(({ query, impressions }) => {
+                const isTracked = keywords.some(k => keywordKey(website.id, k.keyword, k.country, k.device) === keywordKey(website.id, query, market.country, market.device));
                 return (
                   <div
-                    key={idx}
+                    key={query}
                     className="p-3 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl flex items-center justify-between gap-3 text-xs transition-all"
                   >
-                    <span className="font-semibold text-slate-800 truncate">{query}</span>
+                    <span className="min-w-0">
+                      <span className="block font-semibold text-slate-800 break-words">{query}</span>
+                      <span className="block text-[11px] text-slate-500">{fmt(impressions)} impressions</span>
+                    </span>
                     {isTracked ? (
                       <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[11px] text-blue-600 font-bold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">✓ Tracked</span>
                     ) : (

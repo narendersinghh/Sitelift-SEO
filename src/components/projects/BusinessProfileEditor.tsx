@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Sparkles, Loader2, ChevronDown } from 'lucide-react';
 import type { BusinessProfile } from '../../types';
+import { dateText } from '../../utils/dates';
 import { BUSINESS_FIELDS, businessAiProblem, emptyBusiness, hasBusiness } from '../../services/businessAi';
 import { AI_SETTINGS_HREF } from '../../services/aiService';
 import { BusinessAnalysisFeedback, analyzeLabel, useBusinessAnalysis } from './businessAnalysis';
@@ -22,6 +23,8 @@ export const BusinessProfileEditor: React.FC<Props> = ({ value, onChange, name, 
   const aiProblem = businessAiProblem();
   const noDomain = !domain.trim();
 
+  // The list being typed keeps its raw text (spaces and new lines) until the field loses focus.
+  const [typing, setTyping] = useState<{ key: string; raw: string } | null>(null);
   const set = (key: keyof BusinessProfile, raw: string, list?: boolean) =>
     onChange({ ...b, [key]: list ? raw.split('\n').map(s => s.trim()).filter(Boolean) : raw, updatedAt: new Date().toISOString() } as BusinessProfile);
 
@@ -73,16 +76,16 @@ export const BusinessProfileEditor: React.FC<Props> = ({ value, onChange, name, 
       <BusinessAnalysisFeedback state={analysis} onDismiss={analysis.clear} onRetry={analyze} className="mx-3.5 mb-3" />
       {open && (
         <div className="px-3.5 pb-3.5 grid sm:grid-cols-2 gap-2.5 border-t border-slate-100 pt-3">
-          {value?.analyzedAt && <p className="sm:col-span-2 text-xs text-slate-500">AI analysis from {new Date(value.analyzedAt).toLocaleDateString()}. Please check it; competitors and market insights are AI suggestions.</p>}
+          {value?.analyzedAt && <p className="sm:col-span-2 text-xs text-slate-500">AI analysis from {dateText(value.analyzedAt)}. Please check it; competitors and market insights are AI suggestions.</p>}
           {BUSINESS_FIELDS.map(f => {
             const v = (b as any)[f.key];
-            const text = Array.isArray(v) ? v.join('\n') : String(v || '');
+            const text = typing?.key === f.key ? typing.raw : Array.isArray(v) ? v.join('\n') : String(v || '');
             const wide = f.key === 'summary' || f.key === 'marketInsights';
             return (
               <label key={f.key} className={`block ${wide ? 'sm:col-span-2' : ''}`}>
                 <span className="block text-xs font-bold text-slate-700 mb-0.5">{f.label}{f.list && <span className="font-normal text-slate-400"> (one per line)</span>}</span>
                 {f.list || wide ? (
-                  <textarea rows={f.list ? Math.min(5, Math.max(2, text.split('\n').length)) : 3} value={text} onChange={e => set(f.key, e.target.value, f.list)} placeholder={f.hint} className="w-full px-2.5 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none resize-y" />
+                  <textarea rows={f.list ? Math.min(5, Math.max(2, text.split('\n').length)) : 3} value={text} onChange={e => { if (f.list) setTyping({ key: f.key, raw: e.target.value }); set(f.key, e.target.value, f.list); }} onBlur={() => setTyping(null)} placeholder={f.hint} className="w-full px-2.5 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none resize-y" />
                 ) : (
                   <input value={text} onChange={e => set(f.key, e.target.value)} placeholder={f.hint} className="w-full px-2.5 py-2 bg-slate-50 border border-slate-300 rounded-lg text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none" />
                 )}

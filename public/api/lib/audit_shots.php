@@ -91,6 +91,113 @@ function audit_send_shot(string $siteId, string $dir, string $device): void
     exit;
 }
 
+/* ------------------------------ Saved homepage ------------------------------
+ * A screenshot service can refuse, be blocked by the website or have used up its day. For that case the audit keeps a
+ * copy of the homepage's HTML (page.html.gz). The browser draws it in the laptop and phone frames: no limit, no key.
+ */
+
+/** Keep the homepage of $url in $dir. False when there is nothing to show: an error, or a page JavaScript builds. */
+function audit_save_page(string $dir, string $url): bool
+{
+    if (is_file($dir . '/page.html.gz')) {
+        return true;
+    }
+    if (!str_starts_with($url, 'https://') && !audit_local_fetch()) {
+        return false; // the app runs on https, so a browser would block the style sheets of an http page
+    }
+    $r = audit_fetch_one($url, ['accept' => 'html', 'keep' => 3000000, 'count' => 3000000, 'timeout' => 20]);
+    if ($r['status'] !== 200 || $r['body'] === '') {
+        return false;
+    }
+    $html = audit_page_static(audit_to_utf8($r['body'], $r['headers']), (string) $r['final']);
+    $tmp = $dir . '/page.' . bin2hex(random_bytes(4)) . '.tmp';
+    return $html !== '' && file_put_contents($tmp, (string) gzencode($html, 6)) !== false && rename($tmp, $dir . '/page.html.gz');
+}
+
+/** A page as it looks without scripts: no code, lazy pictures and hidden-until-scrolled parts shown. '' when empty. */
+function audit_page_static(string $html, string $url): string
+{
+    $sub = function (string $re, $to) use (&$html): void {
+        $new = is_string($to) ? preg_replace($re, $to, $html) : preg_replace_callback($re, $to, $html);
+        $html = $new ?? $html;
+    };
+    $sub('~<!--.*?-->~s', '');
+    $sub('~<script\b[^>]*>.*?</script\s*>~is', '');
+    $sub('~<noscript\b[^>]*>(?:(?!</noscript).)*\bjava\s?script\b(?:(?!</noscript).)*</noscript\s*>~is', ''); // "please enable JavaScript"
+    $sub('~<(iframe|object|embed|audio|template)\b[^>]*>.*?</\1\s*>~is', '');
+    $sub('~<(?:script|iframe|object|embed|base)\b[^>]*>|<meta\b[^>]*http-equiv\s*=\s*["\']?(?:refresh|content-security-policy)[^>]*>~i', '');
+    $text = preg_replace('~<(style|noscript|title)\b[^>]*>.*?</\1\s*>|<[^>]+>~is', ' ', $html) ?? '';
+    if (mb_strlen(trim((string) preg_replace('/\s+/u', ' ', html_entity_decode($text)))) < 200 && preg_match_all('~<img\b~i', $html) < 3) {
+        return '';
+    }
+    // Style sheets that a script switches on after loading.
+    $sub('~<link\b[^>]*>~i', function (array $m): string {
+        $t = $m[0];
+        if (preg_match('~rel\s*=\s*["\']?preload~i', $t) && preg_match('~as\s*=\s*["\']?style~i', $t)) {
+            $t = (string) preg_replace('~rel\s*=\s*(["\']?)preload\1~i', 'rel="stylesheet"', $t);
+        } elseif (!preg_match('~rel\s*=\s*["\']?(?:stylesheet|preconnect)~i', $t)) {
+            return '';
+        }
+        $t = (string) preg_replace('~\s(?:data-(?:href|lazy-href|rocket-href)\s*=\s*)(["\'])(.*?)\1~i', ' href=$1$2$1', $t);
+        return (string) preg_replace('~\smedia\s*=\s*(["\']?)(?:print|none|not all)\1(?=[\s/>])(?=[^>]*onload)|\son\w+\s*=\s*(?:"[^"]*"|\'[^\']*\')|\sintegrity\s*=\s*(["\']).*?\2|\scrossorigin(?:\s*=\s*(["\']).*?\3)?~i', '', $t);
+    });
+    // Lazy pictures: the real address waits in a data attribute.
+    $sub('~<(?:img|source)\b(?:"[^"]*"|\'[^\']*\'|[^>"\'])*>~i', function (array $m): string {
+        $t = $m[0];
+        foreach (['src' => 'src|lazy-src|original|lazy|src-img|orig-src', 'srcset' => 'srcset|lazy-srcset'] as $a => $names) {
+            if (preg_match('~\sdata-(?:' . $names . ')\s*=\s*("[^"]+"|\'[^\']+\')~i', $t, $x)) {
+                $t = (string) preg_replace('~\s' . $a . '\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)~i', '', $t);
+                $t = (string) preg_replace('~^<(\w+)~', '<$1 ' . $a . '=' . str_replace(['\\', '$'], ['\\\\', '\\$'], $x[1]), $t);
+            }
+        }
+        return (string) preg_replace('~\sloading\s*=\s*(["\']?)lazy\1~i', '', $t);
+    });
+    $sub('~<\w+\b[^>]*?\sdata-(?:bg|background|background-image|lazy-background)\s*=\s*["\'](?:url\()?(["\']?)([^"\')]+)\1\)?["\'][^>]*>~i', function (array $m): string {
+        $css = 'background-image:url(&quot;' . htmlspecialchars($m[2], ENT_QUOTES, 'UTF-8', false) . '&quot;);';
+        return preg_match('~\sstyle\s*=\s*["\']~i', $m[0]) ? (string) preg_replace_callback('~(\sstyle\s*=\s*["\'])~i', fn($q) => $q[1] . $css, $m[0], 1) : substr($m[0], 0, -1) . ' style="' . $css . '">';
+    });
+    $sub('~(<(?:html|body)\b[^>]*?\sclass\s*=\s*["\'][^"\']*?)\bno-js\b~i', '$1js');
+    $css = '.elementor-invisible,.wow,.lazyload,.lazyloading,.lazy,.reveal,.animate-on-scroll,.fade-in,.fade-up,.js-animate,.et_animated,.et-waypoint,.vc_animate_when_almost_visible,.wpb_animate_when_almost_visible,[data-aos],[data-animate],[data-sal],[data-w-id],[data-framer-appear-id]{opacity:1!important;visibility:visible!important;transform:none!important;animation:none!important;clip-path:none!important}'
+        . 'img{opacity:1!important}'
+        . '#preloader,.preloader,.page-loader,.site-loader,.loader-wrapper,#loader-wrapper,.pace,.elementor-popup-modal,[class*="cookie-consent"],[class*="cookie-notice"],[id*="cookie-notice"],[id*="cookie-law"],.cky-consent-container,.cmplz-cookiebanner,#onetrust-banner-sdk{display:none!important}'
+        . 'html,body{overflow:hidden!important;opacity:1!important;visibility:visible!important}*{animation-play-state:paused!important;transition:none!important}';
+    $head = '<meta charset="utf-8"><base href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8', false) . '"><meta name="referrer" content="no-referrer">';
+    $html = (string) preg_replace('~<meta\b[^>]*charset[^>]*>~i', '', $html);
+    $at = preg_match('~<head\b[^>]*>~i', $html, $m, PREG_OFFSET_CAPTURE) ? $m[0][1] + strlen($m[0][0]) : 0;
+    $html = ($at ? '' : '<!DOCTYPE html>') . substr($html, 0, $at) . $head . substr($html, $at);
+    $end = stripos($html, '</head>');
+    $style = '<style>' . $css . '</style>';
+    return $end === false ? $html . $style : substr($html, 0, $end) . $style . substr($html, $end);
+}
+
+/** The saved homepage of an audit, closed off: no scripts, no forms, no access to this app, only styles and pictures. */
+function audit_send_page(string $dir): void
+{
+    $raw = is_file($dir . '/page.html.gz') ? @gzdecode((string) file_get_contents($dir . '/page.html.gz')) : false;
+    if (!is_string($raw)) {
+        json_error(404, 'NO_PAGE', 'This audit has no saved homepage.');
+    }
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+    http_response_code(200);
+    $web = audit_local_fetch() ? 'https: http:' : 'https:';
+    header('Content-Type: text/html; charset=utf-8');
+    header("Content-Security-Policy: sandbox; default-src 'none'; img-src $web data:; style-src $web 'unsafe-inline'; font-src $web data:; media-src 'none'; form-action 'none'; frame-ancestors 'self'");
+    header('X-Content-Type-Options: nosniff');
+    header('Referrer-Policy: no-referrer');
+    header('X-Robots-Tag: noindex');
+    header('Cache-Control: private, max-age=2592000, immutable');
+    if (gzip_accepted()) {
+        header('Content-Encoding: gzip');
+        header('Vary: Accept-Encoding');
+        $raw = (string) file_get_contents($dir . '/page.html.gz');
+    }
+    header('Content-Length: ' . strlen($raw));
+    echo $raw;
+    exit;
+}
+
 /** Address of the free screenshot API. Test-only override as in domaininfo_endpoint(). '' for a private host. */
 function audit_shot_service(string $url, string $device): string
 {
@@ -154,6 +261,9 @@ function audit_take_shots(string $dir, string $url): array
             audit_store_shot($dir, $d, $raw);
         }
     }
+    if ($left() && !is_file($dir . '/page.html.gz') && !audit_save_page($dir, $url)) {
+        @touch($dir . '/page.none'); // do not fetch it again for this audit
+    }
     return $left();
 }
 
@@ -169,7 +279,14 @@ function audit_phase_shots(array &$state): void
 /** Does the newest audit still miss pictures of its own, and may they be asked for now? */
 function audit_shots_due(string $siteId, string $runId, string $host): bool
 {
-    if (count(audit_shots(audit_run_dir($siteId, $runId))) >= count(AUDIT_SHOTS) || $host === '' || (google_api_key() === '' && (audit_shot_service_rest() || audit_shot_service('https://' . $host . '/', 'desktop') === ''))) {
+    $dir = audit_run_dir($siteId, $runId);
+    if (count(audit_shots($dir)) >= count(AUDIT_SHOTS) || $host === '') {
+        return false;
+    }
+    if (!is_file($dir . '/page.html.gz') && !is_file($dir . '/page.none')) {
+        return true; // nothing to show in the meantime yet
+    }
+    if (google_api_key() === '' && (audit_shot_service_rest() || audit_shot_service('https://' . $host . '/', 'desktop') === '')) {
         return false;
     }
     $s = (array) module_read('audit', $siteId, 'shots', []);
@@ -187,11 +304,11 @@ function audit_site_shots(array $site): array
     }
     $dir = audit_run_dir($siteId, (string) $run['id']);
     if (!audit_shots_due($siteId, (string) $run['id'], audit_site_host($site))) {
-        return ['shots' => audit_shots_for($siteId, $dir), 'pending' => false];
+        return ['shots' => audit_shots_for($siteId, $dir), 'page' => is_file($dir . '/page.html.gz'), 'pending' => false];
     }
     $fp = @fopen(data_dir() . '/.lock-audit-shots-' . preg_replace('/[^a-z0-9_-]/i', '', $siteId), 'c');
     if (!$fp || !flock($fp, LOCK_EX | LOCK_NB)) {
-        return ['shots' => audit_shots_for($siteId, $dir), 'pending' => true];
+        return ['shots' => audit_shots_for($siteId, $dir), 'page' => is_file($dir . '/page.html.gz'), 'pending' => true];
     }
     ignore_user_abort(true);
     @set_time_limit(180);
@@ -220,5 +337,5 @@ function audit_site_shots(array $site): array
     }
     flock($fp, LOCK_UN);
     fclose($fp);
-    return ['shots' => audit_shots_for($siteId, $dir), 'pending' => false];
+    return ['shots' => audit_shots_for($siteId, $dir), 'page' => is_file($dir . '/page.html.gz'), 'pending' => false];
 }

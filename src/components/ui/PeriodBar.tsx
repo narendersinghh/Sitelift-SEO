@@ -1,5 +1,5 @@
 import React from 'react';
-import { COMPARE_PRESETS, CompareSetting, ResolvedPeriod } from '../../services/comparePeriod';
+import { COMPARE_PRESETS, CompareSetting, dayLabel, ResolvedPeriod } from '../../services/comparePeriod';
 
 /** The app-wide comparison period: one setting shared by every screen (Dashboard, Declining pages, AI visibility...). */
 export const PeriodBar: React.FC<{ cmp: CompareSetting; setCmp: (s: CompareSetting) => void; period: ResolvedPeriod; latest?: string; id?: string; children?: React.ReactNode }> = ({ cmp, setCmp, period, latest, id = 'dash-compare', children }) => {
@@ -33,7 +33,7 @@ export const PeriodBar: React.FC<{ cmp: CompareSetting; setCmp: (s: CompareSetti
       <span className="text-slate-600 font-semibold" data-testid="dash-period">
         <strong className="text-slate-900">{period.label}</strong> vs {period.prevLabel}
       </span>
-      {partial && <span className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5 whitespace-nowrap shrink-0">Data until {latest}</span>}
+      {partial && <span className="text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5 whitespace-nowrap shrink-0">Data until {dayLabel(latest)}</span>}
       <span className="text-[11px] text-slate-500" title="The same period is used on every screen and kept in this browser.">Applies to all screens</span>
       {children}
     </div>

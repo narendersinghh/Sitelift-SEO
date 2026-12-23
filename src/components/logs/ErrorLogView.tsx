@@ -95,6 +95,7 @@ export const ErrorLogView: React.FC<Props> = ({ onCounts }) => {
 
   const items = data?.items || [];
   const pages = Math.max(1, Math.ceil(items.length / PAGE));
+  useEffect(() => setPage(p => Math.min(p, pages - 1)), [pages]); // the last page may empty after a delete
   const pageItems = useMemo(() => items.slice(page * PAGE, page * PAGE + PAGE), [items, page]);
   const allOnPage = pageItems.length > 0 && pageItems.every(i => selected.has(i.id));
   const someOnPage = pageItems.some(i => selected.has(i.id));

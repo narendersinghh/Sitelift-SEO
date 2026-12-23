@@ -15,6 +15,11 @@ import {
   X,
   Check,
   RefreshCw,
+  LogOut,
+  Eye,
+  EyeOff,
+  Copy,
+  Wand2,
   Power,
   FolderKanban,
 } from 'lucide-react';
@@ -23,6 +28,23 @@ import { ACCESS_LEVELS, PERMISSIONS, Permission, isFullAdmin, levelOf, levelLabe
 import { storage } from '../services/storage';
 import { th, td } from './ui/metrics';
 import { Modal } from './ui/Modal';
+import { ConfirmDialog } from './reports/reportUi';
+import { api, ApiError } from '../services/api';
+import { dateText } from '../utils/dates';
+
+/** An empty list means every project, as on the server. */
+const seesAll = (u: UserAccount) => !u.assignedWebsiteIds?.length || u.assignedWebsiteIds.includes('all');
+/** People limited to some projects get only the name, title, status and shared projects of other users. */
+const isPartial = (u: UserAccount) => !u.email && !u.role;
+const nameOf = (u: UserAccount) => u.name || u.email || 'Unnamed user';
+
+/** A random password without look-alike characters (0/O, 1/l/I). */
+const newPassword = () => {
+  const set = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789-_!#%';
+  let out = '';
+  while (out.length < 16) for (const b of crypto.getRandomValues(new Uint8Array(32))) if (b < 256 - (256 % set.length) && out.length < 16) out += set[b % set.length];
+  return out;
+};
 
 interface UsersViewProps {
   onRefresh?: () => void;
@@ -63,6 +85,16 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
     role: 'admin' as UserRole,
     permissions: [] as Permission[]
   });
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [signOutMsg, setSignOutMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const editingUser = users.find(u => u.id === editingUserId);
+  /** Editing the signed-in user's own account: access, status and projects stay as they are. */
+  const own = !!editingUserId && editingUserId === storage.getAuthUser()?.id;
+  const needsCurrent = own && (!!formData.password || formData.email.trim().toLowerCase() !== (editingUser?.email || '').toLowerCase());
   const [isSaving, setIsSaving] = useState(false);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
@@ -78,19 +110,48 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
     if (onRefresh) onRefresh();
   };
 
+  /** The refresh button asks the server; refreshList only re-reads what is already loaded. */
+  const reload = async () => {
+    setRefreshing(true);
+    try {
+      await storage.loadUsers();
+      refreshList();
+    } catch (e: any) {
+      showToast(e?.message || 'Could not load the users.', 'error');
+    }
+    setRefreshing(false);
+  };
+
+  const signOutOthers = async () => {
+    setConfirmSignOut(false);
+    try {
+      await api('auth/logout-others', { body: {} });
+      setSignOutMsg({ ok: true, text: 'Signed out on all other devices.' });
+    } catch (e: any) {
+      setSignOutMsg({ ok: false, text: e?.message || 'Could not sign out the other devices.' });
+    }
+  };
+
+  /** Clear the parts of the form that must never carry over to the next user. */
+  const resetSecrets = () => {
+    setCurrentPassword('');
+    setShowPassword(false);
+    setCopied(false);
+    setSignOutMsg(null);
+    setFormErrors({});
+  };
+
   // Filtered Users
   const filteredUsers = useMemo(() => {
     return users.filter(user => {
       const matchSearch =
-        user.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        user.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (user.title && user.title.toLowerCase().includes(searchTerm.toLowerCase()));
+        [user.name, user.email, user.title].some(t => (t || '').toLowerCase().includes(searchTerm.trim().toLowerCase()));
 
       const matchStatus = statusFilter === 'all' || user.status === statusFilter;
 
       const matchProject =
         projectFilter === 'all' ||
-        user.assignedWebsiteIds.includes('all') ||
+        seesAll(user) ||
         user.assignedWebsiteIds.includes(projectFilter);
 
       return matchSearch && matchStatus && matchProject;
@@ -102,7 +163,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
     const total = users.length;
     const active = users.filter(u => u.status === 'active').length;
     const inactive = users.filter(u => u.status === 'inactive').length;
-    const allProjectsAccess = users.filter(u => u.assignedWebsiteIds.includes('all')).length;
+    const allProjectsAccess = users.filter(seesAll).length;
 
     return { total, active, inactive, allProjectsAccess };
   }, [users]);
@@ -121,17 +182,17 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
       role: 'editor',
       permissions: ['reports', 'keywords', 'sync']
     });
-    setFormErrors({});
+    resetSecrets();
     setIsModalOpen(true);
   };
 
   // Open Edit Modal
   const handleOpenEditModal = (user: UserAccount) => {
     setEditingUserId(user.id);
-    const hasAll = user.assignedWebsiteIds.includes('all');
+    const hasAll = seesAll(user);
     setFormData({
-      name: user.name,
-      email: user.email,
+      name: user.name || '',
+      email: user.email || '',
       title: user.title || '',
       status: user.status,
       scopeType: hasAll ? 'all' : 'custom',
@@ -140,7 +201,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
       role: levelOf(user),
       permissions: permsOf(user)
     });
-    setFormErrors({});
+    resetSecrets();
     setIsModalOpen(true);
   };
 
@@ -149,7 +210,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
     const nextStatus: UserStatus = user.status === 'active' ? 'inactive' : 'active';
     try {
       await storage.updateUser(user.id, { status: nextStatus });
-      showToast(`${user.name} is now ${nextStatus}`);
+      showToast(`${nameOf(user)} is now ${nextStatus}`);
       refreshList();
     } catch (e: any) {
       showToast(e?.message || 'Could not update user.', 'error');
@@ -181,9 +242,9 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
 
     // Check duplicate email
     const existing = users.find(
-      u => u.email.toLowerCase() === formData.email.trim().toLowerCase() && u.id !== editingUserId
+      u => (u.email || '').toLowerCase() === formData.email.trim().toLowerCase() && u.id !== editingUserId
     );
-    if (existing) {
+    if (existing && !errors.email) {
       errors.email = 'A user with this email already exists';
     }
 
@@ -193,7 +254,9 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
       errors.password = 'New password must be at least 8 characters';
     }
 
-    if (formData.scopeType === 'custom' && formData.selectedProjectIds.length === 0) {
+    if (needsCurrent && !currentPassword) errors.currentPassword = 'Enter your current password to change your email or password';
+
+    if (!own && formData.scopeType === 'custom' && formData.selectedProjectIds.length === 0) {
       errors.projects = 'Please select at least 1 project, or choose "All Projects".';
     }
 
@@ -210,21 +273,19 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
         name: formData.name.trim(),
         email: formData.email.trim(),
         title: formData.title.trim(),
-        status: formData.status,
-        assignedWebsiteIds,
-        role: formData.role,
-        permissions: formData.role === 'custom' ? formData.permissions : [],
-        ...(formData.password ? { password: formData.password } : {})
+        ...(own ? {} : { status: formData.status, assignedWebsiteIds, role: formData.role, permissions: formData.role === 'custom' ? formData.permissions : [] }),
+        ...(formData.password ? { password: formData.password } : {}),
+        ...(needsCurrent ? { currentPassword } : {})
       };
       if (editingUserId) {
         await storage.updateUser(editingUserId, payload);
-        showToast(`${formData.name} updated successfully.`);
+        showToast(own ? 'Your account was updated.' : `${formData.name} was updated.`);
       } else {
         await storage.addUser({ ...payload, password: formData.password });
         showToast(`${formData.name} can now sign in with ${formData.email.trim()}.`);
       }
     } catch (err: any) {
-      setFormErrors({ form: err?.message || 'Could not save user.' });
+      setFormErrors(err instanceof ApiError && err.code === 'WRONG_PASSWORD' ? { currentPassword: 'This is not your current password.' } : { form: err?.message || 'Could not save user.' });
       setIsSaving(false);
       return;
     }
@@ -245,7 +306,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
 
     try {
       await storage.deleteUser(deleteConfirmUser.id);
-      showToast(`Account for ${deleteConfirmUser.name} deleted.`);
+      showToast(`Account for ${nameOf(deleteConfirmUser)} deleted.`);
     } catch (e: any) {
       showToast(e?.message || 'Could not delete user.', 'error');
     }
@@ -332,12 +393,13 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row items-center justify-between gap-3">
+      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="relative w-full md:w-80">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
-            placeholder="Search by name, email, or title..."
+            aria-label="Search users"
+            placeholder="Search by name, email or title"
             value={searchTerm}
             onChange={e => setSearchTerm(e.target.value)}
             className="w-full pl-9 pr-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none"
@@ -352,14 +414,15 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
           )}
         </div>
 
-        <div className="flex items-center gap-2.5 w-full md:w-auto flex-wrap justify-end">
+        <div className="flex items-center gap-2 w-full md:w-auto min-w-0">
           {/* Status Filter */}
-          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-700">
-            <Filter className="w-3.5 h-3.5 text-slate-400" />
+          <div className="flex-1 md:flex-none min-w-0 flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-700">
+            <Filter className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <select
+              aria-label="Filter by status"
               value={statusFilter}
               onChange={e => setStatusFilter(e.target.value)}
-              className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer"
+              className="w-full min-w-0 bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer"
             >
               <option value="all">All Statuses</option>
               <option value="active">Active</option>
@@ -368,11 +431,12 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
           </div>
 
           {/* Project Filter */}
-          <div className="bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-700">
+          <div className="flex-1 md:flex-none min-w-0 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs text-slate-700">
             <select
+              aria-label="Filter by project"
               value={projectFilter}
               onChange={e => setProjectFilter(e.target.value)}
-              className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer max-w-[160px] truncate"
+              className="bg-transparent text-xs font-semibold text-slate-800 focus:outline-none cursor-pointer w-full min-w-0 md:max-w-[160px] truncate"
             >
               <option value="all">All Projects</option>
               {websites.map(site => (
@@ -384,11 +448,13 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
           </div>
 
           <button
-            onClick={refreshList}
-            className="p-2 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-xl text-slate-700 transition"
-            title="Refresh List"
+            onClick={reload}
+            disabled={refreshing}
+            className="shrink-0 p-2 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-xl text-slate-700 transition"
+            title="Load the list again"
+            aria-label="Load the list again"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
@@ -411,33 +477,34 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                   <td colSpan={4} className="py-12 text-center text-slate-500">
                     <div className="flex flex-col items-center justify-center space-y-2">
                       <Users className="w-8 h-8 text-slate-300" />
-                      <p className="font-semibold text-slate-700">No admins found</p>
-                      <p className="text-xs text-slate-400 max-w-sm">No administrator accounts match your current filters.</p>
+                      <p className="font-semibold text-slate-700">No users found</p>
+                      <p className="text-xs text-slate-400 max-w-sm">No user matches the search and filters.</p>
                     </div>
                   </td>
                 </tr>
               ) : (
                 filteredUsers.map(user => {
-                  const isAllProjects = user.assignedWebsiteIds.includes('all');
+                  const isAllProjects = seesAll(user);
+                  const partial = isPartial(user);
                   const assignedWebsites = isAllProjects ? websites : websites.filter(w => user.assignedWebsiteIds.includes(w.id));
-                  const scopeLabel = isAllProjects ? `All projects (${websites.length})` : `${assignedWebsites.length} ${assignedWebsites.length === 1 ? 'project' : 'projects'}`;
+                  const scopeLabel = isAllProjects ? partial ? 'All projects' : `All projects (${websites.length})` : `${assignedWebsites.length} ${assignedWebsites.length === 1 ? 'project' : 'projects'}`;
                   const active = user.status === 'active';
                   const isMe = user.id === storage.getAuthUser()?.id;
-                  const lastLogin = user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleDateString() : 'Never signed in';
+                  const lastLogin = user.lastLoginAt ? dateText(user.lastLoginAt) : partial ? '' : 'Never signed in';
                   return (
                     <tr key={user.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className={`${td} max-w-0 w-full`}>
                         <div className="flex items-center gap-3 min-w-0">
                           <div className="w-9 h-9 rounded-xl bg-slate-900 text-white font-bold flex items-center justify-center shrink-0 uppercase text-xs">
-                            {user.name.split(' ').map(n => n[0]).join('').substring(0, 2)}
+                            {nameOf(user).split(' ').filter(Boolean).map(n => n[0]).join('').substring(0, 2)}
                           </div>
                           <div className="min-w-0">
                             <div className="font-bold text-slate-900 truncate flex items-center gap-1.5">
-                              <span className="truncate">{user.name}</span>
-                              <span className={`whitespace-nowrap shrink-0 text-[11px] px-1.5 py-0.5 rounded-full font-bold border ${levelOf(user) === 'admin' ? 'bg-[#101ec5]/10 text-[#101ec5] border-[#101ec5]/20' : levelOf(user) === 'viewer' ? 'bg-slate-100 text-slate-600 border-slate-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`} title={levelOf(user) === 'custom' ? 'Can change: ' + (permsOf(user).join(', ') || 'nothing (view only)') : ACCESS_LEVELS.find(l => l.id === levelOf(user))?.desc}>{levelLabel(user)}</span>
+                              <span className="truncate">{nameOf(user)}</span>
+                              {!partial && <span className={`whitespace-nowrap shrink-0 text-[11px] px-1.5 py-0.5 rounded-full font-bold border ${levelOf(user) === 'admin' ? 'bg-[#101ec5]/10 text-[#101ec5] border-[#101ec5]/20' : levelOf(user) === 'viewer' ? 'bg-slate-100 text-slate-600 border-slate-200' : 'bg-amber-50 text-amber-800 border-amber-200'}`} title={levelOf(user) === 'custom' ? 'Can change: ' + (permsOf(user).join(', ') || 'nothing (view only)') : ACCESS_LEVELS.find(l => l.id === levelOf(user))?.desc}>{levelLabel(user)}</span>}
                               <span className={`sm:hidden w-1.5 h-1.5 rounded-full shrink-0 ${active ? 'bg-emerald-500' : 'bg-slate-400'}`} title={active ? 'Active' : 'Inactive'} />
                             </div>
-                            <div className="text-slate-500 text-[12px] truncate" title={user.email}>{user.email}{user.title ? ` · ${user.title}` : ''}</div>
+                            <div className="text-slate-500 text-[12px] truncate" title={user.email || user.title}>{[user.email, user.title].filter(Boolean).join(' · ')}</div>
                             <div className="md:hidden text-[11px] text-slate-400 truncate">{scopeLabel}</div>
                           </div>
                         </div>
@@ -466,13 +533,13 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                             </button>
                           )}
                           {admin && <>
-                          <button onClick={() => handleToggleStatus(user)} disabled={isMe && active} className="p-1.5 rounded-lg hover:bg-slate-100 transition disabled:opacity-25 disabled:hover:bg-transparent" title={isMe && active ? 'You cannot deactivate your own account' : active ? 'Deactivate user' : 'Activate user'} aria-label={active ? `Deactivate ${user.name}` : `Activate ${user.name}`}>
+                          <button onClick={() => handleToggleStatus(user)} disabled={isMe && active} className="p-1.5 rounded-lg hover:bg-slate-100 transition disabled:opacity-25 disabled:hover:bg-transparent" title={isMe && active ? 'You cannot deactivate your own account' : active ? 'Deactivate user' : 'Activate user'} aria-label={active ? `Deactivate ${nameOf(user)}` : `Activate ${nameOf(user)}`}>
                             <Power className={`w-4 h-4 ${active ? 'text-emerald-600' : 'text-slate-400'}`} />
                           </button>
-                          <button onClick={() => handleOpenEditModal(user)} className="p-1.5 hover:bg-slate-100 rounded-lg transition" title="Edit user" aria-label={`Edit ${user.name}`}>
+                          <button onClick={() => handleOpenEditModal(user)} className="p-1.5 hover:bg-slate-100 rounded-lg transition" title="Edit user" aria-label={`Edit ${nameOf(user)}`}>
                             <Edit2 className="w-4 h-4 text-[#101ec5]" />
                           </button>
-                          <button onClick={() => setDeleteConfirmUser(user)} disabled={users.length <= 1 || isMe} className="p-1.5 hover:bg-rose-50 rounded-lg transition disabled:opacity-25 disabled:hover:bg-transparent" title={users.length <= 1 ? 'You cannot delete the only user' : isMe ? 'You cannot delete your own account' : 'Delete user'} aria-label={`Delete ${user.name}`}>
+                          <button onClick={() => setDeleteConfirmUser(user)} disabled={users.length <= 1 || isMe} className="p-1.5 hover:bg-rose-50 rounded-lg transition disabled:opacity-25 disabled:hover:bg-transparent" title={users.length <= 1 ? 'You cannot delete the only user' : isMe ? 'You cannot delete your own account' : 'Delete user'} aria-label={`Delete ${nameOf(user)}`}>
                             <Trash2 className="w-4 h-4 text-rose-500" />
                           </button>
                           </>}
@@ -499,10 +566,10 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                 </div>
                 <div>
                   <h3 id="user-form-title" className="text-base font-bold text-white">
-                    {editingUserId ? 'Edit User' : 'Add New User'}
+                    {own ? 'Edit my account' : editingUserId ? 'Edit User' : 'Add New User'}
                   </h3>
                   <p className="text-xs text-slate-300">
-                    Configure details and assign project access scope
+                    {own ? 'Your name, email and password' : 'Details, access level and projects'}
                   </p>
                 </div>
               </div>
@@ -564,18 +631,54 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                 <label htmlFor="user-password" className="block text-xs font-bold text-slate-700 mb-1">
                   {editingUserId ? 'New password (leave blank to keep current)' : <>Password <span className="text-rose-500">*</span></>}
                 </label>
-                <input
-                  id="user-password"
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder={editingUserId ? '••••••••' : 'At least 8 characters'}
-                  value={formData.password}
-                  onChange={e => setFormData({ ...formData, password: e.target.value })}
-                  className={`w-full px-3.5 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none ${formErrors.password ? 'border-rose-400' : 'border-slate-300'}`}
-                />
+                <div className="flex gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <input
+                      id="user-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required={!editingUserId}
+                      minLength={8}
+                      placeholder={editingUserId ? '••••••••' : 'At least 8 characters'}
+                      value={formData.password}
+                      onChange={e => { setFormData({ ...formData, password: e.target.value }); setCopied(false); }}
+                      className={`w-full pl-3.5 pr-10 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none ${showPassword ? 'font-mono' : ''} ${formErrors.password ? 'border-rose-400' : 'border-slate-300'}`}
+                    />
+                    <button type="button" onClick={() => setShowPassword(v => !v)} aria-label={showPassword ? 'Hide password' : 'Show password'} title={showPassword ? 'Hide password' : 'Show password'} className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-800">
+                      {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                  <button type="button" onClick={() => { setFormData({ ...formData, password: newPassword() }); setShowPassword(true); setCopied(false); }} className="shrink-0 px-3 bg-white hover:bg-slate-50 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5">
+                    <Wand2 className="w-3.5 h-3.5" /> Generate
+                  </button>
+                </div>
+                {showPassword && formData.password && (
+                  <p className="mt-1 text-[12px] text-slate-500">
+                    Copy it now: it cannot be shown again after saving.{' '}
+                    <button type="button" onClick={() => navigator.clipboard?.writeText(formData.password).then(() => setCopied(true)).catch(() => {})} className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline">
+                      {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}{copied ? 'Copied' : 'Copy'}
+                    </button>
+                  </p>
+                )}
                 {formErrors.password && <p className="text-[12px] text-rose-600 mt-1 font-semibold">{formErrors.password}</p>}
-                {formErrors.form && <p className="text-[12px] text-rose-600 mt-1 font-semibold">{formErrors.form}</p>}
               </div>
+
+              {needsCurrent && (
+                <div>
+                  <label htmlFor="user-current-password" className="block text-xs font-bold text-slate-700 mb-1">
+                    Current password <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    id="user-current-password"
+                    type="password"
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={e => setCurrentPassword(e.target.value)}
+                    className={`w-full px-3.5 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:bg-white focus:border-blue-500 focus:outline-none ${formErrors.currentPassword ? 'border-rose-400' : 'border-slate-300'}`}
+                  />
+                  <p className={`text-[12px] mt-1 ${formErrors.currentPassword ? 'text-rose-600 font-semibold' : 'text-slate-500'}`}>{formErrors.currentPassword || 'Needed to change your own email or password.'}</p>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 {/* Title */}
@@ -593,7 +696,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                 </div>
 
                 {/* Status */}
-                <div>
+                {!own && <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Status
                   </label>
@@ -605,18 +708,16 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                     <option value="active">Active</option>
                     <option value="inactive">Inactive</option>
                   </select>
-                </div>
+                </div>}
               </div>
 
+              {!own && <>
               {/* ACCESS LEVEL */}
               <div className="pt-2 border-t border-slate-100">
                 <label className="block text-xs font-bold text-slate-800 mb-2">Access level</label>
-                {editingUserId === storage.getAuthUser()?.id && (
-                  <p className="text-[12px] text-slate-500 mb-2">You cannot lower your own access level. Another administrator can.</p>
-                )}
                 <div className="grid sm:grid-cols-2 gap-2">
                   {ACCESS_LEVELS.map(l => (
-                    <label key={l.id} className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${formData.role === l.id ? 'bg-blue-50/60 border-[#101ec5]/40 ring-1 ring-[#101ec5]/20' : 'bg-slate-50 border-slate-200 hover:bg-slate-100'} ${editingUserId === storage.getAuthUser()?.id && l.id !== 'admin' ? 'opacity-50 pointer-events-none' : ''}`}>
+                    <label key={l.id} className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${formData.role === l.id ? 'bg-blue-50/60 border-[#101ec5]/40 ring-1 ring-[#101ec5]/20' : 'bg-slate-50 border-slate-200 hover:bg-slate-100'}`}>
                       <input
                         type="radio"
                         name="accessLevel"
@@ -769,6 +870,27 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
                   </div>
                 )}
               </div>
+              </>}
+
+              {own && (
+                <div className="pt-3 border-t border-slate-100 space-y-3 text-xs">
+                  <p className="text-slate-600">
+                    Your access level is <strong className="text-slate-900">{levelLabel(editingUser)}</strong>, with access to {seesAll(editingUser!) ? 'all projects' : 'your assigned projects'}. Only another administrator can change this.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button type="button" onClick={() => setConfirmSignOut(true)} className="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 font-semibold rounded-xl inline-flex items-center gap-1.5">
+                      <LogOut className="w-3.5 h-3.5" /> Sign out other devices
+                    </button>
+                    {signOutMsg && <span role="status" className={signOutMsg.ok ? 'text-emerald-700 font-semibold' : 'text-rose-700 font-semibold'}>{signOutMsg.text}</span>}
+                  </div>
+                </div>
+              )}
+
+              {Object.keys(formErrors).length > 0 && (
+                <div role="alert" className="p-2.5 rounded-xl border border-rose-200 bg-rose-50 text-[12px] font-semibold text-rose-800">
+                  {(Object.values(formErrors) as string[]).map(m => <p key={m}>{m.replace(/\.?$/, '.')}</p>)}
+                </div>
+              )}
 
               {/* Action Buttons */}
               <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100">
@@ -792,6 +914,12 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
         </Modal>
       )}
 
+      {confirmSignOut && (
+        <ConfirmDialog title="Sign out other devices?" confirmLabel="Sign out other devices" icon={LogOut} onConfirm={signOutOthers} onClose={() => setConfirmSignOut(false)}>
+          Every other browser and device signed in with your account has to sign in again. You stay signed in here.
+        </ConfirmDialog>
+      )}
+
       {/* DELETE CONFIRMATION MODAL */}
       {deleteConfirmUser && (
         <Modal onClose={() => setDeleteConfirmUser(null)} labelledBy="delete-user-title" className="bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-md" bodyClassName="p-6 space-y-4">
@@ -803,7 +931,7 @@ const UsersManagement: React.FC<UsersViewProps> = ({ onRefresh }) => {
               <h3 id="delete-user-title" className="text-base font-bold text-slate-900">Delete User Account</h3>
               <p className="text-xs text-slate-600">
                 Are you sure you want to permanently delete the account for{' '}
-                <strong className="text-slate-900">{deleteConfirmUser.name}</strong> ({deleteConfirmUser.email})?
+                <strong className="text-slate-900">{nameOf(deleteConfirmUser)}</strong>{deleteConfirmUser.email ? ` (${deleteConfirmUser.email})` : ''}?
               </p>
             </div>
 

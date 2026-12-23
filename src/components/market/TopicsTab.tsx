@@ -111,7 +111,7 @@ export const TopicsTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
     downloadCsv(
       `${m.website.domain}-market-topics.csv`,
       toCsv(
-        ['topic', 'intent', 'trend', 'queries', 'impressions', 'impressions_prev', 'change_pct', 'yoy_pct', 'clicks', 'ctr_pct', 'avg_position', 'demand_change_impr', 'ranking_change_impr', `extra_clicks_at_pos_${target}`, 'score', 'source'],
+        ['topic', 'intent', 'trend', 'queries', 'impressions', 'impressions_prev', 'change_pct', 'yoy_pct', 'clicks', 'ctr_pct', 'avg_position', 'demand_change_impr', 'ranking_change_impr', `extra_clicks_at_pos_${target}`, 'score', 'monthly_searches', 'volume_source', 'source'],
         rows.map(t => [
           t.label,
           t.intent,
@@ -128,6 +128,8 @@ export const TopicsTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
           t.rankingChange,
           Math.round(t.opportunity),
           t.score,
+          topicVol.get(t.key) ?? null,
+          topicVol.get(t.key) === undefined ? null : m.kwvol?.label || null,
           'Measured: Search Console; extra clicks Estimated (CTR model)'
         ])
       )
@@ -198,7 +200,7 @@ export const TopicsTab: React.FC<{ m: MarketCtx }> = ({ m }) => {
         icon={Layers}
         title="Topics"
         badge={<SourceBadge kind="measured" />}
-        subtitle={`${fmtN(nonBrand.filter(t => !t.isOther).length)} topics from ${fmtN(a.data.windows.cur?.rows.length || 0)} queries in ${a.windowDays ? `the last ${a.windowDays} days` : 'the data'}${hasPrev ? `, compared with the ${a.windowDays} days before` : ''}. Queries are grouped by shared words (stemmed; stop words, intent words and brand words removed).`}
+        subtitle={`${fmtN(nonBrand.filter(t => !t.isOther).length)} ${nonBrand.filter(t => !t.isOther).length === 1 ? 'topic' : 'topics'} from ${fmtN(a.data.windows.cur?.rows.length || 0)} queries in ${a.windowDays ? `the last ${a.windowDays} days` : 'the data'}${hasPrev ? `, compared with the ${a.windowDays} days before` : ''}. Queries are grouped by shared words (stemmed; stop words, intent words and brand words removed).`}
         right={
           <>
             {aiOk && m.canRun && (

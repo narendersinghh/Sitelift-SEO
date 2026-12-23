@@ -162,6 +162,8 @@ export function App({ onLogout }: { onLogout: () => void }) {
       stop = true;
     };
   }, [activeId, siteLoad.retry]);
+  // The page details belong to one screen of one project (menu, project switch, browser back).
+  useEffect(() => setSelectedDecliningItem(null), [activeId, activeTab]);
   // Screens that need the open project's data wait for it; workspace screens do not.
   const needsSite = !!viewTab && !['settings', 'users', 'deployment'].includes(viewTab as string);
 
@@ -357,6 +359,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
 
           {viewTab === 'dashboard' && activeWebsite && (
             <DashboardView
+              key={activeWebsite.id}
               website={activeWebsite}
               websites={websites}
               onSelectWebsite={handleSelectWebsite}
@@ -372,6 +375,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
 
           {viewTab === 'optimization_pipeline' && activeWebsite && (
             <OptimizationPipelineView
+              key={activeWebsite.id}
               website={activeWebsite}
               onOpenPageDetail={item => setSelectedDecliningItem(item)}
               onNavigateToCategoryRules={() => handleNavigateToTab('category_rules')}
@@ -381,6 +385,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
 
           {viewTab === 'declining_pages' && activeWebsite && (
             <DecliningPagesView
+              key={activeWebsite.id}
               website={activeWebsite}
               onOpenPageDetail={item => setSelectedDecliningItem(item)}
               onOpenCategories={() => handleNavigateToTab('category_rules')}
@@ -389,6 +394,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
 
           {viewTab === 'all_pages' && activeWebsite && (
             <AllPagesView
+              key={activeWebsite.id}
               website={activeWebsite}
               onOpenPageDetail={item => setSelectedDecliningItem(item)}
               onOpenCategories={() => handleNavigateToTab('category_rules')}
@@ -400,6 +406,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
 
           {viewTab === 'keywords' && activeWebsite && (
             <KeywordsView
+              key={activeWebsite.id}
               website={activeWebsite}
               onRefresh={refreshAllData}
             />
@@ -407,6 +414,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
 
           {viewTab === 'insights' && activeWebsite && (
             <InsightsView
+              key={activeWebsite.id}
               website={activeWebsite}
               onNavigateToActivities={() => handleNavigateToTab('activities')}
             />
@@ -414,21 +422,23 @@ export function App({ onLogout }: { onLogout: () => void }) {
 
           {viewTab === 'ai_visibility' && activeWebsite && (
             <AiVisibilityView
+              key={activeWebsite.id}
               website={activeWebsite}
               onNavigateToConnections={() => handleNavigateToTab('connections')}
             />
           )}
 
           {viewTab === 'activities' && activeWebsite && (
-            <ActivitiesView website={activeWebsite} />
+            <ActivitiesView key={activeWebsite.id} website={activeWebsite} />
           )}
 
           {viewTab === 'reports' && activeWebsite && (
-            <ReportsView website={activeWebsite} />
+            <ReportsView key={activeWebsite.id} website={activeWebsite} />
           )}
 
           {viewTab === 'connections' && activeWebsite && (
             <ConnectionsView
+              key={activeWebsite.id}
               website={activeWebsite}
               onRefresh={refreshAllData}
               onNavigateToSettings={() => handleNavigateToTab('settings')}
@@ -448,12 +458,13 @@ export function App({ onLogout }: { onLogout: () => void }) {
 
           {viewTab === 'category_rules' && activeWebsite && (
             <CategoryRulesView
+              key={activeWebsite.id}
               website={activeWebsite}
               onRefresh={refreshAllData}
             />
           )}
 
-          {viewTab === 'sync_logs' && <LogsView website={activeWebsite} onRefresh={refreshAllData} />}
+          {viewTab === 'sync_logs' && <LogsView key={activeWebsite?.id} website={activeWebsite} onRefresh={refreshAllData} />}
 
           {viewTab === 'users' && (
             <UsersView onRefresh={refreshAllData} />
@@ -466,8 +477,8 @@ export function App({ onLogout }: { onLogout: () => void }) {
           {viewTab === 'deployment' && <UpdatesView />}
           {/* Research modules: "This project" or "Any website" (research websites, see docs/RESEARCH_TARGETS.md). */}
           {viewTab === 'audit' && <AuditHome projects={websites} project={activeWebsite} onSelectProject={handleSelectWebsite} />}
-          {viewTab === 'competitors' && <ResearchScope module="competitors" title="Competitor analysis" project={activeWebsite}>{w => <CompetitorsView website={w} />}</ResearchScope>}
-          {viewTab === 'market' && <ResearchScope module="market" title="Market analysis" project={activeWebsite}>{w => <MarketView website={w} />}</ResearchScope>}
+          {viewTab === 'competitors' && <ResearchScope module="competitors" title="Competitor analysis" project={activeWebsite}>{w => <CompetitorsView key={w.id} website={w} />}</ResearchScope>}
+          {viewTab === 'market' && <ResearchScope module="market" title="Market analysis" project={activeWebsite}>{w => <MarketView key={w.id} website={w} />}</ResearchScope>}
           </>}
           </Suspense>
           </ErrorBoundary>

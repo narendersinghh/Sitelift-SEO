@@ -21,7 +21,7 @@ Data is stored in `../../sitelift-data` relative to `api/`, which keeps it outsi
 2. Upload the key in **Settings → Google**.
 3. Enable the Search Console API, the Google Analytics Data API and the Google Analytics Admin API. The app gives you one-click links for these.
 4. Add the service-account email as a user in Search Console and as a Viewer in GA4.
-5. On **API Connection**, pick the properties for each website. Sitelift imports the last 90 days and then refreshes the data daily.
+5. On **API Connection**, pick the properties for each website. Sitelift imports the last 180 days, then refreshes the data daily and keeps the older days for a year (Settings, Storage).
 
 ## Scheduler (automatic syncs)
 
@@ -65,7 +65,7 @@ The update source is filled in already: repository `narendersinghh/Sitelift-SEO`
 
 Updates need no GitHub Action. The built app is committed in the repository's `release/` folder, and the updater installs that folder from the commit (or release) it downloads. After changing the code, run `npm run release` and commit `release/` together with the source.
 
-Before replacing any files, the app backs itself up to `sitelift-data/backups/`. It keeps the last three backups, and you can restore any of them from the same page. The data folder is never touched.
+Before replacing any files, the app backs itself up to `sitelift-data/backups/`. It keeps the last three backups, and you can restore any of them from the same page. The new files are copied first and then swapped in one go; if anything fails, the installed version stays as it was. The scheduler also keeps a daily copy of users, settings, projects, tasks and reports for 7 days in `sitelift-data/backups/daily/`. The data folder is never touched.
 
 ## Local development
 

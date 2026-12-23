@@ -51,6 +51,7 @@ function pages_route(array $me, string $r1, string $method): void
         }
         try {
             $res = psm_collect($site, microtime(true) + PSM_BUDGET);
+            $res = psm_keep_old($res, psm_cached($sid));
             module_write('sitemaps', $sid, 'latest', $res);
         } finally {
             if ($lock) {
@@ -70,6 +71,21 @@ function psm_site(array $me, string $id): array
         json_error(422, 'NO_SITE', 'A project id is required.');
     }
     return module_site($me, $id);
+}
+
+/** Did a read without URLs fail, as opposed to a website that has no sitemap (404) or an empty one? */
+function psm_failed(array $res): bool
+{
+    return !$res['checked'] || $res['truncated'] || array_filter($res['checked'], fn($c) => !in_array($c['status'], [200, 404, 410], true)) || array_filter($res['sitemaps'], fn($s) => $s['status'] === 200 && isset($s['error']));
+}
+
+/** When nothing could be read this time (website down, timeout), keep the stored list and say so. */
+function psm_keep_old(array $res, array $old): array
+{
+    if ($res['urls'] || empty($old['urls']) || $old['host'] !== $res['host'] || !psm_failed($res)) {
+        return $res;
+    }
+    return ['errors' => array_merge($res['errors'], ['No URLs could be read this time, so the list of ' . substr((string) $old['fetchedAt'], 0, 10) . ' is kept.'])] + $old;
 }
 
 function psm_empty(): array

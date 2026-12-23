@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { assignableUsers, assigneeFields, assigneeName, type Assignee } from '../../services/assignees';
+import { assignableUsers, assigneeFields, assigneeName, userLabel, type Assignee } from '../../services/assignees';
 
 const LEGACY = '__legacy';
 
@@ -15,7 +15,7 @@ export function AssigneeSelect({ value, websiteId, onChange, className, id, aria
     <select id={id} aria-label={ariaLabel || 'Assigned to'} disabled={disabled} value={sel} onClick={e => e.stopPropagation()} onChange={e => { const v = e.target.value; if (v !== LEGACY) onChange(assigneeFields(v)); }} className={className}>
       <option value="">Unassigned</option>
       {legacy && <option value={LEGACY}>{name}</option>}
-      {users.map(u => <option key={u.id} value={u.id}>{u.name || u.email}{u.title ? ` (${u.title})` : ''}</option>)}
+      {users.map(u => <option key={u.id} value={u.id}>{userLabel(u)}{u.title ? ` (${u.title})` : ''}</option>)}
     </select>
   );
 }

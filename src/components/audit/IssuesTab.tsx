@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, ChevronDown, ChevronRight, Download, ExternalLink, EyeOff, Loader2, Search, Table2 } from 'lucide-react';
+import { Check, CheckCircle2, ChevronDown, ChevronRight, Copy, Download, ExternalLink, EyeOff, Loader2, Search, Table2 } from 'lucide-react';
 import Modal from '../ui/Modal';
 import { DropdownMenu } from '../reports/reportUi';
 import { auditApi } from '../../services/auditApi';
@@ -27,6 +27,8 @@ export const IssuesTab: React.FC<{
 }> = ({ siteId, run, version, home, openIssue, onOpenPage, onShowPages, canHide, onStatus }) => {
   const [undo, setUndo] = useState<{ rules: AuditHiddenRule[]; text: string } | null>(null);
   const [hiding, setHiding] = useState(false);
+  /** The rules as last saved: the server takes the whole list, and `data` is only read again after a save. */
+  const rules = useRef<AuditHiddenRule[]>([]);
   const [data, setData] = useState<AuditIssuesResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
@@ -43,7 +45,11 @@ export const IssuesTab: React.FC<{
     setError(null);
     auditApi
       .issues(siteId, run)
-      .then(r => !off && setData(r))
+      .then(r => {
+        if (off) return;
+        rules.current = r.hidden || [];
+        setData(r);
+      })
       .catch(e => !off && setError(errorMessage(e, 'Could not load the issues.')));
     return () => {
       off = true;
@@ -84,12 +90,15 @@ export const IssuesTab: React.FC<{
     return out;
   }, [items, group]);
 
-  const saveHidden = async (rules: AuditHiddenRule[], text: string | null) => {
-    const before = data?.hidden || [];
+  const saveHidden = async (next: AuditHiddenRule[], text: string | null) => {
+    if (hiding) return;
+    const before = rules.current;
     setHiding(true);
     setExportError(null);
     try {
-      onStatus(await auditApi.saveHidden(siteId, rules));
+      const s = await auditApi.saveHidden(siteId, next);
+      rules.current = next;
+      onStatus(s);
       setUndo(text ? { rules: before, text } : null);
     } catch (e) {
       setExportError(errorMessage(e, 'Could not hide this.'));
@@ -98,8 +107,9 @@ export const IssuesTab: React.FC<{
     }
   };
   const hide = (issue: AuditIssueItem, url: string) => {
-    if (!url) setOpen(null);
-    saveHidden([...(data?.hidden || []), { issue: issue.id, url }], url ? `"${issue.title}" is hidden for ${shortUrl(url, home)}.` : `"${issue.title}" is hidden on this website.`);
+    if (rules.current.some(r => r.issue === issue.id && r.url === url)) return;
+    if (!url || issue.count <= 1) setOpen(null);
+    saveHidden([...rules.current, { issue: issue.id, url }], url ? `"${issue.title}" is hidden for ${shortUrl(url, home)}.` : `"${issue.title}" is hidden on this website.`);
   };
 
   const exportAll = async () => {
@@ -254,6 +264,7 @@ export const IssuesTab: React.FC<{
           onOpenPage={onOpenPage}
           onShowPages={() => onShowPages(openItem.id)}
           onHide={canHide ? url => hide(openItem, url) : undefined}
+          hiding={hiding}
           version={version}
         />
       )}
@@ -262,6 +273,7 @@ export const IssuesTab: React.FC<{
 };
 
 const LIMIT = 50;
+const COPY_MAX = 20000;
 
 const IssueDrawer: React.FC<{
   siteId: string;
@@ -273,8 +285,11 @@ const IssueDrawer: React.FC<{
   onOpenPage: (id: number) => void;
   onShowPages: () => void;
   onHide?: (url: string) => void;
+  /** A hide is being saved: no second one until it is done. */
+  hiding: boolean;
   version: number;
-}> = ({ siteId, run, item, hasPrev, home, onClose, onOpenPage, onShowPages, onHide, version }) => {
+}> = ({ siteId, run, item, hasPrev, home, onClose, onOpenPage, onShowPages, onHide, hiding, version }) => {
+  const [copied, setCopied] = useState('');
   const [q, setQ] = useState('');
   const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
@@ -318,6 +333,25 @@ const IssueDrawer: React.FC<{
     }
   };
 
+  /** Copy the affected URLs (those that match the filter), one per line. */
+  const copyUrls = async () => {
+    setCopied('…');
+    try {
+      const urls = new Set<string>();
+      for (let off = 0, total = 1; off < total && off < COPY_MAX; off += 500) {
+        const r = await auditApi.issue(siteId, item.id, { q: query, offset: off, limit: 500, run });
+        total = r.total;
+        r.rows.forEach(x => urls.add(x.url));
+      }
+      await navigator.clipboard.writeText([...urls].join('\n'));
+      setCopied(`Copied ${fmtN(urls.size)}`);
+      window.setTimeout(() => setCopied(''), 2500);
+    } catch (e) {
+      setCopied('');
+      setError(errorMessage(e, 'Could not copy the URLs.'));
+    }
+  };
+
   const titleId = 'audit-issue-title';
   return (
     <Modal
@@ -357,7 +391,16 @@ const IssueDrawer: React.FC<{
             {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
             CSV
           </button>
-          {onHide && (
+          <button type="button" className={btnGhost} onClick={copyUrls} disabled={!!copied || !data?.total} title={query ? 'Copy the URLs that match the filter, one per line' : 'Copy all affected URLs, one per line'}>
+            {copied === '…' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied && copied !== '…' ? copied : 'Copy URLs'}
+          </button>
+          {onHide && hiding && (
+            <span className={btnGhost + ' opacity-50'} role="status">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Hiding
+            </span>
+          )}
+          {onHide && !hiding && (
             <DropdownMenu
               label="Hide this issue"
               triggerClassName={btnGhost}
@@ -409,7 +452,7 @@ const IssueDrawer: React.FC<{
                       </a>
                     )}
                     {onHide && !item.site && (
-                      <button type="button" className="ml-auto text-slate-300 hover:text-slate-700 shrink-0 mt-0.5" onClick={() => onHide(r.url)} aria-label={`Hide this issue for ${r.url}`} title="Hide this issue for this URL">
+                      <button type="button" disabled={hiding} className="ml-auto text-slate-300 hover:text-slate-700 shrink-0 mt-0.5 disabled:opacity-40" onClick={() => onHide(r.url)} aria-label={`Hide this issue for ${r.url}`} title="Hide this issue for this URL">
                         <EyeOff className="w-3.5 h-3.5" />
                       </button>
                     )}

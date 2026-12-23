@@ -37,12 +37,12 @@ declare(strict_types=1);
  * <fixtures>/home/<host>.html). Never set it in production.
  */
 
+require_once __DIR__ . '/integ_geo.php';
+
 const MARKET_SUGGEST_TTL = 30 * 86400;
 const MARKET_SERP_TTL = 7 * 86400;
 const MARKET_QUESTION_MODIFIERS = ['how', 'what', 'why', 'when', 'where', 'which', 'who', 'can', 'is', 'does', 'best', 'vs', 'for', 'near me', 'cost'];
 const MARKET_SUFFIX_MODIFIERS = ['for', 'vs', 'near me', 'cost'];
-// Google Ads geo target ids (2000 + ISO 3166 numeric) for DataForSEO.
-const MARKET_LOCATIONS = ['us' => 2840, 'gb' => 2826, 'uk' => 2826, 'in' => 2356, 'ca' => 2124, 'au' => 2036, 'de' => 2276, 'fr' => 2250, 'ae' => 2784, 'sg' => 2702, 'nz' => 2554, 'za' => 2710, 'ie' => 2372, 'es' => 2724, 'it' => 2380, 'nl' => 2528, 'br' => 2076, 'mx' => 2484, 'sa' => 2682, 'jp' => 2392];
 // DataForSEO list price for the live Google Ads search volume endpoint, per request of up to 1,000 keywords.
 const MARKET_DFS_TASK_PRICE = 0.075;
 
@@ -582,7 +582,7 @@ function market_gsc_multi(array $site, string $siteUrl, array $reqs): array
     if (market_fake_dir()) {
         $out = [];
         foreach ($reqs as $k => $r) {
-            $out[$k] = market_fake_gsc((string) $site['id'], $r);
+            $out[$k] = is_file(market_fake_dir() . '/gsc/fail-' . $k) ? [503, ['error' => ['code' => 503, 'message' => 'Test failure']]] : market_fake_gsc((string) $site['id'], $r);
         }
         return $out;
     }
@@ -719,9 +719,21 @@ function market_gsc_refresh(array $site): array
         } else {
             $errors[] = "pages: {$e}";
         }
-        // Keep older stored days so history grows past Search Console's 16 months.
         $old = module_read('market', $sid, 'gsc', null);
         $sameBrand = is_array($old) && ($old['brandTerms'] ?? null) == $brandTerms;
+        if ($errors && is_array($old)) {
+            $topPages = $topPages ?: (array) ($old['topPages'] ?? []);
+            // A request failed whose answer the stored data does have: series and windows of different fetches do not
+            // compare, so the stored set stays as it is and the next refresh tries again (at most 45 days).
+            $lost = array_filter(array_keys($wins), fn($k) => $windows[$k] === null && is_array($old['windows'][$k] ?? null));
+            $lost = $lost || ($sameBrand && array_filter(['brand', 'nonBrand'], fn($k) => isset($res[$k]) && $daily[$k] === null && is_array($old['daily'][$k] ?? null)));
+            if ($lost && $sameBrand && strtotime((string) $old['fetchedAt']) > time() - 45 * 86400) {
+                $old['errors'] = array_merge($errors, ['the data fetched on ' . substr((string) $old['fetchedAt'], 0, 10) . ' is kept']);
+                module_write('market', $sid, 'gsc', $old);
+                return $old;
+            }
+        }
+        // Keep older stored days so history grows past Search Console's 16 months.
         foreach (['total', 'brand', 'nonBrand'] as $k) {
             if ($daily[$k] === null || !is_array($old) || !is_array($old['daily'][$k] ?? null) || ($k !== 'total' && !$sameBrand)) {
                 continue;
@@ -775,9 +787,10 @@ function market_volumes_run(array $me, array $site, array $b): array
     if (($set['dataforseoLogin'] === '' || $set['dataforseoPassword'] === '') && !market_fake_dir()) {
         json_error(422, 'NO_KEY', 'Add your DataForSEO login and API password in Market analysis settings first.');
     }
-    $loc = MARKET_LOCATIONS[$set['country']] ?? null;
+    $geo = ads_geo_constant((string) $set['country']); // DataForSEO uses Google's country ids
+    $loc = $geo === null ? null : (int) substr($geo, strrpos($geo, '/') + 1);
     if ($loc === null) {
-        json_error(422, 'UNSUPPORTED_COUNTRY', 'DataForSEO volumes are available here for: ' . implode(', ', array_unique(array_keys(MARKET_LOCATIONS))) . '. Change the country in settings.');
+        json_error(422, 'UNSUPPORTED_COUNTRY', 'DataForSEO volumes are not available here for the country "' . $set['country'] . '". Change the country in settings.');
     }
     $kws = market_volume_keywords($b['keywords'] ?? [], $set['dataforseoMaxKeywords']);
     if (!$kws) {
@@ -1718,7 +1731,7 @@ function market_cron_task(array $site, array &$b, array &$ctx): void
     }
     $sid = (string) $site['id'];
     $meta = market_gsc_meta(module_read('market', $sid, 'gsc', null));
-    $fresh = $meta && strtotime($meta['fetchedAt']) > time() - 28 * 86400;
+    $fresh = $meta && !$meta['errors'] && strtotime($meta['fetchedAt']) > time() - 28 * 86400;
     $recentTry = isset($b['marketLastTry']) && (int) $b['marketLastTry'] > time() - 12 * 3600;
     if ($fresh || $recentTry || cron_time_left($ctx) < 60) {
         return;

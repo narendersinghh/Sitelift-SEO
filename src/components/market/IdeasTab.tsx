@@ -9,6 +9,7 @@ import { IndexBars, Sparkline } from './charts';
 import { CsvButton, IntentBadge, Note, Pill, Section, Select, SortTh, SourceBadge, btnGhost, btnPrimary, downloadCsv, fmtDateTime, fmtN, inputCls, sortRows, type SortState } from './ui';
 import { MONTHS } from '../../services/marketEngine';
 import { fmtBidRange, fmtComp } from './VolumeTab';
+import { TrackKeyword, useKeywordTracker } from '../integrations/TrackKeyword';
 
 const SOURCE_LABEL: Record<string, string> = {
   autocomplete: 'Autocomplete',
@@ -48,6 +49,7 @@ export const IdeasTab: React.FC<{ m: MarketCtx; onOpenSettings: () => void }> = 
   const prov = m.server!.providers;
   const volumes = m.server?.volumes || null;
   const ext = m.external;
+  const tracker = useKeywordTracker(m.website, { country: set.country, language: set.language, tag: 'market-idea', external: ext });
   const integ = m.integrations;
   const kwItems = m.kwvol?.items || {};
   const extSeeds = m.server?.target?.keywords || [];
@@ -164,7 +166,7 @@ export const IdeasTab: React.FC<{ m: MarketCtx; onOpenSettings: () => void }> = 
         rows.map(i => {
           const v = vol(i.text);
           const k = kv(i.text);
-          return [i.text, ext ? null : STATUS_LABEL[i.status], i.isQuestion ? 'yes' : 'no', i.intent.intent, i.sources.map(s => SOURCE_LABEL[s] || s).join('; '), i.seeds.join('; '), i.topicLabel, i.gsc?.impressions ?? null, i.gsc?.clicks ?? null, i.gsc?.position === null || i.gsc?.position === undefined ? null : +i.gsc.position.toFixed(1), i.tracked ? 'yes' : 'no', i.competitorDomains.join('; '), v?.volume ?? null, v?.cpc ?? null, v?.competition ?? null, k?.volume ?? null, k?.competition ?? null, k?.lowBid ?? null, k?.highBid ?? null, k ? m.kwvol?.label || null : null, metaBy.get(i.text)?.link ?? null];
+          return [i.text, ext ? null : STATUS_LABEL[i.status], i.isQuestion ? 'yes' : 'no', i.intent.intent, i.sources.map(s => SOURCE_LABEL[s] || s).join('; '), i.seeds.join('; '), i.topicLabel, i.gsc?.impressions ?? null, i.gsc?.clicks ?? null, i.gsc?.position === null || i.gsc?.position === undefined ? null : +i.gsc.position.toFixed(1), tracker.has(i.text) ? 'yes' : 'no', i.competitorDomains.join('; '), v?.volume ?? null, v?.cpc ?? null, v?.competition ?? null, k?.volume ?? null, k?.competition ?? null, k?.lowBid ?? null, k?.highBid ?? null, k ? m.kwvol?.label || null : null, metaBy.get(i.text)?.link ?? null];
         })
       )
     );
@@ -471,7 +473,7 @@ export const IdeasTab: React.FC<{ m: MarketCtx; onOpenSettings: () => void }> = 
                         <input type="checkbox" checked={sel.has(i.text)} onChange={() => toggle(i.text)} aria-label={`Select ${i.text}`} className="accent-[#101ec5]" />
                       </td>
                     )}
-                    <td className="px-2.5 py-1.5 max-w-[340px]">
+                    <td className="px-2.5 py-1.5 min-w-[200px] sm:min-w-[240px] max-w-[340px]">
                       <div className="flex flex-wrap items-center gap-1.5">
                         {meta?.link ? (
                           <a href={meta.link} target="_blank" rel="noopener noreferrer" className="font-medium text-slate-900 break-words hover:text-[#101ec5]">
@@ -481,7 +483,7 @@ export const IdeasTab: React.FC<{ m: MarketCtx; onOpenSettings: () => void }> = 
                           <span className="font-medium text-slate-900 break-words">{i.text}</span>
                         )}
                         <IntentBadge intent={i.intent.intent} title={`Rule: ${i.intent.rule}`} />
-                        {i.tracked && <Pill className="bg-slate-100 border-slate-300 text-slate-700">Tracked</Pill>}
+                        <TrackKeyword t={tracker} keyword={i.text} intent={i.intent.intent} />
                       </div>
                       <div className="flex flex-wrap items-center gap-1 mt-1">
                         {i.sources.map(s => (
@@ -519,7 +521,7 @@ export const IdeasTab: React.FC<{ m: MarketCtx; onOpenSettings: () => void }> = 
               {!rows.length && (
                 <tr>
                   <td colSpan={ext ? 6 : 10} className="px-3 py-6 text-center text-slate-500">
-                    {m.ideas.length ? 'No ideas match these filters.' : 'No ideas yet.'}
+                    {m.ideas.length ? 'No ideas match these filters. Clear a filter to see more.' : 'No ideas yet. Run the expansion above to collect some.'}
                   </td>
                 </tr>
               )}

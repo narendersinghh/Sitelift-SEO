@@ -75,9 +75,9 @@ export const Section: React.FC<{ icon: React.FC<{ className?: string }>; title: 
   </section>
 );
 
-export const Kpi: React.FC<{ label: string; value: React.ReactNode; source: SourceKind; sub?: React.ReactNode; pill?: React.ReactNode; title?: string }> = ({ label, value, source, sub, pill, title }) => (
-  <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 min-w-0" title={title}>
-    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+export const Kpi: React.FC<{ label: string; value: React.ReactNode; source: SourceKind; sub?: React.ReactNode; pill?: React.ReactNode; title?: string; className?: string }> = ({ label, value, source, sub, pill, title, className = '' }) => (
+  <div className={`p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 min-w-0 ${className}`} title={title}>
+    <div className="flex flex-wrap items-center content-start gap-x-1.5 gap-y-1 lg:max-2xl:min-h-11">
       <span className="text-xs uppercase font-bold text-slate-500 tracking-wider leading-tight pt-0.5 min-w-0">{label}</span>
       <SourceBadge kind={source} />
     </div>
@@ -141,7 +141,7 @@ export function SortTh<K extends string>({ k, sort, onSort, children, align = 'r
     <th className={`px-2.5 py-2 text-xs uppercase font-bold text-slate-500 tracking-wider whitespace-nowrap ${align === 'right' ? 'text-right' : 'text-left'}`} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} title={title}>
       <button type="button" onClick={() => onSort({ key: k, dir: active && sort.dir === 'desc' ? 'asc' : 'desc' })} className={`inline-flex items-center gap-1 uppercase tracking-wider hover:text-slate-800 ${active ? 'text-slate-800' : ''}`}>
         {children}
-        <Icon className="w-3 h-3" />
+        <Icon className="w-3 h-3 shrink-0" />
       </button>
     </th>
   );
