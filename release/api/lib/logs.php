@@ -274,7 +274,7 @@ function logs_activity_append(array $entry): void
                 if ($same && strtotime((string) ($prev['at'] ?? '')) >= time() - LOGS_MERGE_WINDOW) {
                     $prev['count'] = (int) ($prev['count'] ?? 1) + 1;
                     $prev['at'] = $entry['at'];
-                    $lines[$i] = json_encode($prev, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                    $lines[$i] = json_encode($prev, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
                     $rest = implode("\n", array_slice($lines, $i)) . "\n";
                     ftruncate($fp, $offsets[$i]);
                     fseek($fp, $offsets[$i]);
@@ -286,7 +286,7 @@ function logs_activity_append(array $entry): void
             }
         }
         fseek($fp, 0, SEEK_END);
-        fwrite($fp, json_encode($entry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+        fwrite($fp, json_encode($entry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
         fflush($fp);
     } finally {
         fclose($fp);
@@ -583,11 +583,12 @@ function logs_errors_text(array $items): string
     return implode("\n", $lines) . "\n";
 }
 
-function logs_activity_text(array $items, int $days): string
+function logs_activity_text(array $items, int $days, string $filters = ''): string
 {
     $lines = [
         'Sitelift activity log',
         'Exported: ' . gmdate('Y-m-d H:i:s') . ' UTC  ·  Last ' . $days . ' days  ·  ' . count($items) . ' ' . (count($items) === 1 ? 'entry' : 'entries'),
+        ...($filters !== '' ? ['Filters: ' . $filters] : []),
         str_repeat('=', 78),
     ];
     $sites = [];
@@ -636,6 +637,21 @@ function logs_ids_param($v): array
     return array_values(array_filter(array_map('strval', array_slice($v, 0, 5000)), fn($s) => preg_match('/^[A-Za-z0-9_-]{1,60}$/', $s)));
 }
 
+/** Errors thrown by a browser extension (its own code is the first stack frame) are not errors of this app. */
+function logs_is_extension_error(string $message, string $detail): bool
+{
+    $ext = '[a-z-]*extension:\/\/';
+    if (preg_match('/' . $ext . '/i', $message)) {
+        return true;
+    }
+    foreach (preg_split('/\r?\n/', trim($detail)) ?: [] as $i => $line) {
+        if (preg_match('/^\s*(at\s|[^\s]*@)|^\s*[a-z-]+:\/\//i', $line) && strpos($line, '://') !== false) {
+            return (bool) preg_match('/' . $ext . '/i', $line);
+        }
+    }
+    return false;
+}
+
 function logs_route(string $r1, string $r2, string $method): void
 {
     /* Error report from the browser: signed-in users, or anonymous with a strict per-IP limit (login page). */
@@ -650,6 +666,9 @@ function logs_route(string $r1, string $r2, string $method): void
         $source = (string) ($b['source'] ?? 'frontend');
         if (!in_array($source, LOGS_ERROR_SOURCES, true) || $source === 'backend' || $source === 'scheduler') {
             $source = 'frontend';
+        }
+        if ($source === 'frontend' && logs_is_extension_error((string) ($b['message'] ?? ''), (string) ($b['detail'] ?? ''))) {
+            json_out(['success' => true, 'ignored' => true]);
         }
         log_error_event(
             $source,
@@ -714,9 +733,6 @@ function logs_route(string $r1, string $r2, string $method): void
         $retention = logs_config()['activityRetentionDays'];
         $days = max(1, min($retention, (int) ($_GET['days'] ?? $retention) ?: $retention));
         $items = logs_activity_read($days);
-        if ($r2 === 'export') {
-            logs_send_text('sitelift-activity-' . gmdate('Ymd') . '.txt', logs_activity_text($items, $days));
-        }
         // Filter options come from the whole period, before the user/action/search filters.
         $usersSeen = [];
         $actions = [];
@@ -745,6 +761,15 @@ function logs_route(string $r1, string $r2, string $method): void
             }
             return true;
         }));
+        if ($r2 === 'export') { // the download has the same filters as the list on screen
+            $by = [];
+            foreach (['User' => $user === '' ? '' : ($usersSeen[$user === '_anon' ? '' : $user]['name'] ?? $user), 'Action' => $action, 'Search' => $q] as $k => $v) {
+                if ($v !== '') {
+                    $by[] = $k . ': ' . preg_replace('/\s+/', ' ', $v);
+                }
+            }
+            logs_send_text('sitelift-activity-' . gmdate('Ymd') . '.txt', logs_activity_text($items, $days, implode('  ·  ', $by)));
+        }
         $limit = max(1, min(500, (int) ($_GET['limit'] ?? 50) ?: 50));
         $offset = max(0, (int) ($_GET['offset'] ?? 0));
         ksort($actions);

@@ -862,20 +862,24 @@ function cmp_run_step(array $site, float $budget): array
         if (!$prov['live']) {
             return cmp_run_update($sid, fn($r) => array_merge($r, ['status' => 'failed', 'message' => $prov['message']]));
         }
+        $id = $state['id'];
         $results = is_array($run['results'] ?? null) ? $run['results'] : [];
         $deadline = microtime(true) + $budget;
         $m = $run['market'];
         if (($run['phase'] ?? 'serp') === 'volumes') {
             cmp_run_volumes($run, $site, min($budget, 25.0));
             cmp_save($sid, 'runs/' . $state['id'], $run);
-            $state = cmp_run_update($sid, function ($r) use ($run) {
+            $state = cmp_run_update($sid, function ($r) use ($run, $state) {
+                if (($r['id'] ?? '') !== $state['id']) {
+                    return $r; // stopped and started again meanwhile: the new run is not ours to change
+                }
                 $r['phase'] = $run['phase'];
                 $r['weights'] = cmp_weights_public($run['weights']);
                 $r['volumesPending'] = count($run['volPending'] ?? []);
                 $r['lastStepAt'] = gmdate('c');
                 return $r;
             });
-            if ($run['phase'] === 'volumes' || microtime(true) > $deadline - 2) {
+            if ($run['phase'] === 'volumes' || microtime(true) > $deadline - 2 || ($state['id'] ?? '') !== $id || ($state['status'] ?? '') !== 'running') {
                 return $state;
             }
         }
@@ -887,6 +891,10 @@ function cmp_run_step(array $site, float $budget): array
         $errors = [];
         $fatal = '';
         while ($pos < $total && microtime(true) < $deadline) {
+            $now = cmp_run_state($sid);
+            if (($now['id'] ?? '') !== $id || ($now['status'] ?? '') !== 'running') {
+                break; // stopped (or started again) while this step works: no more paid searches
+            }
             $it = $run['sample'][$pos];
             $q = (string) $it['keyword'];
             $hit = cmp_serp_cached($q, $m['country'], $m['language'], $m['device'], $depth);
@@ -900,7 +908,14 @@ function cmp_run_step(array $site, float $budget): array
                     $results[$it['key']] = ['k' => $q, 'w' => $it['weight'], 'ws' => $it['weightSource'], 'e' => mb_substr((string) $r['error'], 0, 200)];
                     $pos++;
                     if ($streak >= 3) {
+                        // The provider is down or refuses the key: a resumed run searches these three again.
                         $fatal = (string) $r['error'];
+                        $pos -= $streak;
+                        $c['failed'] -= $streak;
+                        array_splice($errors, -$streak);
+                        foreach (array_slice($run['sample'], $pos, $streak) as $x) {
+                            unset($results[$x['key']]);
+                        }
                         break;
                     }
                     continue;
@@ -932,14 +947,17 @@ function cmp_run_step(array $site, float $budget): array
         $run['results'] = $results;
         cmp_save($sid, 'runs/' . $state['id'], $run);
         $done = $pos >= $total;
-        $state = cmp_run_update($sid, function ($r) use ($pos, $c, $errors, $fatal, $done) {
+        $state = cmp_run_update($sid, function ($r) use ($id, $pos, $c, $errors, $fatal, $done) {
+            if (($r['id'] ?? '') !== $id) {
+                return $r;
+            }
             $r['pos'] = $pos;
             foreach ($c as $k => $v) {
                 $r[$k] = (int) ($r[$k] ?? 0) + $v;
             }
             $r['errors'] = array_slice(array_merge($r['errors'] ?? [], $errors), -50);
             $r['lastStepAt'] = gmdate('c');
-            if ($fatal !== '') {
+            if ($fatal !== '' && $r['status'] === 'running') {
                 $r['status'] = 'failed';
                 $r['message'] = 'Stopped after 3 failed searches in a row: ' . $fatal;
             } elseif ($done) {
@@ -949,7 +967,7 @@ function cmp_run_step(array $site, float $budget): array
             }
             return $r;
         });
-        if ($done && $fatal === '') {
+        if ($done && ($state['id'] ?? '') === $id) {
             cmp_run_finish($sid, $state, $run);
         }
         return $state;

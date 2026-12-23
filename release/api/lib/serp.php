@@ -6,6 +6,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/integ_geo.php';
+
 function serp_settings(array $override = []): array
 {
     $s = read_json('state/sitelift_global_settings.json', []) ?: [];
@@ -76,10 +78,14 @@ function serp_search(array $cfg, string $q, string $country, string $lang, strin
             $organic[] = [(int) ($o['position'] ?? count($organic) + 1), $o['link'] ?? '', $o['title'] ?? ''];
         }
     } elseif ($p === 'dataforseo') {
+        $geo = ads_geo_constant($country); // DataForSEO uses Google's country ids
+        if ($geo === null) {
+            return ['error' => 'DataForSEO: the country "' . $country . '" is not supported. Choose another country for this keyword.'];
+        }
         // apiKey = "login:password" or base64 of it.
         $auth = strpos($cfg['apiKey'], ':') !== false ? base64_encode($cfg['apiKey']) : $cfg['apiKey'];
         [$st, $j] = http_request('POST', 'https://api.dataforseo.com/v3/serp/google/organic/live/regular', ['Authorization' => 'Basic ' . $auth, 'Content-Type' => 'application/json'], [[
-            'keyword' => $q, 'location_code' => ['us' => 2840, 'gb' => 2826, 'uk' => 2826, 'in' => 2356, 'ca' => 2124, 'au' => 2036, 'de' => 2276, 'fr' => 2250, 'ae' => 2784, 'sg' => 2702, 'nz' => 2554, 'za' => 2710][$country] ?? 2840, 'language_code' => $lang, 'device' => $device, 'depth' => $num, 'se_domain' => 'google.com',
+            'keyword' => $q, 'location_code' => (int) substr($geo, strrpos($geo, '/') + 1), 'language_code' => $lang, 'device' => $device, 'depth' => $num, 'se_domain' => 'google.com',
         ]], 90);
         $task = $j['tasks'][0] ?? [];
         if ($st !== 200 || ($task['status_code'] ?? 0) >= 40000) {

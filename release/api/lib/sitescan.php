@@ -7,6 +7,36 @@ declare(strict_types=1);
  * (no private, loopback or link-local IPs, re-checked on every redirect), at most 1.5 MB per page.
  */
 
+/**
+ * Is this a public internet address? The IPv4 address inside a mapped, compatible, NAT64 or 6to4 IPv6 address is
+ * checked instead of the wrapper, and the ranges PHP's filter lets through (carrier NAT, benchmarking, protocol
+ * assignments, multicast) count as private.
+ */
+function sitescan_ip_public(string $ip): bool
+{
+    $b = @inet_pton($ip);
+    if ($b === false || !filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+        return false;
+    }
+    if (strlen($b) === 16) {
+        $h = bin2hex($b);
+        $zero = str_repeat('0', 16);
+        foreach (['0000' . $zero . 'ffff' => 12, '00000000' . $zero => 12, '0064ff9b' . $zero => 12, '2002' => 2] as $prefix => $at) {
+            if (str_starts_with($h, (string) $prefix)) {
+                return sitescan_ip_public((string) inet_ntop(substr($b, $at, 4)));
+            }
+        }
+        return (ord($b[0]) & 0xe0) === 0x20 && !str_starts_with($h, '20010000'); // global unicast only, no Teredo
+    }
+    $n = ip2long($ip);
+    foreach (['100.64.0.0' => 10, '192.0.0.0' => 24, '198.18.0.0' => 15, '224.0.0.0' => 4] as $net => $bits) {
+        if (($n >> (32 - $bits)) === (ip2long($net) >> (32 - $bits))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 function sitescan_public_ip(string $host): ?string
 {
     $ips = filter_var($host, FILTER_VALIDATE_IP) ? [$host] : (gethostbynamel($host) ?: []);
@@ -17,7 +47,7 @@ function sitescan_public_ip(string $host): ?string
         if ($allowLoopback && str_starts_with($ip, '127.')) {
             continue;
         }
-        if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+        if (!sitescan_ip_public($ip)) {
             return null;
         }
     }

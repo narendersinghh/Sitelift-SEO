@@ -15,6 +15,7 @@ const AUDIT_LOST_SAMPLE = 500;      // historic URLs read from the Wayback Machi
 const AUDIT_LOST_CHECK = 200;       // of those, checked live at most
 const AUDIT_LOST_TIMEOUT = 45;      // seconds one Wayback CDX request may take (bounded by the step's time budget)
 const AUDIT_LOST_TRIES = 2;         // a full query, then a lighter one after a timeout or a 5xx answer
+const AUDIT_LOST_PAUSES = 5;         // pauses the website may ask for (429, 503); 3 in a row end the check
 const AUDIT_LOST_NOTE = 'Lost URLs check skipped:';
 const AUDIT_EXT_MAX_RUNNING = 2;    // audits of research websites running at the same time (workspace)
 const AUDIT_EXT_DAILY_PER_USER = 20; // audits of research websites one user may start per day (UTC)
@@ -164,16 +165,28 @@ function audit_phase_history(array &$state, array $site, float $deadline): void
     $file = audit_read_file($dir . '/lost.json', ['rows' => []]);
     $delay = max(0.25, (float) ($state['crawl']['delay'] ?? 0));
     while ($h['todo'] && microtime(true) < $deadline - 4) {
-        [$u, $ts] = array_shift($h['todo']);
+        $job = array_shift($h['todo']);
+        [$u, $ts] = $job;
         $r = audit_fetch_one($u, ['accept' => 'html', 'keep' => 1024, 'count' => 65536, 'timeout' => 10], 5);
-        $h['checked']++;
         if (in_array($r['status'], [429, 503], true)) {
-            // The site asked us to slow down: put the URL back and pause.
-            array_unshift($h['todo'], [$u, $ts]);
-            $h['checked']--;
+            // The site asked us to slow down: pause and try this URL once more, then leave it out (it is not "lost").
+            $h['row'] = (int) ($h['row'] ?? 0) + 1;
+            if ($h['row'] >= 3 || ($h['pauses'] ?? 0) >= AUDIT_LOST_PAUSES) {
+                $h['cut'] = count($h['todo']) + 1;
+                $h['todo'] = [];
+                $state['notes'][] = 'The Lost URLs check stopped early: the website kept asking the crawler to slow down (HTTP ' . $r['status'] . '). ' . $h['cut'] . ' archived URLs were not checked.';
+                break;
+            }
+            if (!empty($job[2])) {
+                continue;
+            }
+            array_unshift($h['todo'], [$u, $ts, 1]);
+            $h['pauses'] = (int) ($h['pauses'] ?? 0) + 1;
             $state['pausedUntil'] = time() + max(60, min(600, (int) (audit_retry_after($r['headers']) ?? 120)));
             break;
         }
+        $h['row'] = 0;
+        $h['checked']++;
         $redirected = count($r['chain']) > 1;
         $gone = in_array($r['status'], [404, 410], true);
         $failed = $r['status'] === 0 && !$redirected;
@@ -200,7 +213,8 @@ function audit_phase_history(array &$state, array $site, float $deadline): void
         $state['phase'] = 'domain';
     }
     unset($h);
-    audit_write_file($dir . '/lost.json', $file + ['archived' => $state['history']['archived'] ?? 0, 'checked' => $state['history']['checked'] ?? 0]);
+    audit_write_file($dir . '/lost.json', ['rows' => $file['rows'], 'archived' => $state['history']['archived'] ?? 0, 'checked' => $state['history']['checked'] ?? 0,
+        'done' => $state['phase'] !== 'history' && empty($state['history']['cut'])]);
 }
 
 /**
@@ -222,10 +236,17 @@ function audit_lost_retry(array $site, float $budget): array
     ignore_user_abort(true);
     @set_time_limit((int) $budget + 120);
     try {
-        $state = audit_current($siteId);
-        if (!$state || $state['status'] !== 'done') {
+        // The newest finished audit: the last one started can be a failed one.
+        $cur = audit_current($siteId);
+        $last = audit_latest_run(audit_runs($siteId));
+        $state = $last ? audit_state_load($siteId, (string) $last['id']) : null;
+        if (!$state || $state['status'] !== 'done' || ($cur && $cur['status'] === 'running')) {
             json_error(409, 'NOT_AVAILABLE', 'The Lost URLs check can be retried on the latest finished audit, while no other audit is running.');
         }
+        if (($state['pausedUntil'] ?? 0) > time()) {
+            return ['busy' => false, 'done' => false, 'waitUntil' => $state['pausedUntil'], 'note' => 'The website asked the crawler to slow down. The check goes on in ' . max(1, (int) ceil(($state['pausedUntil'] - time()) / 60)) . ' min.', 'lost' => audit_extra_summary($state)['lost']];
+        }
+        unset($state['pausedUntil']);
         $h = (array) ($state['history'] ?? []);
         $inProgress = !empty($h['retried']) && !isset($h['skipped']) && !isset($h['found']);
         if (!$inProgress && ($h['skipped'] ?? null) !== 'unavailable') {
@@ -247,11 +268,11 @@ function audit_lost_retry(array $site, float $budget): array
             if (($state['history']['skipped'] ?? null) !== 'unavailable') {
                 $state['notes'] = array_values(array_filter((array) ($state['notes'] ?? []), fn($n) => !str_starts_with((string) $n, AUDIT_LOST_NOTE)));
             }
-            unset($state['note']);
+            unset($state['note'], $state['pausedUntil']);
             audit_phase_finalize($state); // rebuilds issues.json, the score and summary.json with the new lost.json
         }
         audit_state_save($state);
-        return ['busy' => false, 'done' => $done, 'note' => $state['note'] ?? null, 'lost' => audit_extra_summary($state)['lost']];
+        return ['busy' => false, 'done' => $done, 'waitUntil' => $state['pausedUntil'] ?? null, 'note' => $state['note'] ?? null, 'lost' => audit_extra_summary($state)['lost']];
     } finally {
         flock($fp, LOCK_UN);
         fclose($fp);
@@ -338,7 +359,7 @@ function audit_extra_summary(array $state): array
     $d = audit_read_file($dir . '/domain.json', null);
     return [
         'lost' => ['archived' => (int) ($h['archived'] ?? 0), 'candidates' => (int) ($h['candidates'] ?? 0), 'checked' => (int) ($h['checked'] ?? 0), 'found' => count((array) ($lost['rows'] ?? [])),
-            'skipped' => $h['skipped'] ?? (isset($h['todo']) ? null : (!empty($state['partial']) ? 'stopped' : null)), 'error' => $h['error'] ?? null, 'source' => $h['source'] ?? null, 'fetchedAt' => $h['fetchedAt'] ?? null,
+            'cut' => (int) ($h['cut'] ?? 0), 'skipped' => $h['skipped'] ?? (isset($h['todo']) ? null : (!empty($state['partial']) ? 'stopped' : null)), 'error' => $h['error'] ?? null, 'source' => $h['source'] ?? null, 'fetchedAt' => $h['fetchedAt'] ?? null,
             'retryable' => ($h['skipped'] ?? null) === 'unavailable', 'retried' => !empty($h['retried'])],
         'domainHealth' => is_array($d) ? [
             'tlsDaysLeft' => $d['tls']['daysLeft'] ?? null, 'tlsIssuer' => $d['tls']['issuer'] ?? null, 'domainExpiresAt' => $d['registration']['expiresAt'] ?? null,

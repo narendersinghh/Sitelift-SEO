@@ -1,0 +1,2 @@
+const s=t=>{if(t==null)return"";if(typeof t=="number")return Number.isFinite(t)?String(t):"";const e=/^[=+\-@\t\r]/.test(String(t))&&!/^[+-]?\d[\d.,]*%?$/.test(String(t))?"'"+t:String(t);return/[",\n\r]/.test(e)?`"${e.replace(/"/g,'""')}"`:e};function d(t,e,o){const c="\uFEFF"+[e,...o].map(i=>i.map(s).join(",")).join(`\r
+`),r=URL.createObjectURL(new Blob([c],{type:"text/csv;charset=utf-8"})),n=document.createElement("a");n.href=r,n.download=t,document.body.appendChild(n),n.click(),n.remove(),setTimeout(()=>URL.revokeObjectURL(r),2e3)}export{d};

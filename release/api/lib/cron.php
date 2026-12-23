@@ -349,6 +349,8 @@ function cron_run(array $opts): array
         $sites = array_values(array_filter((array) (state_read(STATE_WEBSITES_KEY) ?? []), fn($w) => is_array($w)
             && isset($w['id']) && ($w['status'] ?? 'active') === 'active' && ($only === null || (string) $w['id'] === $only)));
         $known = [];
+        // Longest not tried first, so one website with a problem cannot keep the others waiting.
+        usort($sites, fn($a, $b) => strcmp((string) ($book[(string) $a['id']]['googleTriedAt'] ?? ''), (string) ($book[(string) $b['id']]['googleTriedAt'] ?? '')));
         foreach ($sites as $site) {
             $id = (string) $site['id'];
             $known[$id] = true;
@@ -381,6 +383,7 @@ function cron_run(array $opts): array
                     $ctx['deferred']++;
                 } else {
                     try {
+                        cron_daily_copy($today);
                         $removed = cron_prune_retention();
                         $retentionDoneOn = $today;
                         if ($removed) {
@@ -480,6 +483,16 @@ function cron_time_left(array $ctx): float
     return $ctx['deadline'] - microtime(true);
 }
 
+/** Keep one website's bookkeeping now, in the middle of a run. */
+function cron_book_save(string $id, array $b): void
+{
+    cron_status_update(function (array $s) use ($id, $b) {
+        $s['sites'] = is_array($s['sites'] ?? null) ? $s['sites'] : [];
+        $s['sites'][$id] = $b;
+        return $s;
+    });
+}
+
 /* ----------------------------- Google sync ----------------------------- */
 
 /** Daily Google sync for one website. $b = this website's bookkeeping (updated in place). */
@@ -542,7 +555,16 @@ function cron_task_google(array $site, array &$b, array &$ctx): void
     $b['googleTriedAt'] = cron_iso();
     $b['googleOk'] = false;
 
-    $r = cron_google_sync($site, 90);
+    cron_book_save($id, $b); // counted before the work: a crash (memory, time limit) must not repeat for ever
+    $days = (int) ($b['longTries'] ?? 0) < 2 ? cg_sync_days($site) : 90;
+    if ($days > 90) {
+        $b['longTries'] = (int) ($b['longTries'] ?? 0) + 1;
+        cron_book_save($id, $b);
+    }
+    $r = cron_google_sync($site, $days);
+    if ($days > 90 && (int) ($r['days'] ?? 0) === $days && !empty($r['ok'])) {
+        unset($b['longTries']);
+    }
     google_use_site(null);
     $ok = !empty($r['ok']);
     $b['googleOk'] = $ok;
@@ -748,7 +770,7 @@ function cron_estimate_from_segments($seg, array $k, string $siteEnd): ?array
     if ($iso === '') {
         return null;
     }
-    $q = strtolower(trim((string) ($k['keyword'] ?? '')));
+    $q = mb_strtolower(trim((string) ($k['keyword'] ?? '')), 'UTF-8');
     $dev = ($k['device'] ?? '') === 'desktop' ? 'DESKTOP' : 'MOBILE';
     $imp = 0;
     $w = 0.0;
@@ -774,14 +796,14 @@ function cron_estimate_from_segments($seg, array $k, string $siteEnd): ?array
 /** Port of rankTracker.estimateFromGsc. $rows = this website's GSC rows. */
 function cron_estimate_from_gsc(array $rows, string $keyword, string $siteEnd): array
 {
-    $q = strtolower(trim($keyword));
+    $q = mb_strtolower(trim($keyword), 'UTF-8');
     $since = cron_add_days($siteEnd, -27);
     $imp = 0;
     $w = 0.0;
     $pages = [];
     foreach ($rows as $r) {
         $d = (string) ($r['date'] ?? '');
-        if ($d < $since || $d > $siteEnd || strtolower(trim((string) ($r['query'] ?? ''))) !== $q) {
+        if ($d < $since || $d > $siteEnd || mb_strtolower(trim((string) ($r['query'] ?? '')), 'UTF-8') !== $q) {
             continue;
         }
         $pos = (float) ($r['position'] ?? 0);
@@ -1007,6 +1029,28 @@ function cron_check_keyword_ranks(array $site, array $keywords, array &$ctx): ar
 
 /* ------------------------------ Retention ------------------------------ */
 
+/**
+ * One copy a day of users, settings, projects, tasks, reports and Google links, kept for 7 days in backups/daily.
+ * The synced Google rows (state/site) are left out: they are large and can be fetched again.
+ */
+function cron_daily_copy(string $today): void
+{
+    $base = data_dir() . '/backups/daily';
+    $dir = $base . '/' . $today;
+    if (is_dir($dir) || !@mkdir($dir, 0700, true)) {
+        return;
+    }
+    foreach (array_merge([data_dir() . '/users.json', data_dir() . '/google.json', data_dir() . '/google-sites.json'], glob(data_dir() . '/state/*.json') ?: []) as $f) {
+        if (is_file($f) && filesize($f) < 64 * 1048576) {
+            @file_put_contents($dir . '/' . basename($f) . '.gz', gzencode((string) file_get_contents($f), 6));
+        }
+    }
+    $days = glob($base . '/20??-??-??', GLOB_ONLYDIR) ?: [];
+    foreach (array_slice($days, 0, max(0, count($days) - 7)) as $old) {
+        state_rmdir($old);
+    }
+}
+
 /** Port of storage.pruneRetention(): delete rows older than the retention windows in settings. */
 function cron_prune_retention(): int
 {
@@ -1021,6 +1065,9 @@ function cron_prune_retention(): int
     ];
     foreach ($rules as [$key, $field, $setting]) {
         $days = (int) ($st[$setting] ?? 0);
+        if (state_is_site_key($key)) {
+            $days = !$days || $days === 180 ? 365 : max(200, $days); // as googleRetentionDays() in storage.ts
+        }
         $cut = gmdate('Y-m-d', time() - max(30, $days ?: 365) * 86400);
         $keep = fn($r) => substr((string) ((is_array($r) ? ($r[$field] ?? '') : '') ?: ''), 0, 10) >= $cut;
         $prune = function ($cur) use ($keep, &$removed) {
@@ -1714,6 +1761,27 @@ function cron_public_status(array $me): array
         'canManage' => $admin,
         'scheduling' => cron_scheduling_status($admin),
     ];
+    if (user_scope($me) !== null) { // task and error texts name every project
+        $mine = [];
+        foreach ((array) (state_read(STATE_WEBSITES_KEY) ?? []) as $w) {
+            if (is_array($w)) {
+                $mine[(string) ($w['name'] ?? '')] = in_array((string) ($w['id'] ?? ''), user_scope($me), true);
+            }
+        }
+        $other = array_keys(array_filter($mine, fn($ok) => !$ok));
+        $clean = function ($v) use (&$clean, $other) {
+            if (is_string($v)) {
+                return array_filter($other, fn($n) => $n !== '' && str_contains($v, (string) $n)) ? '' : $v;
+            }
+            if (!is_array($v)) {
+                return $v;
+            }
+            $out = array_map($clean, $v);
+            return array_is_list($v) ? array_values(array_filter($out, fn($x) => $x !== '')) : $out;
+        };
+        $out['lastResult'] = $clean($out['lastResult']);
+        $out['runs'] = $clean($out['runs']);
+    }
     if ($admin) {
         $out['cronUrl'] = base_url() . '/api/cron/run?token=' . cron_token();
         $out['cliCommand'] = cron_cli_command();

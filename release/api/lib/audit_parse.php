@@ -414,15 +414,9 @@ function audit_robots_directives(array $values): array
     return $out;
 }
 
-/**
- * Extract the facts the checks need from one HTML page.
- * $url: final URL of the page. $headers: response headers (lower-case keys). $site: ['key' => site key, 'https' => bool].
- * Returns facts plus 'links' => [[absUrl, nofollow(bool), emptyAnchor(bool)]...] for the crawler (not stored).
- */
-function audit_extract(string $html, string $url, array $headers, array $site): array
+/** A page's text as UTF-8, whatever character set it declares ($charset: the declared one, '' when none). */
+function audit_to_utf8(string $html, array $headers, ?string &$charset = null): string
 {
-    $f = [];
-    // Character set: convert to UTF-8 when the page declares another one.
     $charset = '';
     if (preg_match('/charset=([\w\-]+)/i', (string) ($headers['content-type'][0] ?? ''), $m)) {
         $charset = strtolower($m[1]);
@@ -437,6 +431,18 @@ function audit_extract(string $html, string $url, array $headers, array $site): 
     } elseif (!mb_check_encoding($html, 'UTF-8')) {
         $html = (string) mb_convert_encoding($html, 'UTF-8', 'Windows-1252');
     }
+    return $html;
+}
+
+/**
+ * Extract the facts the checks need from one HTML page.
+ * $url: final URL of the page. $headers: response headers (lower-case keys). $site: ['key' => site key, 'https' => bool].
+ * Returns facts plus 'links' => [[absUrl, nofollow(bool), emptyAnchor(bool)]...] for the crawler (not stored).
+ */
+function audit_extract(string $html, string $url, array $headers, array $site): array
+{
+    $f = [];
+    $html = audit_to_utf8($html, $headers, $charset);
     $f['charset'] = $charset;
     $prev = libxml_use_internal_errors(true);
     $doc = new DOMDocument();

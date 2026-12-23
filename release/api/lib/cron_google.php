@@ -21,6 +21,11 @@ const CG_UNDEF = "\0undefined";
 const CG_EXTRA_TYPES = ['discover', 'googleNews', 'news', 'image', 'video', 'webMultimodal'];
 const CG_MAX_AI_REFERRAL_ROWS = 20000;
 const CG_MAX_SYNC_JOBS = 100;
+/** Days of history fetched the first time a property is synced, so "last 90 days vs previous 90 days" works at once. */
+const CG_FIRST_DAYS = 180;
+/** Most rows kept per project and collection: the oldest days go first. */
+const CG_MAX_SITE_ROWS = 160000;
+const CG_MAX_PAGE_DAILY = 200000;
 /** JavaScript's \s / String.prototype.trim() white space, for /u patterns. */
 const CG_JS_WS = '\x{0009}-\x{000D}\x{0020}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}';
 
@@ -43,10 +48,17 @@ function cron_google_sync(array $site, int $days = 90): array
     $startedAt = cg_iso_now();
     google_use_site((string) $site['id']);
     try {
-        try {
-            $data = google_fetch_data(['siteUrl' => $siteUrl, 'propertyId' => $propertyId, 'days' => $days, 'websiteId' => $site['id']]);
-        } catch (Throwable $e) {
-            $data = ['__error' => [500, 'ERROR', $e->getMessage() ?: 'Could not reach Google.']];
+        $fetch = function (int $days) use ($siteUrl, $propertyId, $site): array {
+            try {
+                return google_fetch_data(['siteUrl' => $siteUrl, 'propertyId' => $propertyId, 'days' => $days, 'websiteId' => $site['id']]);
+            } catch (Throwable $e) {
+                return ['__error' => [500, 'ERROR', $e->getMessage() ?: 'Could not reach Google.']];
+            }
+        };
+        $data = $fetch($days);
+        if ($days > 90 && (isset($data['__error']) || isset($data['gsc']['error']) || isset($data['ga4']['error']))) {
+            $days = 90; // the long first import did not work: the usual period is better than nothing
+            $data = $fetch($days);
         }
         $result = cron_google_store($site, $data, $days, $startedAt);
         unset($data);
@@ -59,10 +71,23 @@ function cron_google_sync(array $site, int $days = 90): array
             }
         }
         unset($result['fetchFailed']);
+        $result['days'] = $days;
         return $result;
     } finally {
         google_use_site(null);
     }
+}
+
+/** Days to fetch: more the first time a property is synced (and after another property was chosen), 90 after that. */
+function cg_sync_days(array $site): int
+{
+    [$siteUrl, $propertyId, $gaConn, $gscConn] = cron_google_sources($site);
+    foreach ([[$siteUrl, $gscConn], [$propertyId, $gaConn]] as [$source, $conn]) {
+        if (cg_truthy($source) && (empty($conn['dataFrom']) || ($conn['dataSource'] ?? '') !== $source)) {
+            return CG_FIRST_DAYS;
+        }
+    }
+    return 90;
 }
 
 /**
@@ -166,13 +191,20 @@ function cron_google_store(array $site, array $data, int $days = 90, ?string $st
             cg_save_connection('sitelift_gsc_connections', $conn);
         } else {
             $rows = is_array($gscData['rows'] ?? null) ? $gscData['rows'] : [];
-            $pagesIn = is_array($gscData['pages'] ?? null) ? $gscData['pages'] : [];
+            // No page list: only that request failed, so the stored list stays.
+            $pagesIn = is_array($gscData['pages'] ?? null) ? $gscData['pages'] : null;
+            $pagesFrom = cg_str($gscData['pagesFrom'] ?? '');
+            $from = cg_str($gscData['from'] ?? $data['startDate'] ?? '');
+            if ($pagesIn === null && isset($gscData['pagesError'])) {
+                $result['errors'][] = cg_error_with_message((array) $gscData['pagesError'], 'Search Console page list: ' . cg_str($gscData['pagesError']['message'] ?? ''));
+            }
             unset($gscData);
             $list = [];
             // Per page: query aggregates (impression-weighted position), in first-seen order like the Map in TS.
             $byPage = [];
             $pathCache = [];
-            foreach ($rows as $i => $r) {
+            $nth = [];
+            foreach ($rows as $r) {
                 [$date, $query, $page, $clicks, $impressions, $ctr, $position] = array_pad(array_values((array) $r), 7, null);
                 $q = cg_str($query);
                 $pageKey = cg_str($page);
@@ -188,7 +220,7 @@ function cron_google_store(array $site, array $data, int $days = 90, ?string $st
                     }
                 }
                 $list[] = [
-                    'id' => "gsc-{$sid}-{$i}",
+                    'id' => "gsc-{$sid}-{$date}-" . ($nth[$date] = ($nth[$date] ?? -1) + 1),
                     'websiteId' => $wid,
                     'date' => $date,
                     'query' => $q,
@@ -203,6 +235,9 @@ function cron_google_store(array $site, array $data, int $days = 90, ?string $st
                     'position' => cg_n($position),
                     'isBranded' => $isBranded,
                 ];
+                if (strcmp(cg_str($date), $pagesFrom) < 0) {
+                    continue; // the page list describes its own period
+                }
                 $a = &$byPage[$pageKey][$q];
                 if ($a === null) {
                     $a = ['query' => $q, 'clicks' => 0, 'impressions' => 0, 'posW' => 0, 'posI' => 0, 'isBranded' => $isBranded];
@@ -218,12 +253,13 @@ function cron_google_store(array $site, array $data, int $days = 90, ?string $st
             }
             unset($rows, $pathCache);
             $count = count($list);
-            cg_save_site_rows('sitelift_gsc_metrics', $wid, $list);
+            $same = ($gscConn['dataSource'] ?? $siteUrl) === $siteUrl; // rows of another property are not kept
+            $first = cg_save_site_rows('sitelift_gsc_metrics', $wid, $list, $same ? $from : '');
             unset($list);
             $result['gscRows'] = $count;
 
             $pages = [];
-            foreach ($pagesIn as $i => $p) {
+            foreach ($pagesIn ?? [] as $i => $p) {
                 [$url, $clicks, $impressions, $ctr, $position] = array_pad(array_values((array) $p), 5, null);
                 $path = cg_path_of(cg_str($url));
                 $aggs = array_values($byPage[cg_str($url)] ?? []);
@@ -262,12 +298,14 @@ function cron_google_store(array $site, array $data, int $days = 90, ?string $st
                     'topQueries' => $topQueries,
                 ];
             }
+            if ($pagesIn !== null) {
+                state_update_site('sitelift_submitted_pages', $sid, function ($map) use ($sid, $pages) {
+                    $map = is_array($map) ? $map : [];
+                    $map[$sid] = $pages;
+                    return $map;
+                });
+            }
             unset($byPage, $pagesIn);
-            state_update_site('sitelift_submitted_pages', $sid, function ($map) use ($sid, $pages) {
-                $map = is_array($map) ? $map : [];
-                $map[$sid] = $pages;
-                return $map;
-            });
             $result['pages'] = count($pages);
             unset($pages);
             $conn = $gscConn ?? ['websiteId' => $wid, 'siteUrl' => $siteUrl, 'createdAt' => $now];
@@ -278,6 +316,8 @@ function cron_google_store(array $site, array $data, int $days = 90, ?string $st
             $conn['lastSyncAt'] = $now;
             $conn['lastSyncStatus'] = 'success';
             $conn['autoSyncEnabled'] = true;
+            $conn['dataSource'] = $siteUrl;
+            $conn['dataFrom'] = $first !== '' ? $first : $from;
             cg_save_connection('sitelift_gsc_connections', $conn);
             cg_add_job($wid, 'gsc_daily_sync', $startedAt, $count);
         }
@@ -297,10 +337,13 @@ function cron_google_store(array $site, array $data, int $days = 90, ?string $st
         } else {
             $host = preg_replace('#/.*$#s', '', preg_replace('#^https?://#', '', cg_str($site['domain'] ?? '')));
             $rows = is_array($gaData['rows'] ?? null) ? $gaData['rows'] : [];
+            $from = cg_str($gaData['from'] ?? $data['startDate'] ?? '');
+            $sumFrom = cg_str($data['gsc']['pagesFrom'] ?? '') ?: gmdate('Y-m-d', (int) strtotime(cg_str($data['endDate'] ?? 'today') . ' -89 days'));
             unset($gaData);
             $list = [];
             $sessionMap = [];
-            foreach ($rows as $i => $r) {
+            $nth = [];
+            foreach ($rows as $r) {
                 [$date, $path, $channel, $sessions, $users, $engaged, $engRate, $keyEvents] = array_pad(array_values((array) $r), 8, null);
                 $ch = cg_str(cg_truthy($channel) ? $channel : 'Unassigned');
                 $organic = $ch === 'Organic Search';
@@ -308,7 +351,7 @@ function cron_google_store(array $site, array $data, int $days = 90, ?string $st
                 $pathS = cg_str($path);
                 $clean = explode('?', $pathS, 2)[0];
                 $list[] = [
-                    'id' => "ga4-{$sid}-{$i}",
+                    'id' => "ga4-{$sid}-{$date}-" . ($nth[$date] = ($nth[$date] ?? -1) + 1),
                     'websiteId' => $wid,
                     'date' => $date,
                     'pagePath' => $path,
@@ -327,11 +370,14 @@ function cron_google_store(array $site, array $data, int $days = 90, ?string $st
                     'engagementRate' => cg_n($engRate),
                     'conversions' => cg_n($keyEvents),
                 ];
-                $sessionMap[$clean] = cg_float_or_int($sessionMap[$clean] ?? 0) + cg_float_or_int($sessions);
+                if (strcmp(cg_str($date), $sumFrom) >= 0) {
+                    $sessionMap[$clean] = cg_float_or_int($sessionMap[$clean] ?? 0) + cg_float_or_int($sessions);
+                }
             }
             unset($rows);
             $count = count($list);
-            cg_save_site_rows('sitelift_page_metrics', $wid, $list);
+            $same = ($gaConn['dataSource'] ?? $propertyId) === $propertyId;
+            $first = cg_save_site_rows('sitelift_page_metrics', $wid, $list, $same ? $from : '');
             $result['ga4Rows'] = $count;
             state_update_site('sitelift_submitted_pages', $sid, function ($map) use ($wid, $sid, $list, $sessionMap) {
                 $map = is_array($map) ? $map : [];
@@ -356,6 +402,8 @@ function cron_google_store(array $site, array $data, int $days = 90, ?string $st
             $conn['lastSyncAt'] = $now;
             $conn['lastSyncStatus'] = 'success';
             $conn['autoSyncEnabled'] = true;
+            $conn['dataSource'] = $propertyId;
+            $conn['dataFrom'] = $first !== '' ? $first : $from;
             cg_save_connection('sitelift_ga_connections', $conn);
             cg_add_job($wid, 'ga4_daily_sync', $startedAt, $count);
         }
@@ -402,22 +450,51 @@ function cg_error_with_message(array $err, string $message): array
     return $err;
 }
 
-/** storage.saveGscQueries / savePageMetrics: replace one website's rows, keep every other website's. */
-function cg_save_site_rows(string $key, $wid, array &$list): void
+/**
+ * Store one website's fetched rows: they replace everything from day $from on; older stored days are kept (from '' on:
+ * nothing is kept). Above CG_MAX_SITE_ROWS the oldest days are dropped. Returns the first day stored ('' when empty).
+ */
+function cg_save_site_rows(string $key, $wid, array &$list, string $from = ''): string
 {
-    state_update_site($key, (string) $wid, function ($all) use ($wid, &$list) {
-        $out = [];
-        foreach (is_array($all) ? $all : [] as $m) {
-            if (!is_array($m) || ($m['websiteId'] ?? null) !== $wid) {
-                $out[] = $m;
+    $first = '';
+    state_update_site($key, (string) $wid, function ($all) use ($wid, &$list, $from, &$first) {
+        $old = [];
+        $perDay = [];
+        foreach ($from !== '' && is_array($all) ? $all : [] as $m) {
+            $d = is_array($m) ? (string) ($m['date'] ?? '') : '';
+            if ($d !== '' && $d < $from && (!isset($m['websiteId']) || $m['websiteId'] === $wid)) {
+                $old[] = $m;
+                $perDay[$d] = ($perDay[$d] ?? 0) + 1;
             }
         }
         unset($all);
+        krsort($perDay);
+        $room = CG_MAX_SITE_ROWS - count($list);
+        $cut = '9';
+        foreach ($perDay as $d => $n) {
+            if (($room -= $n) < 0) {
+                break;
+            }
+            $cut = (string) $d;
+        }
+        $out = [];
+        foreach ($old as $m) {
+            if ($m['date'] >= $cut) {
+                $out[] = $m;
+            }
+        }
+        unset($old);
         foreach ($list as $m) {
             $out[] = $m;
         }
+        foreach ($out as $m) {
+            if ($first === '' || $m['date'] < $first) {
+                $first = (string) $m['date'];
+            }
+        }
         return $out;
     });
+    return $first;
 }
 
 /** storage.saveGscConnection / saveGaConnection: all[conn.websiteId] = conn. */
@@ -615,7 +692,13 @@ function cron_extras_store(array $site, array $data): array
     $next = state_update_site('sitelift_search_extras', $sid, function ($all) use ($sid, $wid, $data, $from, $to, $siteUrl, $propertyId, &$errors) {
         $all = is_array($all) ? $all : [];
         $prev = is_array($all[$sid] ?? null) ? $all[$sid] : null;
-        $patch = ['syncedAt' => cg_iso_now()];
+        // History of another Search Console or GA4 property does not belong to this one.
+        foreach ([['gscSource', $siteUrl, ['searchTypes', 'branded', 'rankSegments', 'webDaily', 'pageDaily', 'startDate']], ['gaSource', $propertyId, ['aiReferrals', 'channelDaily', 'startDate']]] as [$f, $now, $parts]) {
+            if ($prev !== null && isset($prev[$f]) && $prev[$f] !== $now) {
+                $prev = array_diff_key($prev, array_flip($parts));
+            }
+        }
+        $patch = ['syncedAt' => cg_iso_now(), 'gscSource' => $siteUrl, 'gaSource' => $propertyId];
 
         // ---- GA4 AI assistant referrals ----
         if (cg_truthy($propertyId) && cg_truthy($data['aiReferrals'] ?? null)) {
@@ -729,7 +812,7 @@ function cron_extras_store(array $site, array $data): array
                     $r = array_values((array) $r);
                     $rows[] = [cg_str($r[0] ?? null), cg_str($r[1] ?? null), cg_number_or_zero($r[2] ?? null), cg_number_or_zero($r[3] ?? null), isset($r[4]) && is_numeric($r[4]) ? (float) $r[4] : null];
                 }
-                $patch['pageDaily'] = ['from' => $from, 'to' => $to, 'rows' => $rows];
+                $patch['pageDaily'] = cg_merge_page_daily($prev['pageDaily'] ?? null, $rows, cg_str($pd['from'] ?? $from), cg_str($to));
                 $patch['pageDailyError'] = CG_UNDEF;
             }
         }
@@ -786,6 +869,36 @@ function cron_extras_store(array $site, array $data): array
     return ['ok' => !$errors, 'errors' => $errors];
 }
 
+/** Clicks per page and day: older stored days are kept when they connect to the fetched ones, up to CG_MAX_PAGE_DAILY rows. */
+function cg_merge_page_daily($stored, array $rows, string $from, string $to): array
+{
+    $before = gmdate('Y-m-d', (int) strtotime($from . ' -1 day'));
+    if (is_array($stored) && is_array($stored['rows'] ?? null) && ($stored['from'] ?? '') < $from && ($stored['to'] ?? '') >= $before) {
+        $perDay = [];
+        foreach ($stored['rows'] as $r) {
+            if ($r[0] < $from) {
+                $perDay[$r[0]] = ($perDay[$r[0]] ?? 0) + 1;
+            }
+        }
+        krsort($perDay);
+        $room = CG_MAX_PAGE_DAILY - count($rows);
+        $cut = (string) $stored['from'];
+        foreach ($perDay as $d => $n) {
+            if (($room -= $n) < 0) {
+                $cut = gmdate('Y-m-d', (int) strtotime($d . ' +1 day'));
+                break;
+            }
+        }
+        foreach ($stored['rows'] as $r) {
+            if ($r[0] < $from && $r[0] >= $cut) {
+                $rows[] = $r;
+            }
+        }
+        $from = min($from, $cut);
+    }
+    return ['from' => $from, 'to' => $to, 'rows' => $rows];
+}
+
 /** Keep stored rows dated before / after the fetched window, replace everything inside it; sorted by date. */
 function cg_merge_by_date($stored, array $fresh, $from, $to): array
 {
@@ -826,7 +939,7 @@ function cg_daily_rows(array $rows): array
 /* Helpers that reproduce the TS / JavaScript semantics                 */
 /* ------------------------------------------------------------------ */
 
-/** Scheduled syncs can hold ~50k Search Console rows plus the stored rows of other websites. */
+/** A sync holds up to 100,000 new rows plus the project's stored ones. */
 function cg_raise_memory(): void
 {
     $cur = trim((string) ini_get('memory_limit'));
@@ -836,8 +949,8 @@ function cg_raise_memory(): void
     $n = (int) $cur;
     $u = strtolower(substr($cur, -1));
     $bytes = $u === 'g' ? $n * 1073741824 : ($u === 'm' ? $n * 1048576 : ($u === 'k' ? $n * 1024 : $n));
-    if ($bytes < 512 * 1048576) {
-        @ini_set('memory_limit', '512M');
+    if ($bytes < 1536 * 1048576) {
+        @ini_set('memory_limit', '1536M');
     }
 }
 
