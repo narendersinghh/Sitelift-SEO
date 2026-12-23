@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, FileDown, Globe, History, Loader2, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { ArrowRight, FileDown, FolderOpen, Globe, History, Loader2, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
 import type { Website } from '../../types';
 import type { AuditReportSite, AuditRunListItem } from '../../types/audit';
 import Modal from '../ui/Modal';
 import { auditApi } from '../../services/auditApi';
+import type { AuditStartOptions } from '../../services/auditApi';
 import { targetAsWebsite, targetsApi } from '../../services/targetsApi';
 import { errorMessage } from '../../services/api';
 import { getResearchScope, setResearchScope } from '../../utils/router';
@@ -11,8 +12,11 @@ import { DropdownMenu } from '../reports/reportUi';
 import { AuditView } from './AuditView';
 import type { AuditTab } from './AuditView';
 import { NewAuditDialog } from './NewAuditDialog';
+import { AuditAgainDialog } from './ScopeFields';
+import { useShots } from './useShots';
+import { CapsuleTabs } from '../ui/CapsuleTabs';
 import { useAudit } from './useAudit';
-import { runName } from './RunsTab';
+import { runName, scopeName } from './RunsTab';
 import { Devices, Spot } from './ArtImage';
 import { Badge, Note, ScoreRing, ago, btnDanger, btnGhost, btnPrimary, card, fmtDate, fmtN, inputCls, plural, sevDot } from './ui';
 
@@ -28,8 +32,9 @@ interface Open {
 }
 
 /**
- * Site audit start page: every finished audit report (projects and other websites) as a card, with view, download,
- * rename, compare and delete, and a "New audit" button for any website. Opening a card shows the audit itself.
+ * Site audit with two tabs. "All websites" (opens first) lists every finished audit report of projects and other
+ * websites as a card, with view, download, rename, compare and delete, and a "New audit" button for any website.
+ * "This domain" shows the audit of the project chosen in the header.
  */
 export const AuditHome: React.FC<{ projects: Website[]; project?: Website; onSelectProject: (id: string) => void }> = ({ projects, project, onSelectProject }) => {
   const [open, setOpen] = useState<Open | null>(() => {
@@ -88,33 +93,55 @@ export const AuditHome: React.FC<{ projects: Website[]; project?: Website; onSel
     };
   }, [open, isExt, targets]);
 
-  if (open) {
-    const w = isExt ? targets[open.id] : projects.find(p => p.id === open.id);
-    if (w) return <AuditView key={w.id} website={w} start={open} onBack={() => show(null)} />;
-    if (isExt && !targetError)
+  const inAll = !open || isExt;
+  const tabs = (
+    <CapsuleTabs
+      ariaLabel="Site audit"
+      value={inAll ? 'all' : 'this'}
+      onChange={t => show(t === 'this' && project ? { id: project.id } : null)}
+      tabs={[
+        { id: 'this', icon: FolderOpen, disabled: !project, title: project ? `Audit of ${project.domain}` : 'Add a project first', label: project ? <>This domain<span className="hidden sm:inline font-normal opacity-75"> {project.domain}</span></> : 'This domain' },
+        { id: 'all', icon: Globe, label: 'All websites', title: 'Every audit report in this workspace' }
+      ]}
+    />
+  );
+
+  const body = () => {
+    if (open) {
+      const w = isExt ? targets[open.id] : projects.find(p => p.id === open.id);
+      if (w) return <AuditView key={w.id} website={w} start={open} onBack={isExt ? () => show(null) : undefined} />;
+      if (isExt && !targetError)
+        return (
+          <div className={`${card} p-10 flex items-center justify-center gap-2 text-sm text-slate-500`} role="status">
+            <Loader2 className="w-4 h-4 animate-spin" /> Loading the audit…
+          </div>
+        );
       return (
-        <div className={`${card} p-10 flex items-center justify-center gap-2 text-sm text-slate-500`} role="status">
-          <Loader2 className="w-4 h-4 animate-spin" /> Loading the audit…
+        <div className="space-y-4">
+          <Note tone="error">{targetError || 'This website is not available: it was deleted or you do not have access to it.'}</Note>
+          <button type="button" className={btnGhost} onClick={() => show(null)}>
+            All audits
+          </button>
         </div>
       );
+    }
     return (
-      <div className="space-y-4">
-        <Note tone="error">{targetError || 'This website is not available: it was deleted or you do not have access to it.'}</Note>
-        <button type="button" className={btnGhost} onClick={() => show(null)}>
-          All audits
-        </button>
-      </div>
+      <ReportsHome
+        projects={projects}
+        onOpen={show}
+        onStarted={w => {
+          if (w.external) setTargets(t => ({ ...t, [w.id]: w }));
+          show({ id: w.id });
+        }}
+      />
     );
-  }
+  };
+
   return (
-    <ReportsHome
-      projects={projects}
-      onOpen={show}
-      onStarted={w => {
-        if (w.external) setTargets(t => ({ ...t, [w.id]: w }));
-        show({ id: w.id });
-      }}
-    />
+    <div className="space-y-4 sm:space-y-5">
+      {tabs}
+      {body()}
+    </div>
   );
 };
 
@@ -123,18 +150,22 @@ export const AuditHome: React.FC<{ projects: Website[]; project?: Website; onSel
 const ReportsHome: React.FC<{ projects: Website[]; onOpen: (o: Open) => void; onStarted: (w: Website) => void }> = ({ projects, onOpen, onStarted }) => {
   const [sites, setSites] = useState<AuditReportSite[] | null>(null);
   const [canRun, setCanRun] = useState(false);
+  const [hasApiKey, setHasApiKey] = useState(true);
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
   const [q, setQ] = useState('');
   const [report, setReport] = useState<{ site: AuditReportSite; run: string } | null>(null);
   const [rename, setRename] = useState<{ site: AuditReportSite; run: AuditRunListItem } | null>(null);
   const [remove, setRemove] = useState<{ site: AuditReportSite; ids: string[] } | null>(null);
+  const [again, setAgain] = useState<AuditReportSite | null>(null);
+  const { found, taking } = useShots(useMemo(() => (sites || []).filter(s => s.shotsDue).map(s => s.id), [sites]));
 
   const load = useCallback(async () => {
     try {
       const r = await auditApi.reports();
       setSites(r.sites);
       setCanRun(r.canRun);
+      setHasApiKey(r.hasApiKey);
       setError('');
     } catch (e) {
       setError(errorMessage(e, 'Could not load the audit reports.'));
@@ -146,17 +177,19 @@ const ReportsHome: React.FC<{ projects: Website[]; onOpen: (o: Open) => void; on
 
   const done = useMemo(() => (sites || []).filter(s => s.runs.length), [sites]);
   const running = (sites || []).filter(s => s.run);
+  const shotsOf = (s: AuditReportSite) => [...s.shots, ...(found[s.id] || [])];
+  const noPicture = done.filter(s => !taking[s.id] && (!shotsOf(s).includes('desktop') || !shotsOf(s).includes('mobile'))).length;
   const needle = q.trim().toLowerCase();
   const shown = done.filter(s => !needle || `${s.name} ${s.domain} ${s.runs.map(r => r.label || '').join(' ')}`.toLowerCase().includes(needle));
   const reports = done.reduce((a, s) => a + s.runs.length, 0);
   const websiteOf = (s: AuditReportSite): Website => projects.find(p => p.id === s.id) || ({ id: s.id, name: s.name, domain: s.domain, timezone: 'UTC', status: 'active', brandTerms: [], createdAt: '', updatedAt: '', external: s.external ? { id: s.id } : undefined } as unknown as Website);
-  const again = async (s: AuditReportSite) => {
-    setError('');
+  const start = async (s: AuditReportSite, o: AuditStartOptions) => {
     try {
-      await auditApi.start(s.id);
+      await auditApi.start(s.id, o);
       onOpen({ id: s.id });
+      return null;
     } catch (e) {
-      setError(errorMessage(e, 'Could not start the audit.'));
+      return errorMessage(e, 'Could not start the audit.');
     }
   };
 
@@ -237,12 +270,14 @@ const ReportsHome: React.FC<{ projects: Website[]; onOpen: (o: Open) => void; on
             <SiteCard
               key={s.id}
               site={s}
+              shots={shotsOf(s)}
+              taking={!!taking[s.id]}
               canRun={canRun}
               onOpen={o => onOpen({ id: s.id, ...o })}
               onDownload={run => setReport({ site: s, run })}
               onRename={run => setRename({ site: s, run })}
               onRemove={ids => setRemove({ site: s, ids })}
-              onAgain={() => again(s)}
+              onAgain={() => setAgain(s)}
             />
           ))}
           {canRun && !needle && (
@@ -260,6 +295,11 @@ const ReportsHome: React.FC<{ projects: Website[]; onOpen: (o: Open) => void; on
           )}
         </div>
       )}
+      {canRun && !hasApiKey && noPicture > 0 && !Object.values(taking).some(Boolean) && (
+        <p className="text-[12px] text-slate-500 leading-relaxed max-w-3xl">
+          {plural(noPicture, 'website')} still {noPicture === 1 ? 'shows' : 'show'} a drawn picture, because without a Google API key only a few screenshots can be taken per day. More are taken each day this page is opened. With a free key (Settings, Google & Search APIs) they are all taken right away.
+        </p>
+      )}
       {needle && !shown.length && <p className="text-sm text-slate-500">No report matches "{q}".</p>}
 
       {adding && <NewAuditDialog projects={projects} onClose={() => setAdding(false)} onStarted={onStarted} />}
@@ -268,6 +308,7 @@ const ReportsHome: React.FC<{ projects: Website[]; onOpen: (o: Open) => void; on
           <ReportDialog website={websiteOf(report.site)} runs={report.site.runs} runId={report.run} onClose={() => setReport(null)} />
         </React.Suspense>
       )}
+      {again && <AuditAgainDialog domain={again.domain} mode={again.runs.find(r => r.id === again.latestId)?.mode} onClose={() => setAgain(null)} onStart={o => start(again, o)} />}
       {rename && <RenameDialog site={rename.site} run={rename.run} onClose={() => setRename(null)} onDone={() => (setRename(null), load())} />}
       {remove && <DeleteDialog site={remove.site} ids={remove.ids} onClose={() => setRemove(null)} onDone={() => (setRemove(null), load())} />}
     </div>
@@ -289,15 +330,18 @@ const Spark: React.FC<{ values: number[] }> = ({ values }) => {
 
 const SiteCard: React.FC<{
   site: AuditReportSite;
+  shots: string[];
+  /** The screenshots are being taken now. */
+  taking: boolean;
   canRun: boolean;
   onOpen: (o: { run?: string; tab?: AuditTab }) => void;
   onDownload: (run: string) => void;
   onRename: (r: AuditRunListItem) => void;
   onRemove: (ids: string[]) => void;
   onAgain: () => void;
-}> = ({ site: s, canRun, onOpen, onDownload, onRename, onRemove, onAgain }) => {
+}> = ({ site: s, shots, taking, canRun, onOpen, onDownload, onRename, onRemove, onAgain }) => {
   const r = s.runs.find(x => x.id === s.latestId) || s.runs[0];
-  const [broken, setBroken] = useState(false);
+  const pic = (d: 'desktop' | 'mobile') => (shots.includes(d) ? auditApi.shotUrl(s.id, r.id, d) : null);
   const same = s.runs.filter(x => (x.mode || 'site') === (r.mode || 'site') && (x.listKey || '') === (r.listKey || '') && typeof x.score === 'number');
   const prev = same[same.indexOf(r) + 1];
   const d = prev && r.score != null ? r.score - (prev.score as number) : 0;
@@ -305,11 +349,16 @@ const SiteCard: React.FC<{
   const title = s.name || s.domain;
   return (
     <article className={`${card} overflow-hidden flex flex-col transition-shadow hover:shadow-md`} aria-label={`Audit of ${s.domain}`}>
-      <button type="button" onClick={() => onOpen({})} className="relative block h-40 w-full bg-[#101ec5]/[0.07] overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#101ec5]" aria-label={`Open the audit of ${s.domain}`} tabIndex={-1}>
-        {s.shot && !broken ? <img src={auditApi.shotUrl(s.id, s.shot, 'desktop')} alt="" loading="lazy" onError={() => setBroken(true)} className="w-full h-full object-cover object-top" /> : <Devices className="w-60 mx-auto pt-4" />}
+      <button type="button" onClick={() => onOpen({})} className="relative block h-48 w-full bg-[#101ec5]/[0.07] overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#101ec5]" aria-label={`Open the audit of ${s.domain}`} tabIndex={-1}>
+        <Devices desktop={pic('desktop')} mobile={pic('mobile')} className="w-[17rem] max-w-[92%] mx-auto pt-4" />
+        {taking && (
+          <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-sm">
+            <Loader2 className="w-3 h-3 animate-spin" /> Taking the screenshots
+          </span>
+        )}
       </button>
       <div className="relative px-4 sm:px-5 pb-4 flex-1 flex flex-col">
-        <div className="absolute -top-9 right-4 rounded-full bg-white p-1.5 shadow-sm">
+        <div className="absolute -top-3 right-4 rounded-full bg-white p-1.5 shadow-sm">
           <ScoreRing score={r.score ?? null} size={68} compact />
         </div>
         <div className="pt-4 pr-24 min-w-0">
@@ -324,6 +373,7 @@ const SiteCard: React.FC<{
           <div className="text-[12px] text-slate-600 min-w-0">
             <span className="block truncate" title={fmtDate(r.finishedAt || r.startedAt)}>
               {r.label ? <b className="text-slate-800">{r.label}</b> : fmtDate(r.finishedAt || r.startedAt, false)}
+              {scopeName(r) && `, ${scopeName(r)}`}
             </span>
             <span className="text-slate-500">
               {plural(r.pages, 'page')}, {ago(r.finishedAt || r.startedAt)}
@@ -362,7 +412,7 @@ const SiteCard: React.FC<{
               { key: 'all', label: n > 1 ? `All ${n} audits` : 'Audit history', hint: 'Open, compare or delete older audits', icon: History, onSelect: () => onOpen({ tab: 'runs' }) },
               ...(canRun
                 ? [
-                    { key: 'again', label: 'Audit again', hint: 'Check the website now and compare', icon: RefreshCw, onSelect: onAgain },
+                    { key: 'again', label: 'Audit again', hint: 'Whole website, sitemap or a list of URLs', icon: RefreshCw, onSelect: onAgain },
                     { key: 'name', label: 'Rename report', icon: Pencil, onSelect: () => onRename(r) },
                     { key: 'del', label: n > 1 ? 'Delete newest report' : 'Delete report', icon: Trash2, danger: true, onSelect: () => onRemove([r.id]) },
                     ...(n > 1 ? [{ key: 'delall', label: `Delete all ${n} reports`, icon: Trash2, danger: true, onSelect: () => onRemove(s.runs.map(x => x.id)) }] : [])

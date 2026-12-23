@@ -308,6 +308,8 @@ export const DomainTab: React.FC<{
           </div>
         ) : lost.skipped === 'stopped' ? (
           <Note>The audit was stopped early, so lost URLs were not checked.</Note>
+        ) : lost.skipped === 'sitemap' || lost.skipped === 'list' ? (
+          <Note>Lost URLs are checked in an audit of the whole website, because the crawl has to know all pages first.</Note>
         ) : lost.skipped === 'off' ? (
           <Note>The Lost URLs check was turned off for this audit.</Note>
         ) : (

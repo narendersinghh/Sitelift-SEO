@@ -1,12 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { Check, FileStack, Globe, ListPlus, Loader2, Play, Upload } from 'lucide-react';
+import { Check, Globe, Loader2, Play } from 'lucide-react';
 import type { Website } from '../../types';
 import type { AuditStatus } from '../../types/audit';
 import Modal from '../ui/Modal';
 import { auditApi } from '../../services/auditApi';
 import { targetAsWebsite, targetsApi } from '../../services/targetsApi';
 import { errorMessage } from '../../services/api';
-import { Note, btnGhost, btnPrimary, fmtN, inputCls } from './ui';
+import { Note, btnGhost, btnPrimary, inputCls } from './ui';
+import { ScopeFields, emptyScope, scopeOptions, scopeProblem } from './ScopeFields';
 import { Spot } from './ArtImage';
 
 const MAX_LIST = 2000;
@@ -20,49 +21,27 @@ export const NewAuditDialog: React.FC<{
   onStarted: (w: Website, s: AuditStatus) => void;
 }> = ({ projects, onClose, onStarted }) => {
   const [url, setUrl] = useState('');
-  const [mode, setMode] = useState<'site' | 'list'>('site');
-  const [list, setList] = useState('');
-  const [label, setLabel] = useState('');
+  const [scope, setScope] = useState(() => emptyScope());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const lines = list.split('\n').filter(l => l.trim()).length;
   const project = useMemo(() => (bare(url) ? projects.find(p => bare(p.domain) === bare(url)) : undefined), [url, projects]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!bare(url)) return setError('Enter the website address, for example example.com.');
-    if (mode === 'list' && !lines) return setError('Add at least one URL to check.');
+    const p = scopeProblem(scope, MAX_LIST);
+    if (p) return setError(p);
     setBusy(true);
     setError(null);
     try {
       const w = project || targetAsWebsite((await targetsApi.create({ url: url.trim() })).target);
-      const s = await auditApi.start(w.id, { ...(label.trim() ? { label: label.trim() } : {}), ...(mode === 'list' ? { list } : {}) });
+      const s = await auditApi.start(w.id, scopeOptions(scope));
       onStarted(w, s);
     } catch (err) {
       setError(errorMessage(err, 'Could not start the audit.'));
       setBusy(false);
     }
   };
-  const readFile = async (f?: File) => {
-    if (!f) return;
-    if (f.size > 1000000) return setError('This file is larger than 1 MB. Use a file with one URL per line.');
-    setList(await f.text());
-  };
-  const choice = (m: 'site' | 'list', Icon: React.FC<{ className?: string }>, title: string, text: string) => (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={mode === m}
-      onClick={() => (setMode(m), setError(null))}
-      className={`text-left rounded-xl border p-3 flex items-start gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#101ec5] ${mode === m ? 'border-[#101ec5] bg-[#101ec5]/5' : 'border-slate-200 hover:bg-slate-50'}`}
-    >
-      <Icon className={`w-4 h-4 shrink-0 mt-0.5 ${mode === m ? 'text-[#101ec5]' : 'text-slate-400'}`} />
-      <span className="min-w-0">
-        <span className="block text-xs font-semibold text-slate-900">{title}</span>
-        <span className="block text-[12px] text-slate-500 leading-snug mt-0.5">{text}</span>
-      </span>
-    </button>
-  );
 
   return (
     <Modal onClose={onClose} labelledBy="new-audit-title" className="bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-xl" bodyClassName="p-0">
@@ -109,40 +88,14 @@ export const NewAuditDialog: React.FC<{
               </div>
             </div>
           )}
-          <div className="grid sm:grid-cols-2 gap-2" role="radiogroup" aria-label="What to check">
-            {choice('site', FileStack, 'Whole website', 'Finds and checks all pages by itself.')}
-            {choice('list', ListPlus, 'Only a list of URLs', 'Checks just the pages you paste.')}
-          </div>
-          {mode === 'list' && (
-            <div className="space-y-1.5">
-              <label htmlFor="na-list" className="block text-xs font-semibold text-slate-800">
-                URLs or paths, one per line
-              </label>
-              <textarea id="na-list" rows={6} className={inputCls + ' font-mono'} value={list} onChange={e => setList(e.target.value)} placeholder={'/services/\n/contact\n/blog/my-article'} />
-              <div className="flex items-center justify-between gap-2 text-[12px] text-slate-500">
-                <span className={lines > MAX_LIST ? 'text-rose-700 font-semibold' : ''}>
-                  {fmtN(lines)} of max {fmtN(MAX_LIST)}
-                </span>
-                <label className="inline-flex items-center gap-1 font-semibold text-[#101ec5] cursor-pointer hover:underline focus-within:underline">
-                  <Upload className="w-3.5 h-3.5" /> Load a TXT or CSV file
-                  <input type="file" accept=".txt,.csv,text/plain,text/csv" className="sr-only" onChange={e => readFile(e.target.files?.[0])} />
-                </label>
-              </div>
-            </div>
-          )}
-          <div className="space-y-1.5">
-            <label htmlFor="na-label" className="block text-xs font-semibold text-slate-800">
-              Report name <span className="font-normal text-slate-500">(optional)</span>
-            </label>
-            <input id="na-label" className={inputCls} maxLength={80} value={label} onChange={e => setLabel(e.target.value)} placeholder="For example: Before the relaunch" />
-          </div>
+          <ScopeFields value={scope} onChange={setScope} onError={setError} domain={bare(url) || undefined} maxList={MAX_LIST} />
           {error && <Note tone="error">{error}</Note>}
         </div>
         <div className="px-5 sm:px-6 py-4 border-t border-slate-100 flex justify-end gap-2">
           <button type="button" className={btnGhost} onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className={btnPrimary} disabled={busy || lines > MAX_LIST * 2}>
+          <button type="submit" className={btnPrimary} disabled={busy}>
             {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />} Start audit
           </button>
         </div>

@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, ArrowLeft, ArrowLeftRight, ChevronDown, FileDown, Gauge, Globe, History, Link2, ListChecks, ListPlus, Loader2, Play, Quote, RefreshCw, ScanSearch, Settings2, ShieldCheck, Table2 } from 'lucide-react';
+import { Activity, ArrowLeft, ArrowLeftRight, ChevronDown, FileDown, Gauge, Globe, History, Link2, ListChecks, ListPlus, Network, Loader2, Play, Quote, RefreshCw, ScanSearch, Settings2, ShieldCheck, Table2 } from 'lucide-react';
 import { Website } from '../../types';
 import { CapsuleTabs } from '../ui/CapsuleTabs';
 import { auditApi } from '../../services/auditApi';
 import { errorMessage } from '../../services/api';
-import type { AuditSummary } from '../../types/audit';
+import type { AuditMode, AuditSummary } from '../../types/audit';
 import { useAudit } from './useAudit';
 import { Badge, Note, ScoreRing, ago, btnGhost, btnPrimary, card, fmtDate, fmtN, sevDot } from './ui';
 import { OverviewTab } from './OverviewTab';
@@ -12,20 +12,21 @@ import { IssuesTab } from './IssuesTab';
 import { PagesTab } from './PagesTab';
 import { SpeedTab } from './SpeedTab';
 import { IndexingTab } from './IndexingTab';
-import { SettingsTab } from './SettingsTab';
+import { SettingsDialog } from './SettingsDialog';
 import { PageDetailModal } from './PageDetailModal';
 import { DomainTab } from './DomainTab';
 import { DropdownMenu } from '../reports/reportUi';
 import { LinksTab } from './LinksTab';
 import { ContentTab } from './ContentTab';
-import { RunsTab, runName } from './RunsTab';
-import { ListAuditDialog } from './ListAuditDialog';
+import { RunsTab, runName, scopeName } from './RunsTab';
+import { AuditAgainDialog } from './ScopeFields';
+import { useShots } from './useShots';
 import { RunProgress } from './RunProgress';
 import { Devices, Spot } from './ArtImage';
 
 const ReportDialog = React.lazy(() => import('./ReportDialog').then(m => ({ default: m.ReportDialog })));
 
-export type AuditTab = 'overview' | 'issues' | 'pages' | 'links' | 'content' | 'runs' | 'speed' | 'indexing' | 'domain' | 'settings';
+export type AuditTab = 'overview' | 'issues' | 'pages' | 'links' | 'content' | 'runs' | 'speed' | 'indexing' | 'domain';
 
 const heroBtn =
   'inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/25 text-white px-3.5 py-2.5 text-xs font-semibold hover:bg-white/10 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white';
@@ -45,12 +46,15 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
   const [issueFilter, setIssueFilter] = useState<{ issue?: string; nonce: number }>({ nonce: 0 });
   const [openIssue, setOpenIssue] = useState<{ id: string; nonce: number } | null>(null);
   const [reportFor, setReportFor] = useState<string | null>(null);
-  const [listOpen, setListOpen] = useState(false);
+  const [again, setAgain] = useState<AuditMode | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const sections = useRef<HTMLDivElement>(null);
   const [pair, setPair] = useState<[string, string] | null>(null);
   const runningId = useRef<string | null>(null);
   const external = !!website.external;
 
   const st = a.status;
+  const { found } = useShots(st?.shotsDue ? [website.id] : []);
   const latest = st?.latest ?? null;
   const runs = (st?.runs || []).filter(r => r.status === 'done');
   const selectedRun = run && runs.some(r => r.id === run) ? run : '';
@@ -68,7 +72,7 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
     if (done) {
       setRun(done.id === st.latest?.runId ? '' : done.id);
       setPair(null);
-      setTab(t => (t === 'settings' || t === 'runs' ? 'overview' : t));
+      setTab(t => (t === 'runs' ? 'overview' : t));
     }
   }, [st]);
 
@@ -136,13 +140,15 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
     { id: 'indexing' as AuditTab, label: 'Indexing', icon: ScanSearch },
     { id: 'domain' as AuditTab, label: 'Domain', icon: ShieldCheck }
   ];
-  const curTab: AuditTab = hasData || tab === 'settings' ? tab : 'overview';
+  const curTab: AuditTab = hasData ? tab : 'overview';
 
   const viewed = selectedRun || latest?.runId || '';
   const viewRun = (id: string) => {
     setRun(id === latest?.runId ? '' : id);
     setTab('overview');
   };
+  // The header is tall: a click in it brings the part it opened into view.
+  const toSections = () => requestAnimationFrame(() => sections.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   const comparePrevious = () => {
     const at = runs.findIndex(r => r.id === viewed);
     const cur0 = runs[at];
@@ -150,6 +156,7 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
     if (!prev) return;
     setPair(runs.indexOf(prev) > at ? [prev.id, viewed] : [viewed, prev.id]);
     setTab('runs');
+    toSections();
   };
 
   const openTab = (t: AuditTab) => {
@@ -157,7 +164,8 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
     setPair(null);
     setTab(t);
   };
-  const shot = (d: 'desktop' | 'mobile') => (summary?.shots?.includes(d) ? auditApi.shotUrl(website.id, summary.runId, d) : null);
+  const fromHeader = (t: AuditTab) => (openTab(t), toSections());
+  const shot = (d: 'desktop' | 'mobile') => (summary && (summary.shots?.includes(d) || found[website.id]?.includes(d)) ? auditApi.shotUrl(website.id, summary.runId, d) : null);
   const ofViewed = summary && summary.runId === viewed ? summary : null;
   const delta = ofViewed && ofViewed.prevScore != null ? ofViewed.score - ofViewed.prevScore : 0;
 
@@ -178,11 +186,11 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
             )}
             <div className="flex items-center gap-1">
               {hasData && (
-                <button type="button" onClick={() => openTab('runs')} aria-pressed={curTab === 'runs'} className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${curTab === 'runs' ? 'bg-white/20' : ''}`}>
+                <button type="button" onClick={() => fromHeader('runs')} aria-pressed={curTab === 'runs'} className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${curTab === 'runs' ? 'bg-white/20' : ''}`}>
                   <History className="w-3.5 h-3.5" /> History ({runs.length})
                 </button>
               )}
-              <button type="button" onClick={() => openTab('settings')} aria-pressed={curTab === 'settings'} className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${curTab === 'settings' ? 'bg-white/20' : ''}`}>
+              <button type="button" onClick={() => setSettingsOpen(true)} aria-haspopup="dialog" className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
                 <Settings2 className="w-3.5 h-3.5" /> Settings
               </button>
             </div>
@@ -199,7 +207,7 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
                     <b className="text-white">{verdict(ofViewed.score)}</b>
                     {delta !== 0 && <Badge className={delta > 0 ? 'bg-emerald-400/20 text-emerald-200 border-emerald-300/40' : 'bg-rose-400/20 text-rose-200 border-rose-300/40'}>{delta > 0 ? '+' : ''}{delta} since the last audit</Badge>}
                     {ofViewed.partial && <Badge className="bg-white/10 text-white border-white/25">Stopped early</Badge>}
-                    {ofViewed.mode === 'list' && <Badge className="bg-white/10 text-white border-white/25">URL list</Badge>}
+                    {scopeName(ofViewed) && <Badge className="bg-white/10 text-white border-white/25">{scopeName(ofViewed)}</Badge>}
                   </p>
                 ) : (
                   !hasData && <p className="text-sm text-slate-300 mt-2">{running ? 'The first audit is running.' : 'Not audited yet.'}</p>
@@ -217,7 +225,7 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
                           {runs.map(r => (
                             <option key={r.id} value={r.id}>
                               {runName(r)}
-                              {r.mode === 'list' ? ', URL list' : ''} (score {r.score ?? 'n/a'})
+                              {scopeName(r) ? `, ${scopeName(r)}` : ''} (score {r.score ?? 'n/a'})
                             </option>
                           ))}
                         </select>
@@ -248,7 +256,8 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
                       }
                       entries={[
                         { key: 'site', label: 'Whole website', hint: `Crawl up to ${fmtN(st.settings.maxPages)} pages`, icon: Globe, onSelect: () => !a.acting && a.start() },
-                        { key: 'list', label: 'Only a list of URLs', hint: 'Paste or upload the pages to check', icon: ListPlus, onSelect: () => setListOpen(true) }
+                        { key: 'sitemap', label: 'By sitemap', hint: 'Only the pages in the XML sitemap', icon: Network, onSelect: () => setAgain('sitemap') },
+                        { key: 'list', label: 'List of URLs', hint: 'Paste or upload the pages to check', icon: ListPlus, onSelect: () => setAgain('list') }
                       ]}
                     />
                   )}
@@ -276,7 +285,7 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
               <div key={l} className="relative px-2.5 py-3.5 rounded-lg hover:bg-white/5">
                 <dt className="text-xs text-slate-300 flex items-center gap-1.5">
                   {sev && <span className={`w-2 h-2 rounded-full ${sevDot(sev)}`} />}
-                  <button type="button" className="after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-white" onClick={() => openTab(t)}>
+                  <button type="button" className="after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-white" onClick={() => fromHeader(t)}>
                     {l}
                   </button>
                 </dt>
@@ -297,23 +306,27 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
       {summaryError && <Note tone="error">{summaryError}</Note>}
       {viewingOld && summary && curTab !== 'runs' && (
         <Note tone="warn">
-          This is an older audit{summary.mode === 'list' ? ` of ${fmtN(summary.listCount ?? summary.pages)} listed URLs` : ''}.{' '}
+          {summary.mode === 'list' ? `This audit covers only ${fmtN(summary.listCount ?? summary.pages)} listed URLs.` : summary.mode === 'sitemap' && summary.listKey ? `This audit covers only one sitemap: ${summary.sitemapUrl}.` : 'This is an older audit.'}{' '}
           <button type="button" className="underline font-semibold" onClick={() => setRun('')}>
-            Open the latest
+            {summary.mode === 'list' || summary.listKey ? 'Open the latest audit of the website' : 'Open the latest'}
           </button>
         </Note>
       )}
 
-      {hasData && <CapsuleTabs ariaLabel="Site audit sections" value={curTab} onChange={openTab} tabs={tabs} />}
+      {hasData && (
+        <div ref={sections} className="scroll-mt-20">
+          <CapsuleTabs ariaLabel="Site audit sections" value={curTab} onChange={openTab} tabs={tabs} />
+        </div>
+      )}
 
-      {!hasData && !running && curTab !== 'settings' && (
+      {!hasData && !running && (
         <div className={`${card} px-5 py-10 text-center`}>
           <Spot name="look" className="w-48 mx-auto" />
           <h2 className="font-heading text-lg font-bold text-slate-900 mt-4">Ready for the first audit</h2>
           <p className="text-sm text-slate-500 mt-1 max-w-lg mx-auto leading-relaxed">
             Up to {fmtN(st.settings.maxPages)} pages are checked for more than 100 kinds of issues. A website with 500 pages takes 5 to 15 minutes.
           </p>
-          {!st.hasApiKey && <p className="text-[12px] text-slate-500 mt-2">Speed tests and website pictures need a Google API key (Settings, Google and Search APIs).</p>}
+          {!st.hasApiKey && <p className="text-[12px] text-slate-500 mt-2">Speed tests need a Google API key (Settings, Google and Search APIs).</p>}
           {external && st.externalLimits && (
             <p className="text-[12px] text-slate-500 mt-2">
               Other websites: {st.externalLimits.maxRunning} audits at once, {st.externalLimits.dailyPerUser} per person per day ({st.externalLimits.usedToday} used today).
@@ -330,7 +343,7 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
       )}
 
       {hasData && summary && curTab === 'overview' && (
-        <OverviewTab summary={summary} runs={runs} onOpenIssue={showIssue} onOpenTab={openTab} hasApiKey={st.hasApiKey} gscConnected={st.gsc.connected} />
+        <OverviewTab summary={summary} runs={runs} onOpenIssue={showIssue} onOpenTab={openTab} onOpenSettings={() => setSettingsOpen(true)} hasApiKey={st.hasApiKey} gscConnected={st.gsc.connected} />
       )}
       {hasData && curTab === 'issues' && (
         <IssuesTab siteId={website.id} run={runParam} version={a.dataVersion} openIssue={openIssue} onOpenPage={openPage} onShowPages={showPagesWithIssue} home={summary?.home} canHide={st.canRun} onStatus={s => (a.setStatus(s), a.refreshData())} />
@@ -340,7 +353,7 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
       )}
       {hasData && curTab === 'links' && <LinksTab key={runParam || 'latest'} siteId={website.id} run={runParam} version={a.dataVersion} home={summary?.home} onOpenPage={openPage} />}
       {hasData && curTab === 'content' && (
-        <ContentTab siteId={website.id} run={runParam} version={a.dataVersion} home={summary?.home} canRun={st.canRun} onOpenPage={openPage} onOpenSettings={() => setTab('settings')} onOpenIssue={showIssue} />
+        <ContentTab siteId={website.id} run={runParam} version={a.dataVersion} home={summary?.home} canRun={st.canRun} onOpenPage={openPage} onOpenSettings={() => setSettingsOpen(true)} onOpenIssue={showIssue} />
       )}
       {hasData && curTab === 'runs' && (
         <RunsTab siteId={website.id} status={st} runs={runs} viewing={viewed} home={summary?.home} pair={pair} onPair={setPair} onView={viewRun} onDownload={setReportFor} onStatus={a.setStatus} />
@@ -358,9 +371,11 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
           onLostRetried={a.reload}
         />
       )}
-      {curTab === 'settings' && <SettingsTab siteId={website.id} status={st} onSaved={s => a.setStatus({ ...st, settings: s })} onStatus={s => (a.setStatus(s), a.refreshData())} />}
 
-      {listOpen && <ListAuditDialog domain={st.domain || website.domain} max={st.listMax || 2000} onClose={() => setListOpen(false)} onStart={a.start} />}
+      {settingsOpen && (
+        <SettingsDialog siteId={website.id} name={website.name || website.domain} status={st} onClose={() => setSettingsOpen(false)} onSaved={s => a.setStatus({ ...st, settings: s })} onStatus={s => (a.setStatus(s), a.refreshData())} />
+      )}
+      {again && <AuditAgainDialog domain={st.domain || website.domain} mode={again} maxList={st.listMax} maxPages={st.settings.maxPages} onClose={() => setAgain(null)} onStart={a.start} />}
       {reportFor && (
         <React.Suspense fallback={null}>
           <ReportDialog website={website} runs={runs} runId={reportFor} onClose={() => setReportFor(null)} />

@@ -223,19 +223,28 @@ What the component does:
 - New read endpoints: `GET /api/audit/<id>/domain` and `GET /api/audit/<id>/lost`.
 - Several audits are kept per website (30 by default, the newest 3 with full link and page detail). Each can be
   named, opened, deleted and compared with any other: `POST runs/rename`, `POST runs/delete`.
-- An audit can cover the whole website or only a pasted list of URLs (`mode: list`). List audits have their own score
-  trend and are never compared automatically with whole-website audits.
+- An audit covers the whole website, only the pages in its sitemap (`POST start {mode: 'sitemap', sitemap?}`) or only a
+  pasted list of URLs (`{list}`). The run stores `mode` (`site`, `sitemap`, `list`) and `listKey`; audits are compared
+  automatically only with audits of the same mode and key. Sitemap and list audits follow no links, so click depth,
+  orphan pages and lost URLs are left out. A sitemap audit that finds the sitemaps itself counts as the website's
+  latest result; one with a named sitemap address, like a list audit, does not. The schedule counts whole-website
+  audits only.
 - Links to other websites are checked in their own phase (`extlinks`). Answers such as 403 or 429 count as
   "could not verify", not as broken.
 - JavaScript is not run. Pages whose content is added in the browser are listed (`js_rendered`), left out of the
   content checks, and a notice explains the alternatives.
-- Start page (`AuditHome.tsx`): `#/site-audit` lists the websites with finished audits (`GET /api/audit/reports`), with
-  view, download, rename and delete on each card. "New audit" takes any address or a project and starts the audit.
-  Running audits are shown above the cards and are driven from there. `?scope=project` opens the audit of the active
-  project and `?scope=any&target=ext-...` the audit of another website; Back returns to the list.
-- Homepage screenshots (phone and computer) come with the PageSpeed answer of the first tested URL, so they need a
-  Google API key. They are stored in the run folder and served by `GET /api/audit/<id>/shot/<desktop|mobile>?run=`.
-  Without them the app and the report show a drawn page.
+- `AuditHome.tsx` has two tabs. "All websites" (`#/site-audit`, opens first) lists the websites with finished audits
+  (`GET /api/audit/reports`), with view, download, rename, audit again and delete on each card. "New audit" takes any
+  address or a project. Running audits are shown above the cards and are driven from there. "This domain"
+  (`?scope=project`) is the audit of the project chosen in the header. `?scope=any&target=ext-...` opens another website;
+  Back returns to the list. The settings of an audit open in a pop-up (`SettingsDialog.tsx`).
+- Homepage screenshots (computer and phone, `audit_shots.php`) are taken by every audit: by PageSpeed Insights when a
+  Google API key is saved, else (or when that fails) by the free public API of Microlink
+  (`api.microlink.io`), which receives only the public homepage address, needs no key and allows a few pictures a day
+  (after HTTP 429 it is left alone until the allowance is back). They are stored in the run folder and served by
+  `GET /api/audit/<id>/shot/<desktop|mobile>?run=`. An audit without its own pictures uses the website's; when there
+  are none, the browser asks for them with `POST /api/audit/<id>/shots` (one website-wide pair, retried after 6 hours
+  and then less often when it fails). The drawn picture is only shown until then.
 - "Download report" offers a visual report (HTML or PDF, with the agency's branding or without any company or tool
   name) and the data as one Excel workbook: an overview, the list of all issues with links, one tab per group of
   similar issues, then the complete tables. A single group gets one tab per issue. For other tools there is a ZIP with

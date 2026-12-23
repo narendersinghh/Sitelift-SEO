@@ -5,6 +5,15 @@ import type {
   AuditLinksQuery, AuditLinksResponse, AuditContentResponse, AuditFolderRow, AuditCompareResponse, AuditExportOptions, AuditHiddenRule, AuditExtractRule, AuditExtractTest, AuditReportList
 } from '../types/audit';
 
+export interface AuditStartOptions {
+  label?: string;
+  /** Check only these URLs, one per line. */
+  list?: string;
+  /** Check only the URLs in the website's sitemaps, or in the one given in `sitemap`. */
+  mode?: 'sitemap';
+  sitemap?: string;
+}
+
 const base = (siteId: string) => `audit/${encodeURIComponent(siteId)}`;
 
 const qs = (params: Record<string, string | number | undefined | null>) => {
@@ -20,11 +29,13 @@ const qs = (params: Record<string, string | number | undefined | null>) => {
 export const auditApi = {
   /** Every website the user can see that has a finished or running audit, newest first. */
   reports: () => api<AuditReportList>('audit/reports'),
-  /** Address of the homepage screenshot PageSpeed took during an audit. */
+  /** Take the homepage screenshots an audited website still misses. pending: some are being made, ask again. */
+  takeShots: (siteId: string) => api<{ shots: ('desktop' | 'mobile')[]; pending: boolean }>(`${base(siteId)}/shots`, { method: 'POST', body: {}, noReport: true }),
+  /** Address of the homepage screenshot of an audit (its own, or the website's when it has none). */
   shotUrl: (siteId: string, run: string, device: 'desktop' | 'mobile') => `${API_BASE}${base(siteId)}/shot/${device}${qs({ run })}`,
   status: (siteId: string) => api<AuditStatus>(`${base(siteId)}/status`),
-  /** Start an audit. list: check only these URLs (one per line) instead of the whole website. */
-  start: (siteId: string, o: { label?: string; list?: string } = {}) =>
+  /** Start an audit of the whole website, of its sitemap or of a list of URLs. */
+  start: (siteId: string, o: AuditStartOptions = {}) =>
     api<AuditStatus & { success: boolean; list: { urls: number; skipped: number; foreign: number } | null }>(`${base(siteId)}/start`, { method: 'POST', body: o }),
   /** Runs about 40 s of work on the server. The answer has busy=true when another step (or the scheduler) is already working. */
   step: (siteId: string) => api<AuditStatus>(`${base(siteId)}/step`, { method: 'POST', body: {}, noReport: true }),

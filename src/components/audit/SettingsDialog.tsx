@@ -2,9 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { CalendarClock, Check, Loader2, Settings2 } from 'lucide-react';
 import { auditApi } from '../../services/auditApi';
 import { errorMessage } from '../../services/api';
+import Modal from '../ui/Modal';
 import { ExtractRules, HiddenRules } from './RuleSettings';
 import type { AuditSettings, AuditStatus } from '../../types/audit';
-import { Note, Section, btnPrimary, fmtDate, inputCls, selectCls } from './ui';
+import { Note, Section, btnGhost, btnPrimary, fmtDate, inputCls, selectCls } from './ui';
 
 const Field: React.FC<{ label: string; hint?: React.ReactNode; htmlFor: string; children: React.ReactNode }> = ({ label, hint, htmlFor, children }) => (
   <div className="space-y-1 min-w-0">
@@ -19,10 +20,14 @@ const Field: React.FC<{ label: string; hint?: React.ReactNode; htmlFor: string; 
 type Form = Omit<AuditSettings, 'include' | 'exclude'> & { include: string; exclude: string };
 const toForm = (s: AuditSettings): Form => ({ ...s, include: s.include.join('\n'), exclude: s.exclude.join('\n') });
 
-export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSaved: (s: AuditSettings) => void; onStatus: (s: AuditStatus) => void }> = ({ siteId, status, onSaved, onStatus }) => {
+/** Audit settings of one website, in a pop-up. Asks before unsaved changes are thrown away. */
+export const SettingsDialog: React.FC<{ siteId: string; name: string; status: AuditStatus; onClose: () => void; onSaved: (s: AuditSettings) => void; onStatus: (s: AuditStatus) => void }> = ({ siteId, name, status, onClose, onSaved, onStatus }) => {
   const [f, setF] = useState<Form>(() => toForm(status.settings));
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const close = () => (dirty ? setLeaving(true) : onClose());
   const [error, setError] = useState<string | null>(null);
   const ro = !status.canRun;
   const external = !!status.external;
@@ -36,6 +41,7 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
   const set = <K extends keyof Form>(k: K, v: Form[K]) => {
     setF(x => ({ ...x, [k]: v }));
     setSaved(false);
+    setDirty(true);
   };
 
   const save = async (e: React.FormEvent) => {
@@ -52,6 +58,8 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
       setF(toForm(r.settings));
       onSaved(r.settings);
       setSaved(true);
+      setDirty(false);
+      setLeaving(false);
     } catch (err) {
       setError(errorMessage(err, 'Could not save the settings.'));
     } finally {
@@ -72,7 +80,15 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
   });
 
   return (
-    <form onSubmit={save} className="space-y-5">
+    <Modal onClose={close} labelledBy="audit-settings-title" layout="custom" className="bg-slate-50 border border-slate-200 rounded-2xl shadow-2xl max-w-4xl">
+      <form onSubmit={save} className="flex flex-col min-h-0">
+        <div className="px-5 sm:px-6 py-4 pr-14 bg-white border-b border-slate-200">
+          <h2 id="audit-settings-title" className="font-heading text-lg font-bold text-slate-900">
+            Audit settings
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5 break-words">For {name}. They apply to the next audit.</p>
+        </div>
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-5">
       {ro && <Note>Your access level can view these settings but not change them.</Note>}
       {status.run?.status === 'running' && <Note>Changes apply to the next audit. The running audit keeps the settings it started with.</Note>}
       {external && <Note>Audits of other websites run only when you start them (no schedule) and Google indexing checks are not available for them.</Note>}
@@ -176,17 +192,23 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
 
       <ExtractRules siteId={siteId} rules={f.extract || []} readOnly={ro} onChange={r => set('extract', r)} />
 
-      {error && <Note tone="error">{error}</Note>}
-      {!ro && (
-        <div className="flex items-center gap-3">
-          <button type="submit" className={btnPrimary} disabled={saving}>
-            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-            Save settings
-          </button>
-          {saved && <span className="text-xs text-emerald-700">Saved</span>}
-        </div>
-      )}
       <HiddenRules siteId={siteId} rules={status.settings.hidden || []} readOnly={ro} onStatus={onStatus} />
-    </form>
+        </div>
+        <div className="px-5 sm:px-6 py-3.5 bg-white border-t border-slate-200 space-y-3">
+          {error && <Note tone="error">{error}</Note>}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {leaving && dirty ? <span className="mr-auto text-xs font-semibold text-amber-800" role="alert">Your changes are not saved.</span> : saved && <span className="mr-auto text-xs font-semibold text-emerald-700" role="status">Settings saved</span>}
+            <button type="button" className={btnGhost} onClick={leaving ? onClose : close}>
+              {leaving && dirty ? 'Close without saving' : dirty ? 'Cancel' : 'Close'}
+            </button>
+            {!ro && (
+              <button type="submit" className={btnPrimary} disabled={saving || !dirty}>
+                {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />} Save settings
+              </button>
+            )}
+          </div>
+        </div>
+      </form>
+    </Modal>
   );
 };

@@ -46,12 +46,13 @@ export const OverviewTab: React.FC<{
   runs: AuditRunListItem[];
   onOpenIssue: (id: string) => void;
   onOpenTab: (t: AuditTab) => void;
+  onOpenSettings: () => void;
   hasApiKey: boolean;
   gscConnected: boolean;
-}> = ({ summary: s, runs, onOpenIssue, onOpenTab, hasApiKey, gscConnected }) => {
+}> = ({ summary: s, runs, onOpenIssue, onOpenTab, onOpenSettings, hasApiKey, gscConnected }) => {
   const list = s.mode === 'list';
   const trend = runs
-    .filter(r => r.score !== undefined && r.score !== null && (r.mode || 'site') === (s.mode || 'site') && (!list || r.id === s.runId || r.label === s.label))
+    .filter(r => r.score !== undefined && r.score !== null && (r.mode || 'site') === (s.mode || 'site') && (!list || r.id === s.runId || r.label === s.label) && (s.mode !== 'sitemap' || (r.listKey || '') === (s.listKey || '')))
     .slice()
     .reverse();
   const at = trend.findIndex(r => r.id === s.runId);
@@ -97,7 +98,7 @@ export const OverviewTab: React.FC<{
       {!!s.hidden && (
         <Note>
           {fmtN(s.hidden)} {s.hidden === 1 ? 'finding is' : 'findings are'} hidden by your rules and not part of the score.{' '}
-          <button type="button" className="underline font-semibold" onClick={() => onOpenTab('settings')}>
+          <button type="button" className="underline font-semibold" onClick={() => onOpenSettings()}>
             See the rules
           </button>
         </Note>

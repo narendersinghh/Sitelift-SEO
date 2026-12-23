@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { auditApi } from '../../services/auditApi';
+import type { AuditStartOptions } from '../../services/auditApi';
 import { errorMessage } from '../../services/api';
 import type { AuditStatus } from '../../types/audit';
 
@@ -26,7 +27,7 @@ export interface UseAudit {
   dataVersion: number;
   reload: () => Promise<void>;
   /** Resolves to an error message, or null when the audit started. */
-  start: (o?: { label?: string; list?: string }) => Promise<string | null>;
+  start: (o?: AuditStartOptions) => Promise<string | null>;
   stop: () => Promise<void>;
   cancel: () => Promise<void>;
   resume: () => void;
@@ -166,7 +167,7 @@ export function useAudit(siteId: string): UseAudit {
     };
   }, [runId, canRun, siteId, stalled, loopKey, setStatus]);
 
-  const act = async (kind: 'start' | 'stop' | 'cancel', o?: { label?: string; list?: string }): Promise<string | null> => {
+  const act = async (kind: 'start' | 'stop' | 'cancel', o?: AuditStartOptions): Promise<string | null> => {
     setActing(kind);
     setActionError(null);
     try {

@@ -28,6 +28,7 @@ function audit_phase_analyze(array &$state, float $deadline): void
     $P = [];
     $smAlts = audit_read_file($dir . '/smalt.json', []);
     $isList = audit_is_list($state);
+    $given = !audit_is_whole($state); // only the listed (or sitemap) URLs were crawled, so depth and orphans are unknown
     $js = ['pages' => 0, 'of' => 0, 'fw' => null, 'home' => false, 'samples' => []];
     $trk = [];
     $trkPages = [];
@@ -393,7 +394,7 @@ function audit_phase_analyze(array &$state, float $deadline): void
         $p['state'] = $stateOf($p);
     }
     unset($p);
-    $homeId = $map[$state['home']] ?? ($isList ? -1 : 0);
+    $homeId = $map[$state['home']] ?? ($given ? -1 : 0);
 
     /* ---------- Links: inlinks, broken links, links to redirects, click depth ---------- */
     $inl = [];
@@ -433,8 +434,8 @@ function audit_phase_analyze(array &$state, float $deadline): void
         }
     }
     // Click depth: breadth-first from the homepage over crawled links (redirects pass through).
-    $depth = $isList ? [] : [$homeId => 0];
-    $frontier = $isList ? [] : [$homeId];
+    $depth = $given ? [] : [$homeId => 0];
+    $frontier = $given ? [] : [$homeId];
     while ($frontier) {
         $nextF = [];
         foreach ($frontier as $id) {
@@ -593,7 +594,7 @@ function audit_phase_analyze(array &$state, float $deadline): void
             $add('sm_noncanonical', $id, $p['u'], 'Canonical: ' . $p['canon']);
         }
     }
-    if ($hasSitemap) {
+    if ($hasSitemap && !$given) {
         foreach ($P as $id => $p) {
             if ($p['state'] === 'ok' && $p['html'] && !$p['sm']) {
                 $add('not_in_sitemap', $id, $p['u']);
@@ -614,7 +615,7 @@ function audit_phase_analyze(array &$state, float $deadline): void
     }
     $complete = empty($state['crawl']['limitHit']) && empty($state['crawl']['abort']);
     foreach ($P as $id => $p) {
-        if ($p['state'] !== 'ok' || $id === $homeId || $isList) {
+        if ($p['state'] !== 'ok' || $id === $homeId || $given) {
             continue;
         }
         $inGsc = $gscClicks[$p['u']] ?? null;
@@ -626,7 +627,7 @@ function audit_phase_analyze(array &$state, float $deadline): void
             $add('deep_pages', $id, $p['u'], $d . ' clicks from the homepage');
         }
     }
-    if ($complete && !$isList) {
+    if ($complete && !$given) {
         foreach ($gscClicks as $gu => [$clicks, $impr]) {
             if (!isset($map[$gu])) {
                 $add('orphan', null, $gu, 'In Search Console (' . $impr . ' impressions) but not linked from any crawled page');
@@ -814,7 +815,7 @@ function audit_phase_analyze(array &$state, float $deadline): void
 
     // PageSpeed sample: homepage, then the most-linked page of each template (largest templates first).
     uasort($tpl, fn($a, $b) => count($b) <=> count($a));
-    $sample = $isList && !isset($map[$home]) ? [] : [$home];
+    $sample = $given && !isset($map[$home]) ? [] : [$home];
     foreach ($tpl as $k => $ids) {
         usort($ids, fn($a, $b) => ($inl[$b] ?? 0) <=> ($inl[$a] ?? 0));
         $u = $P[$ids[0]]['u'];

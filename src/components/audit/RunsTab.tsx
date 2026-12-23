@@ -7,6 +7,9 @@ import { Badge, NA, Note, Pager, Section, SevBadge, btnDanger, btnGhost, btnPrim
 
 export const runName = (r: { label?: string; finishedAt?: string | null; startedAt?: string }) => r.label || fmtDate(r.finishedAt || r.startedAt);
 
+/** What an audit covered when it was not the whole website, for badges and lists. */
+export const scopeName = (r: { mode?: string; listKey?: string }) => (r.mode === 'list' ? 'URL list' : r.mode === 'sitemap' ? (r.listKey ? 'One sitemap' : 'Sitemap') : '');
+
 /** All audits of one website: view, name, compare any two, download and delete. */
 export const RunsTab: React.FC<{
   siteId: string;
@@ -121,7 +124,7 @@ export const RunsTab: React.FC<{
                       </button>
                       {d !== null && d !== 0 && <Badge className={d > 0 ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-800 border-rose-200'}>{d > 0 ? '+' : ''}{d}</Badge>}
                       {status.latest?.runId === r.id && <Badge className="bg-[#101ec5]/10 text-[#101ec5] border-[#101ec5]/20">Latest</Badge>}
-                      {r.mode === 'list' && <Badge className="bg-violet-50 text-violet-800 border-violet-200" title="Only a pasted list of URLs was checked"><List className="w-3 h-3" /> URL list</Badge>}
+                      {scopeName(r) && <Badge className="bg-violet-50 text-violet-800 border-violet-200" title={r.mode === 'list' ? 'Only a pasted list of URLs was checked' : 'Only the pages in the sitemap were checked'}><List className="w-3 h-3" /> {scopeName(r)}</Badge>}
                       {r.partial && <Badge className="bg-amber-50 text-amber-900 border-amber-200">Stopped early</Badge>}
                       {canEdit && (
                         <button type="button" className="text-slate-400 hover:text-slate-700 p-0.5" aria-label={`Rename ${runName(r)}`} title="Give this audit a name" onClick={() => setEditing({ id: r.id, text: r.label || '' })}>

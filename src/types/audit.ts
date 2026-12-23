@@ -40,8 +40,8 @@ export interface AuditHiddenRule {
   issue: string;
   url: string;
 }
-/** 'site' = the whole website, 'list' = only a pasted list of URLs. */
-export type AuditMode = 'site' | 'list';
+/** 'site' = the whole website, 'sitemap' = only the pages in its sitemap(s), 'list' = only a pasted list of URLs. */
+export type AuditMode = 'site' | 'sitemap' | 'list';
 
 export interface AuditRunListItem {
   id: string;
@@ -247,11 +247,14 @@ export interface AuditSummary {
   label?: string;
   mode?: AuditMode;
   listCount?: number | null;
+  listKey?: string;
+  /** Sitemap audit: the one sitemap that was named, '' when the website's sitemaps were found by the audit. */
+  sitemapUrl?: string;
   /** Version of the checks; missing in audits made before links and content were stored. */
   checks?: number;
   js?: AuditJsInfo | null;
   links?: AuditLinksSummary | null;
-  /** Homepage screenshots taken by PageSpeed Insights. */
+  /** Homepage screenshots there are for this audit. */
   shots?: ('mobile' | 'desktop')[];
   /** Findings left out by the "hidden issues" rules. */
   hidden?: number;
@@ -414,7 +417,7 @@ export interface AuditLostSummary {
   checked: number;
   /** Lost: 404/410 or unreachable without a redirect. */
   found: number;
-  skipped: 'off' | 'unavailable' | 'stopped' | 'list' | null;
+  skipped: 'off' | 'unavailable' | 'stopped' | 'list' | 'sitemap' | null;
   error: string | null;
   source: string | null;
   fetchedAt: string | null;
@@ -527,12 +530,15 @@ export interface AuditReportSite {
   latestId: string | null;
   /** The running audit, if any. */
   run: AuditRunProgress | null;
-  /** Newest audit that has a homepage screenshot. */
-  shot: string | null;
+  /** Homepage screenshots there are for the newest audit. */
+  shots: ('mobile' | 'desktop')[];
+  /** Screenshots are missing and may be asked for now. */
+  shotsDue?: boolean;
 }
 export interface AuditReportList {
   sites: AuditReportSite[];
   canRun: boolean;
+  hasApiKey: boolean;
 }
 
 export interface AuditStatus {
@@ -552,6 +558,8 @@ export interface AuditStatus {
   /** How many audits are kept, and how many of them with all details. */
   keep?: { runs: number; detail: number };
   listMax?: number;
+  /** Homepage screenshots are missing and may be asked for now. */
+  shotsDue?: boolean;
 }
 
 /** [pageId (null for site-wide), url, detail] */
