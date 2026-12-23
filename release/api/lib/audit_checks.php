@@ -14,7 +14,7 @@ const AUDIT_CATEGORIES = [
     'sitemaps' => 'Sitemaps',
     'onpage' => 'Titles, descriptions and headings',
     'content' => 'Content',
-    'links' => 'Internal links',
+    'links' => 'Links',
     'international' => 'hreflang',
     'structured' => 'Structured data',
     'security' => 'HTTPS and security',
@@ -109,7 +109,11 @@ function audit_issue_defs(): array
         'h1_missing' => ['warning', 'onpage', 'H1 missing', 'The H1 is the visible main heading; it helps visitors and search engines understand the topic.', 'Add one H1 that states the page topic.'],
         'h1_multiple' => ['notice', 'onpage', 'More than one H1', 'Several H1s are allowed, but a single clear H1 makes the page structure easier to follow.', 'Use one H1 for the main heading and H2/H3 for sections.'],
 
+        'h1_duplicate' => ['notice', 'onpage', 'Duplicate H1 headings', 'Indexable pages with the same H1 look alike to searchers and may target the same search terms.', 'Give each page its own H1 that says what makes that page different.'],
+        'social_tags' => ['notice', 'onpage', 'Incomplete share tags (Open Graph, X)', 'Without these tags, links shared on Facebook, LinkedIn, WhatsApp or X show no picture or a random one. They do not affect rankings.', 'Add og:title, og:image (1200 x 630 px) and twitter:card to the page template. Most SEO plugins do this with one setting.', 0],
+
         // Content
+        'js_rendered' => ['notice', 'content', 'Pages that need JavaScript to show their content', 'The HTML of these pages holds almost no text: it is added by JavaScript after loading. Google can render JavaScript, but later and less reliably, and many other crawlers and AI assistants do not. This audit reads the HTML as served, so it cannot judge the content of these pages.', 'Ask the developer to turn on server-side rendering, static generation or prerendering. To audit the finished page, use a crawler with JavaScript rendering, or test single pages with URL Inspection in Search Console.', 0],
         'thin_content' => ['notice', 'content', 'Thin content (under 200 words)', 'Pages with very little main text rarely rank and can make the site look low quality when there are many of them.', 'Add useful content, merge thin pages into stronger ones, or noindex pages with no search value.'],
         'dup_exact' => ['warning', 'content', 'Exact duplicate pages', 'Indexable pages with identical main content compete with each other; Google indexes one and ignores the rest.', 'Keep one version and 301-redirect or canonicalise the others to it.'],
         'dup_near' => ['notice', 'content', 'Near-duplicate pages', 'Pages whose main text is almost the same (SimHash distance of 3 bits or less out of 64) may be treated as duplicates.', 'Make each page clearly different, or consolidate them with redirects or canonicals.'],
@@ -118,9 +122,11 @@ function audit_issue_defs(): array
         'broken_links' => ['error', 'links', 'Pages with broken internal links', 'Links to pages that answer 4xx or 5xx send visitors and Googlebot to dead ends.', 'Update or remove each broken link listed on the page.'],
         'links_to_redirect' => ['notice', 'links', 'Internal links to redirects', 'Linking to a redirecting URL adds a hop for every visitor and every crawl.', 'Change these links to point at the final URL.'],
         'orphan' => ['warning', 'links', 'Orphan pages', 'These pages are in the sitemap or get Search Console impressions, but no crawled page links to them, so they get little link value.', 'Link to each orphan page from related pages or navigation, or retire it if it is obsolete.'],
+        'ext_broken' => ['warning', 'links', 'Broken links to other websites', 'Links to pages that no longer exist frustrate visitors and make the content look out of date.', 'Update the link to the new address, link to another source, or remove it.'],
         'deep_pages' => ['notice', 'links', 'Pages more than 4 clicks from the homepage', 'Deep pages are crawled less often and get less internal link value.', 'Link to important deep pages from the homepage, hubs or category pages.'],
         'nofollow_internal' => ['notice', 'links', 'Internal links with nofollow', 'nofollow on internal links stops link value flowing within your own site.', 'Remove rel="nofollow" from internal links.'],
         'empty_anchor' => ['notice', 'links', 'Links without anchor text', 'Links with no text (and no image alt) give Google no context about the target page and are not accessible.', 'Add descriptive link text, an aria-label, or alt text on linked images.'],
+        'tracking_missing' => ['notice', 'content', 'Pages without the analytics tag', 'Visits to these pages are not measured, so traffic and conversions in Google Analytics are too low.', 'Add the tag to the template of these pages, unless they are left out on purpose.', 0],
         'no_outlinks' => ['notice', 'links', 'Pages without internal links', 'Pages with no links to other pages of the site are dead ends for visitors and crawlers.', 'Add navigation or contextual links to related pages.'],
         'tracking_params' => ['notice', 'links', 'Internal links with tracking parameters', 'utm_ and click-id parameters on internal links create duplicate URLs and break analytics attribution.', 'Remove tracking parameters from internal links; use them only for external campaigns.'],
 

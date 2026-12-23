@@ -87,6 +87,7 @@ function audit_append_records(string $dir, array $records): void
     if (!$records) {
         return;
     }
+    audit_append_side($dir, $records);
     $out = '';
     foreach ($records as $r) {
         $out .= json_encode($r, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
@@ -237,9 +238,25 @@ function audit_phase_init(array &$state, array $site, float $deadline): void
     }
     $state['probe404'] = $probe;
 
-    // Seed the crawl with the homepage and the sitemap queue.
     $dir = $state['dir'];
     $urls = ['list' => [], 'map' => []];
+    if (audit_is_list($state)) {
+        // A list audit crawls exactly the pasted URLs: no sitemap, no following of links.
+        $ids = [];
+        foreach (audit_read_file($dir . '/list.json', []) as $u) {
+            $abs = audit_crawl_url($u[0] === '/' ? $state['origin'] . $u : (string) $u);
+            if ($abs !== null && audit_in_site($state, $abs) && !isset($urls['map'][$abs])) {
+                $ids[] = audit_url_add($urls, $abs, 0, -1, AUDIT_F_LINK | AUDIT_F_QUEUED);
+            }
+        }
+        audit_urls_save($dir, $urls);
+        audit_queue_save($dir, ['q' => $ids, 'qs' => [], 'retry' => []]);
+        $state['sitemaps'] = ['queue' => [], 'files' => [], 'urlCount' => 0, 'overCap' => 0, 'inRobots' => count($rob['sitemaps']) > 0];
+        $state['phase'] = 'crawl';
+        return;
+    }
+
+    // Seed the crawl with the homepage and the sitemap queue.
     $hid = audit_url_add($urls, $home, 0, -1, AUDIT_F_LINK | AUDIT_F_QUEUED);
     audit_urls_save($dir, $urls);
     audit_queue_save($dir, ['q' => [$hid], 'qs' => [], 'retry' => []]);
@@ -569,7 +586,7 @@ function audit_phase_crawl(array &$state, float $deadline): void
     $delay = (float) ($c['delay'] ?? 0);
     $conc = $delay > 0 || $c['slow'] ? 1 : max(1, min(4, (int) $settings['concurrency']));
     $interval = $delay > 0 ? $delay : ($c['slow'] ? 2.0 : 0.3);
-    $site = ['key' => $state['siteKey'], 'https' => $state['https']];
+    $site = ['key' => $state['siteKey'], 'https' => $state['https'], 'extract' => (array) ($settings['extract'] ?? [])];
     $mh = curl_multi_init();
     $active = [];   // (int) handle => [ch, r, job]
     $records = [];
@@ -840,15 +857,22 @@ function audit_record_finish(array &$state, array &$urls, array &$queue, array &
     if ($isHtml) {
         $facts = audit_extract($r->body, $final, $r->headers, $site);
         $links = $facts['links'];
-        unset($facts['links']);
+        $text = $facts['text'];
+        unset($facts['links'], $facts['text']);
         $target['html'] = $facts;
         $tid = $target['id'];
         $depth = $urls['list'][$tid][1];
         $ol = [];
+        $follow = [];
+        $all = [];
         $ext = $nf = $ea = $httpl = $trk = $olx = 0;
-        foreach ($links as [$raw, $nofollow, $empty]) {
+        foreach ($links as [$raw, $nofollow, $empty, $anchor, $pos, $img]) {
+            $flags4 = ($nofollow ? AUDIT_LF_NOFOLLOW : 0) | ($img ? AUDIT_LF_IMAGE : 0) | ($empty ? AUDIT_LF_EMPTY : 0);
             if (!audit_in_site($state, $raw)) {
                 $ext++;
+                if (strlen($raw) <= 1000) {
+                    $all[] = [$raw, $anchor, $pos, $flags4];
+                }
                 continue;
             }
             // Cloudflare-internal links (/cdn-cgi/l/email-protection that Cloudflare writes in place of
@@ -901,9 +925,21 @@ function audit_record_finish(array &$state, array &$urls, array &$queue, array &
             }
             if ($lid !== $tid) {
                 $ol[$lid] = true;
+                $all[] = [$lid, $anchor, $pos, $flags4];
+                if (!$nofollow) {
+                    $follow[$lid] = true;
+                }
             }
         }
         $target['ol'] = array_keys($ol);
+        if ($nfOnly = array_keys(array_diff_key($ol, $follow))) {
+            $target['oln'] = $nfOnly; // pages this page links to with nofollow only
+        }
+        $target['_l'] = audit_links_lines($tid, $all);
+        if ($text !== '' && ($state['crawl']['texts'] ?? 0) < AUDIT_TEXT_PAGES) {
+            $state['crawl']['texts'] = ($state['crawl']['texts'] ?? 0) + 1;
+            $target['_t'] = $text;
+        }
         foreach (['ext' => $ext, 'nf' => $nf, 'ea' => $ea, 'httpl' => $httpl, 'trk' => $trk, 'olx' => $olx] as $k => $v) {
             if ($v) {
                 $target[$k] = $v;
@@ -987,6 +1023,6 @@ function audit_phase_images(array &$state, float $deadline): void
     curl_multi_close($mh);
     audit_write_file($dir . '/images.json', $images);
     if ($i >= count($todo) && !$active) {
-        $state['phase'] = 'gsc';
+        $state['phase'] = 'extlinks';
     }
 }

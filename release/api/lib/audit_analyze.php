@@ -27,6 +27,11 @@ function audit_phase_analyze(array &$state, float $deadline): void
     $probe = $state['probe404'] ?? [];
     $P = [];
     $smAlts = audit_read_file($dir . '/smalt.json', []);
+    $isList = audit_is_list($state);
+    $js = ['pages' => 0, 'of' => 0, 'fw' => null, 'home' => false, 'samples' => []];
+    $trk = [];
+    $trkPages = [];
+    $trust = ['html' => 0, 'author' => 0, 'date' => 0, 'org' => 0, 'sameAs' => 0];
 
     /* ---------- Pass 1: per-URL facts and page-local checks ---------- */
     $fh = fopen($dir . '/pages.ndjson', 'rb');
@@ -45,8 +50,8 @@ function audit_phase_analyze(array &$state, float $deadline): void
         $h = $r['html'] ?? null;
         $st = $r['st'];
         $p = ['u' => $u, 'off' => $off, 'st' => $st, 'rb' => !empty($r['rb']), 'rbg' => $r['rbg'] ?? null, 'html' => $h !== null, 'ct' => $r['ct'] ?? '', 'b' => (int) ($r['b'] ?? 0),
-            'ttfb' => $r['ttfb'] ?? null, 'redir' => isset($r['ch']), 'fid' => $r['fid'] ?? null, 'fst' => $r['fst'] ?? null, 'err' => $r['err'] ?? '', 'ol' => $r['ol'] ?? [],
-            'sm' => (bool) (($list[$id][3] ?? 0) & AUDIT_F_SITEMAP), 'depthD' => $r['d'] ?? null, 'noindex' => false, 'canon' => null, 'canonSelf' => true, 'title' => null, 'words' => null, 'lang' => null, 'alts' => [], 'hops' => isset($r['ch']) ? count($r['ch']) - 1 : 0, 'off' => !empty($r['off']), 'loop' => !empty($r['loop']) || !empty($r['toomany'])];
+            'ttfb' => $r['ttfb'] ?? null, 'redir' => isset($r['ch']), 'fid' => $r['fid'] ?? null, 'fst' => $r['fst'] ?? null, 'err' => $r['err'] ?? '', 'ol' => $r['ol'] ?? [], 'oln' => $r['oln'] ?? [],
+            'sm' => (bool) (($list[$id][3] ?? 0) & AUDIT_F_SITEMAP), 'depthD' => $r['d'] ?? null, 'noindex' => false, 'canon' => null, 'canonSelf' => true, 'title' => null, 'words' => null, 'lang' => null, 'alts' => [], 'hops' => isset($r['ch']) ? count($r['ch']) - 1 : 0, 'offsite' => !empty($r['off']), 'loop' => !empty($r['loop']) || !empty($r['toomany'])];
 
         // Status and redirects
         if ($p['rb']) {
@@ -162,6 +167,7 @@ function audit_phase_analyze(array &$state, float $deadline): void
             $p['simhash'] = $h['simhash'];
             $p['titlePx'] = $h['titlePx'];
             $p['h1'] = $h['h1'][0] ?? null;
+            $p['js'] = !empty($h['js']);
             foreach ($h['hreflang'] as $a) {
                 $p['alts'][] = $a;
             }
@@ -191,6 +197,30 @@ function audit_phase_analyze(array &$state, float $deadline): void
                     $probeMatch = true;
                 } elseif ($probe['simhash'] && $h['simhash'] && audit_hamming($probe['simhash'], $h['simhash']) <= 3) {
                     $probeMatch = true;
+                }
+            }
+            if ($p['js']) {
+                $probeMatch = false; // every page of a JavaScript app has the same (empty) HTML
+            }
+            if ($ok200) {
+                $js['of']++;
+                $trust['html']++;
+                $trust['author'] += !empty($h['author']) ? 1 : 0;
+                $trust['date'] += !empty($h['date']) ? 1 : 0;
+                $trust['sameAs'] += !empty($h['sameAs']) ? 1 : 0;
+                $trust['org'] += array_filter((array) ($h['sd']['types'] ?? []), fn($t) => (bool) preg_match('/Organization|Business|Store|Corporation|Clinic|Dentist|Restaurant|Hotel/', (string) $t)) ? 1 : 0;
+                foreach ((array) ($h['trk'] ?? []) as $t) {
+                    $trk[$t] = ($trk[$t] ?? 0) + 1;
+                    $trkPages[$t][$id] = true;
+                }
+                if ($p['js']) {
+                    $js['pages']++;
+                    $js['fw'] ??= $h['js']['fw'];
+                    $js['home'] = $js['home'] || $u === $state['home'];
+                    if (count($js['samples']) < 5) {
+                        $js['samples'][] = $u;
+                    }
+                    $add('js_rendered', $id, $u, $h['js']['why'] . ($h['js']['fw'] ? ' (' . $h['js']['fw'] . ')' : ''));
                 }
             }
             if ($ok200 && ($probeMatch || $h['soft404Text'])) {
@@ -225,6 +255,16 @@ function audit_phase_analyze(array &$state, float $deadline): void
                 }
                 if ($h['descCount'] > 1) {
                     $add('desc_multiple', $id, $u, $h['descCount'] . ' description tags');
+                }
+                $og = (array) ($h['og'] ?? []);
+                $noTags = array_values(array_filter(['og:title', 'og:image', 'twitter:card'], fn($k) => empty($og[$k])));
+                if ($noTags) {
+                    $add('social_tags', $id, $u, 'Missing: ' . implode(', ', $noTags));
+                }
+                // The content of a JavaScript-built page is not in its HTML, so its headings and text are not judged.
+                if ($p['js']) {
+                    $h['h1Count'] = 1;
+                    $h['words'] = 200;
                 }
                 if ($h['h1Count'] === 0) {
                     $add('h1_missing', $id, $u, $h['h1Empty'] ? 'The H1 is empty' : '');
@@ -291,7 +331,7 @@ function audit_phase_analyze(array &$state, float $deadline): void
                 if (!empty($r['trk'])) {
                     $add('tracking_params', $id, $u, $r['trk'] . ' link(s)');
                 }
-                if (!$p['ol'] && empty($r['olx'])) {
+                if (!$p['ol'] && empty($r['olx']) && !$p['js']) {
                     $add('no_outlinks', $id, $u);
                 }
                 if ($sd = $h['sd']) {
@@ -353,7 +393,7 @@ function audit_phase_analyze(array &$state, float $deadline): void
         $p['state'] = $stateOf($p);
     }
     unset($p);
-    $homeId = $map[$state['home']] ?? 0;
+    $homeId = $map[$state['home']] ?? ($isList ? -1 : 0);
 
     /* ---------- Links: inlinks, broken links, links to redirects, click depth ---------- */
     $inl = [];
@@ -393,8 +433,8 @@ function audit_phase_analyze(array &$state, float $deadline): void
         }
     }
     // Click depth: breadth-first from the homepage over crawled links (redirects pass through).
-    $depth = [$homeId => 0];
-    $frontier = [$homeId];
+    $depth = $isList ? [] : [$homeId => 0];
+    $frontier = $isList ? [] : [$homeId];
     while ($frontier) {
         $nextF = [];
         foreach ($frontier as $id) {
@@ -458,6 +498,7 @@ function audit_phase_analyze(array &$state, float $deadline): void
     /* ---------- Duplicates among indexable pages ---------- */
     $byTitle = [];
     $byDesc = [];
+    $byH1 = [];
     $byHash = [];
     $sims = [];
     foreach ($P as $id => $p) {
@@ -470,6 +511,9 @@ function audit_phase_analyze(array &$state, float $deadline): void
         if (!empty($p['desc'])) {
             $byDesc[mb_strtolower($p['desc'])][] = $id;
         }
+        if (!empty($p['h1'])) {
+            $byH1[mb_strtolower($p['h1'])][] = $id;
+        }
         if (!empty($p['textHash']) && $p['words'] >= 20) {
             $byHash[$p['textHash']][] = $id;
         }
@@ -477,13 +521,13 @@ function audit_phase_analyze(array &$state, float $deadline): void
             $sims[$id] = $p['simhash'];
         }
     }
-    foreach ([['title_duplicate', $byTitle], ['desc_duplicate', $byDesc]] as [$k, $groups]) {
+    foreach ([['title_duplicate', $byTitle, 'title'], ['desc_duplicate', $byDesc, 'desc'], ['h1_duplicate', $byH1, 'h1']] as [$k, $groups, $field]) {
         foreach ($groups as $text => $ids) {
             if (count($ids) < 2) {
                 continue;
             }
             foreach ($ids as $id) {
-                $add($k, $id, $P[$id]['u'], 'Shared by ' . count($ids) . ' pages: "' . mb_substr((string) ($k === 'title_duplicate' ? $P[$id]['title'] : $P[$id]['desc']), 0, 90) . '"');
+                $add($k, $id, $P[$id]['u'], 'Shared by ' . count($ids) . ' pages: "' . mb_substr((string) $P[$id][$field], 0, 90) . '"');
             }
         }
     }
@@ -570,7 +614,7 @@ function audit_phase_analyze(array &$state, float $deadline): void
     }
     $complete = empty($state['crawl']['limitHit']) && empty($state['crawl']['abort']);
     foreach ($P as $id => $p) {
-        if ($p['state'] !== 'ok' || $id === $homeId) {
+        if ($p['state'] !== 'ok' || $id === $homeId || $isList) {
             continue;
         }
         $inGsc = $gscClicks[$p['u']] ?? null;
@@ -582,7 +626,7 @@ function audit_phase_analyze(array &$state, float $deadline): void
             $add('deep_pages', $id, $p['u'], $d . ' clicks from the homepage');
         }
     }
-    if ($complete) {
+    if ($complete && !$isList) {
         foreach ($gscClicks as $gu => [$clicks, $impr]) {
             if (!isset($map[$gu])) {
                 $add('orphan', null, $gu, 'In Search Console (' . $impr . ' impressions) but not linked from any crawled page');
@@ -712,6 +756,30 @@ function audit_phase_analyze(array &$state, float $deadline): void
         }
     }
 
+    /* ---------- Tracking tags: pages without the tag the rest of the website uses ---------- */
+    arsort($trk);
+    foreach (['Google Tag Manager', 'Google Analytics 4'] as $kind) {
+        foreach ($trk as $t => $n) {
+            if (str_starts_with((string) $t, $kind) && $n >= 3 && $n >= 0.6 * $js['of'] && $n < $js['of']) {
+                foreach ($P as $id => $p) {
+                    if ($p['html'] && $p['st'] === 200 && !$p['redir'] && !isset($trkPages[$t][$id])) {
+                        $add('tracking_missing', $id, $p['u'], 'Without ' . $t . ', which is on ' . $n . ' other pages');
+                    }
+                }
+                break 2;
+            }
+        }
+    }
+    unset($trkPages);
+    $state['trackers'] = array_map(fn($t, $n) => ['name' => (string) $t, 'pages' => $n], array_keys($trk), $trk);
+    $state['trust'] = $trust;
+    $state['js'] = $js['pages'] > 0 ? $js : null;
+    if ($isList) {
+        // Only the listed pages are judged: website-wide findings belong to a full audit.
+        $iss = array_filter($iss, fn($inst) => $inst[0][0] !== -1);
+    }
+    $ls = audit_link_scores($P);
+
     /* ---------- Page table, PageSpeed sample, URL Inspection queue ---------- */
     $rows = [];
     $tpl = [];
@@ -737,6 +805,7 @@ function audit_phase_analyze(array &$state, float $deadline): void
             'title' => $p['title'], 'titlePx' => $p['titlePx'] ?? null, 'words' => $p['words'], 'depth' => $d, 'inlinks' => $inl[$id] ?? 0, 'ttfb' => $p['ttfb'], 'bytes' => $p['b'] ?: null,
             'ct' => $p['ct'], 'sitemap' => $p['sm'], 'canonical' => $p['canon'], 'final' => $p['redir'] ? ($P[$p['fid']]['u'] ?? null) : null, 'off' => $p['off'],
             'clicks' => $gscClicks[$p['u']][0] ?? null, 'impr' => $gscClicks[$p['u']][1] ?? null,
+            'desc' => isset($p['desc']) ? mb_substr((string) $p['desc'], 0, 320) : null, 'h1' => $p['h1'] ?? null, 'ls' => $ls[$id] ?? null, 'js' => !empty($p['js']),
         ];
     }
     ksort($depthHist);
@@ -745,7 +814,7 @@ function audit_phase_analyze(array &$state, float $deadline): void
 
     // PageSpeed sample: homepage, then the most-linked page of each template (largest templates first).
     uasort($tpl, fn($a, $b) => count($b) <=> count($a));
-    $sample = [$home];
+    $sample = $isList && !isset($map[$home]) ? [] : [$home];
     foreach ($tpl as $k => $ids) {
         usort($ids, fn($a, $b) => ($inl[$b] ?? 0) <=> ($inl[$a] ?? 0));
         $u = $P[$ids[0]]['u'];
@@ -803,10 +872,10 @@ function audit_phase_analyze(array &$state, float $deadline): void
     $state['inspect']['queue'] = $qq;
 
     $state['stats'] = [
-        'records' => count($P), 'known' => count($list), 'status' => $statusCounts, 'indexable' => $indexable, 'depth' => $depthHist,
+        'records' => count($P), 'known' => count($list), 'status' => $statusCounts, 'indexable' => $indexable, 'depth' => $depthHist ? array_map(fn($d) => $depthHist[$d] ?? 0, range(0, max(array_keys($depthHist)))) : [],
         'sitemapUrls' => (int) ($state['sitemaps']['urlCount'] ?? 0), 'sitemapNotChecked' => $smNotChecked + (int) ($state['sitemaps']['overCap'] ?? 0), 'sitemapFiles' => count(array_filter($realFiles, fn($f) => $f['kind'] !== 'redirect')),
         'hreflangPages' => $hreflang['sets'], 'hreflangUnchecked' => $hreflang['unchecked'], 'images' => $imgStats, 'gscPages' => count($gscClicks),
         'avgTtfb' => ($tt = array_filter(array_map(fn($p) => $p['html'] && $p['st'] === 200 ? $p['ttfb'] : null, $P), fn($v) => $v !== null)) ? (int) round(array_sum($tt) / count($tt)) : null,
     ];
-    $state['phase'] = 'history';
+    $state['phase'] = 'insights';
 }

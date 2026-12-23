@@ -323,6 +323,23 @@ function target_public(array $me, array $t): array
     return $t + ['createdByName' => $names[(string) ($t['createdBy'] ?? '')] ?? '', 'canEdit' => target_editable($me, $t)];
 }
 
+/** @return array{count:int,score:?int,at:?string,running:bool}|null null without any audit */
+function target_audit_info(string $id): ?array
+{
+    if (!is_dir(data_dir() . '/modules/audit/' . $id)) {
+        return null;
+    }
+    $runs = array_values(array_filter((array) module_read('audit', $id, 'runs', []), 'is_array'));
+    $cur = module_read('audit', $id, 'current', null);
+    $running = false;
+    if (is_array($cur) && preg_match('/^[a-z0-9_-]+$/i', (string) ($cur['runId'] ?? ''))) {
+        $st = json_decode((string) @file_get_contents(data_dir() . '/modules/audit/' . $id . '/' . $cur['runId'] . '/state.json'), true);
+        $running = ($st['status'] ?? '') === 'running';
+    }
+    $full = array_values(array_filter($runs, fn($r) => ($r['mode'] ?? 'site') !== 'list' && isset($r['score'])))[0] ?? $runs[0] ?? null;
+    return $full || $running ? ['count' => count($runs), 'score' => isset($full['score']) ? (int) $full['score'] : null, 'at' => $full['finishedAt'] ?? null, 'running' => $running] : null;
+}
+
 /* -------------------------------- Routes -------------------------------- */
 
 /** /api/targets[/<id>]: GET list, POST create, PATCH update, DELETE remove. */
@@ -330,7 +347,9 @@ function targets_route(array $me, string $id, string $method): void
 {
     if ($id === '' && $method === 'GET') {
         $list = targets_list($me);
-        json_out(['targets' => array_map(fn($t) => target_public($me, $t), $list), 'canCreate' => user_can($me, 'sync'), 'maxPerUser' => TARGETS_MAX_PER_USER]);
+        // Research home of the audit: how many audits each website has and how the newest one went.
+        $audit = fn(array $t): array => ['audit' => target_audit_info((string) $t['id'])];
+        json_out(['targets' => array_map(fn($t) => target_public($me, $t) + $audit($t), $list), 'canCreate' => user_can($me, 'sync'), 'maxPerUser' => TARGETS_MAX_PER_USER]);
     }
     if ($id === '' && $method === 'POST') {
         require_perm($me, 'sync');
