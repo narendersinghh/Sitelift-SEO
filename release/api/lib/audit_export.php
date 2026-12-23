@@ -2,19 +2,22 @@
 declare(strict_types=1);
 
 /*
- * Site audit downloads: one CSV per issue (all affected URLs with page facts), data tables, a ZIP of any
- * selection, and an Excel workbook. The files carry no company, agency or tool name.
+ * Site audit downloads: an Excel workbook with one tab per group of similar issues (or one tab per issue when a
+ * single group is chosen), single CSV files, and a ZIP with one CSV per group. No company, agency or tool name.
  */
 
 require_once __DIR__ . '/xlsx.php';
 
 const AUDIT_SEV_LABEL = ['error' => 'Error', 'warning' => 'Warning', 'notice' => 'Notice'];
+const AUDIT_SEV_RANK = ['error' => 0, 'warning' => 1, 'notice' => 2];
 const AUDIT_POS_LABEL = ['Content', 'Menu or header', 'Footer', 'Sidebar'];
+/** Tab names of the issue groups (Excel allows 31 characters). */
+const AUDIT_TAB_LABEL = ['crawl' => 'Crawling', 'redirects' => 'Redirects', 'indexing' => 'Indexability', 'sitemaps' => 'Sitemaps', 'onpage' => 'Titles and headings', 'content' => 'Content', 'links' => 'Links', 'international' => 'Hreflang', 'structured' => 'Structured data', 'security' => 'HTTPS and security', 'performance' => 'Speed', 'images' => 'Images', 'mobile' => 'Mobile and language'];
 /** Data tables of the export: id => [file name, label]. */
 const AUDIT_DATA_TABLES = [
     'pages' => ['all-pages', 'All pages'],
     'broken' => ['broken-links', 'Broken links'],
-    'redirects' => ['redirects', 'Redirects'],
+    'redirects' => ['redirects', 'All redirects'],
     'internal' => ['internal-links', 'Internal links'],
     'external' => ['external-links', 'External links'],
     'images' => ['images-checked', 'Images checked'],
@@ -99,7 +102,7 @@ function audit_issues_table(array $x, array $items): array
         foreach ($items as $it) {
             [, $r] = audit_issue_table($x, $it);
             foreach ($r as $row) {
-                yield array_merge([$it['title'], AUDIT_SEV_LABEL[$it['sev']], AUDIT_CATEGORIES[$it['cat']] ?? $it['cat']], $row, [$it['fix']]);
+                yield array_merge([$it['title'], audit_sev_label($it), AUDIT_CATEGORIES[$it['cat']] ?? $it['cat']], $row, [$it['fix']]);
             }
         }
     })();
@@ -265,15 +268,104 @@ function audit_facts_rows(array $x): array
     return $r;
 }
 
-/** File names of the per-issue CSVs: issueId => "links/error-pages-with-broken-internal-links.csv". */
-function audit_issue_file(array $it): string
+function audit_sev_label(array $it): string
 {
-    return audit_slug(AUDIT_CATEGORIES[$it['cat']] ?? $it['cat']) . '/' . ($it['info'] ? 'info' : $it['sev']) . '-' . audit_slug($it['title']) . '.csv';
+    return $it['info'] ? 'Info' : AUDIT_SEV_LABEL[$it['sev']];
 }
 
-function audit_issue_index_table(array $items): array
+/** Issues by group, groups in the usual order, the most severe issues first. */
+function audit_issue_groups(array $items): array
 {
-    return [['Issue', 'Severity', 'Category', 'Affected URLs', 'Change', 'Why it matters', 'How to fix', 'File'], array_map(fn($i) => [$i['title'], $i['info'] ? 'Information' : AUDIT_SEV_LABEL[$i['sev']], AUDIT_CATEGORIES[$i['cat']] ?? $i['cat'], $i['count'], $i['status'] === 'new' ? 'New' : ($i['status'] === 'persisting' && $i['prevCount'] !== $i['count'] ? 'Was ' . $i['prevCount'] : ''), $i['why'], $i['fix'], 'issues/' . audit_issue_file($i)], $items)];
+    $g = [];
+    foreach (array_keys(AUDIT_CATEGORIES) as $c) {
+        $l = array_values(array_filter($items, fn($i) => $i['cat'] === $c));
+        usort($l, fn($a, $b) => [$a['info'], AUDIT_SEV_RANK[$a['sev']]] <=> [$b['info'], AUDIT_SEV_RANK[$b['sev']]] ?: $b['count'] <=> $a['count']);
+        if ($l) {
+            $g[$c] = $l;
+        }
+    }
+    return $g;
+}
+
+function audit_issue_change(array $i): string
+{
+    return $i['status'] === 'new' ? 'New' : ($i['status'] === 'persisting' && $i['prevCount'] !== $i['count'] ? 'Was ' . $i['prevCount'] : '');
+}
+
+/** List of issues with explanation. $where maps an issue to the file or tab that holds its URLs. */
+function audit_issue_index_table(array $items, string $label, callable $where): array
+{
+    return [['Issue', 'Severity', 'Group', 'Affected URLs', 'Change', $label, 'Why it matters', 'How to fix'], array_map(fn($i) => [$i['title'], audit_sev_label($i), AUDIT_CATEGORIES[$i['cat']] ?? $i['cat'], $i['count'], audit_issue_change($i), $where($i), $i['why'], $i['fix']], $items)];
+}
+
+/** Workbook: overview with links, the issue list, one tab per group (or per issue of a single group), then the data tabs. */
+function audit_workbook(array $x, array $items, array $tables): array
+{
+    $sevStyle = fn(array $i) => $i['info'] ? XLSX_GREY : ['error' => XLSX_RED, 'warning' => XLSX_AMBER, 'notice' => XLSX_BLUE][$i['sev']];
+    $color = fn(array $l) => $l[0]['info'] ? 'FF94A3B8' : ['error' => 'FFE11D48', 'warning' => 'FFF59E0B', 'notice' => 'FF0EA5E9'][$l[0]['sev']];
+    $groups = audit_issue_groups($items);
+    $perIssue = count($groups) === 1 && !$tables;
+    $tabs = []; // name => [issues, description]
+    $of = []; // issue id => [tab name, first row]
+    foreach ($groups as $c => $l) {
+        foreach ($perIssue ? array_map(fn($i) => [$i], $l) : [$l] as $part) {
+            $name = xlsx_unique($perIssue ? $part[0]['title'] : (AUDIT_TAB_LABEL[$c] ?? $c), array_merge(['Overview', 'All issues'], array_keys($tabs), array_column(AUDIT_DATA_TABLES, 1)));
+            $tabs[$name] = $part;
+            $row = 2;
+            foreach ($part as $i) {
+                $of[$i['id']] = [$name, $row];
+                $row += count($i['urls']);
+            }
+        }
+    }
+    $data = [];
+    foreach ($tables as $id) {
+        if ($t = audit_data_table($x, $id)) {
+            $data[AUDIT_DATA_TABLES[$id][1]] = [$id, $t];
+        }
+    }
+    $link = fn(string $tab, int $row = 1, ?string $text = null) => ['v' => $text ?? $tab, 's' => XLSX_LINK, 'to' => "'" . str_replace("'", "''", $tab) . "'!A" . $row];
+
+    $rows = [[['v' => 'Tabs in this file', 's' => XLSX_BOLD], ['v' => 'What it holds', 's' => XLSX_BOLD], ['v' => 'Rows', 's' => XLSX_BOLD]]];
+    $rows[] = [$link('All issues'), 'Every issue with severity, reason and fix', count($items)];
+    foreach ($tabs as $name => $l) {
+        $rows[] = [$link($name), $perIssue ? 'All URLs with this issue' : implode(', ', array_map(fn($i) => $i['title'], array_slice($l, 0, 4))) . (count($l) > 4 ? ' and ' . (count($l) - 4) . ' more' : ''), array_sum(array_map(fn($i) => count($i['urls']), $l))];
+    }
+    foreach ($data as $name => $_) {
+        $rows[] = [$link($name), 'Complete table', ''];
+    }
+    $rows[] = [];
+    $rows[] = [['v' => 'Facts', 's' => XLSX_BOLD]];
+    $sheets = ['Overview' => ['head' => ['Website audit', (string) ($x['sum']['home'] ?? ''), ''], 'rows' => array_merge($rows, audit_facts_rows($x)), 'widths' => [34, 74, 12], 'filter' => false, 'color' => 'FF101EC5']];
+
+    $ordered = $groups ? array_merge(...array_values($groups)) : [];
+    if ($ordered) {
+        [$h, $r] = audit_issue_index_table($ordered, 'Tab', fn($i) => $link($of[$i['id']][0], $of[$i['id']][1]));
+        foreach ($r as $k => &$row) {
+            $row[1] = ['v' => $row[1], 's' => $sevStyle($ordered[$k])];
+            $row[6] = ['v' => $row[6], 's' => XLSX_WRAP];
+            $row[7] = ['v' => $row[7], 's' => XLSX_WRAP];
+        }
+        unset($row);
+        $sheets['All issues'] = ['head' => $h, 'rows' => $r, 'widths' => [46, 11, 30, 14, 10, 24, 64, 64], 'color' => 'FF101EC5'];
+    } else {
+        array_splice($sheets['Overview']['rows'], 1, 1);
+    }
+    foreach ($tabs as $name => $l) {
+        $rows = (function () use ($x, $l, $sevStyle) {
+            foreach ($l as $it) {
+                [, $r] = audit_issue_table($x, $it);
+                foreach ($r as $row) {
+                    yield array_merge([$it['title'], ['v' => audit_sev_label($it), 's' => $sevStyle($it)]], $row, [$it['fix']]);
+                }
+            }
+        })();
+        $sheets[$name] = ['head' => array_merge(['Issue', 'Severity'], audit_issue_table($x, ['urls' => [], 'id' => '', 'status' => null])[0], ['How to fix']), 'rows' => $rows, 'widths' => [40, 11, 60, 50, 12, 40], 'color' => $color($l)];
+    }
+    foreach ($data as $name => [$id, $t]) {
+        $sheets[$name] = ['head' => $t[0], 'rows' => $t[1], 'widths' => [$id === 'changes' ? 18 : 60, $id === 'changes' ? 60 : 24], 'color' => 'FF64748B'];
+    }
+    return $sheets;
 }
 
 /** Which downloads exist for this audit: issues per category and the data tables that hold something. */
@@ -369,25 +461,16 @@ function audit_export(string $siteId, string $dir, string $type, array $site): v
     $out = (string) tempnam(sys_get_temp_dir(), 'aud');
 
     if ($type === 'xlsx') {
-        [$ih, $ir] = audit_issue_index_table($items);
-        array_pop($ih);
-        $sheets = ['Summary' => ['head' => ['Fact', 'Value'], 'rows' => audit_facts_rows($x), 'widths' => [38, 44]], 'Issues' => ['head' => $ih, 'rows' => array_map(fn($r) => array_slice($r, 0, -1), $ir), 'widths' => [46, 12, 30, 14, 12, 70, 70]]];
-        [$h, $r] = audit_issues_table($x, $items);
-        $sheets['Affected URLs'] = ['head' => $h, 'rows' => $r, 'widths' => [40, 11, 28, 60, 50, 12, 40]];
-        foreach ($tables as $id) {
-            if ($t = audit_data_table($x, $id)) {
-                $sheets[AUDIT_DATA_TABLES[$id][1]] = ['head' => $t[0], 'rows' => $t[1], 'widths' => [$id === 'changes' ? 18 : 60, $id === 'changes' ? 60 : 24]];
-            }
-        }
-        xlsx_write($out, $sheets);
-        audit_send_file($out, "{$slug}-site-audit-{$date}.xlsx", 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        xlsx_write($out, audit_workbook($x, $items, $tables));
+        $cats = array_unique(array_column($items, 'cat'));
+        audit_send_file($out, $slug . '-' . (count($cats) === 1 && !$tables ? audit_slug(AUDIT_CATEGORIES[$cats[0]] ?? $cats[0]) : 'website-audit') . "-{$date}.xlsx", 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     }
 
     $zip = new ZipArchive();
     if ($zip->open($out, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
         json_error(500, 'ZIP_FAILED', 'The ZIP file could not be created.');
     }
-    $root = "{$slug}-site-audit-{$date}/";
+    $root = "{$slug}-website-audit-{$date}/";
     $tmp = [];
     $names = [];
     $put = function (string $name, array $t) use ($zip, $root, &$tmp, &$names) {
@@ -401,9 +484,11 @@ function audit_export(string $siteId, string $dir, string $type, array $site): v
     };
     $put('01-summary.csv', [['Fact', 'Value'], audit_facts_rows($x)]);
     if ($items) {
-        $put('02-issue-list.csv', audit_issue_index_table($items));
-        foreach ($items as $it) {
-            $put('issues/' . audit_issue_file($it), audit_issue_table($x, $it));
+        $file = fn($c) => 'issues/' . audit_slug(AUDIT_CATEGORIES[$c] ?? $c) . '.csv';
+        $groups = audit_issue_groups($items);
+        $put('02-issue-list.csv', audit_issue_index_table(array_merge(...array_values($groups)), 'File', fn($i) => $file($i['cat'])));
+        foreach ($groups as $c => $l) {
+            $put($file($c), audit_issues_table($x, $l));
         }
     }
     foreach ($tables as $id) {
@@ -411,7 +496,7 @@ function audit_export(string $siteId, string $dir, string $type, array $site): v
             $put('data/' . AUDIT_DATA_TABLES[$id][0] . '.csv', $t);
         }
     }
-    $txt = "Site audit data\r\n" . ($x['sum']['home'] ?? '') . "\r\nAudit of {$date}\r\n\r\nStart with 02-issue-list.csv: it lists every issue with its severity, the number of affected URLs, how to fix it and the name of its file.\r\nThe folder \"issues\" has one file per issue with all affected URLs. The folder \"data\" has the complete tables.\r\nAll files open in Excel, Google Sheets and Numbers.\r\n\r\nFiles\r\n";
+    $txt = "Site audit data\r\n" . ($x['sum']['home'] ?? '') . "\r\nAudit of {$date}\r\n\r\nStart with 02-issue-list.csv: it lists every issue with its severity, the number of affected URLs, how to fix it and the name of its file.\r\nThe folder \"issues\" has one file per group of similar issues with all affected URLs. The folder \"data\" has the complete tables.\r\nAll files open in Excel, Google Sheets and Numbers.\r\n\r\nFiles\r\n";
     foreach ($names as [$n, $c]) {
         $txt .= str_pad((string) $c, 7, ' ', STR_PAD_LEFT) . " rows  {$n}\r\n";
     }
@@ -421,5 +506,5 @@ function audit_export(string $siteId, string $dir, string $type, array $site): v
     if (!$ok) {
         json_error(500, 'ZIP_FAILED', 'The ZIP file could not be written. Check the free disk space of the server.');
     }
-    audit_send_file($out, "{$slug}-site-audit-{$date}.zip", 'application/zip');
+    audit_send_file($out, "{$slug}-website-audit-{$date}.zip", 'application/zip');
 }

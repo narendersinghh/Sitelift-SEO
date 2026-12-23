@@ -497,7 +497,7 @@ function audit_phase_finalize(array &$state): void
         'settings' => $state['settings'],
         'external' => is_target_id($siteId),
         'mode' => $state['mode'] ?? 'site', 'label' => $state['label'] ?? '', 'listCount' => $state['listCount'] ?? null, 'checks' => $ins ? AUDIT_CHECKS_VERSION : 1,
-        'js' => $ins['js'] ?? null, 'links' => $ins['links'] ?? null, 'hidden' => $hiddenCount,
+        'js' => $ins['js'] ?? null, 'links' => $ins['links'] ?? null, 'hidden' => $hiddenCount, 'shots' => audit_shots($dir),
     ] + audit_extra_summary($state);
     audit_write_file($dir . '/summary.json', $summary);
 
@@ -726,6 +726,47 @@ function audit_status(array $me, array $site): array
 
 /* --------------------------------- Routes --------------------------------- */
 
+/**
+ * GET /api/audit/reports: every website the user can see that has an audit (projects and research websites), newest
+ * audit first, with all its finished audits. Reads only the small run lists, so it stays fast with many websites.
+ */
+function audit_reports(array $me): array
+{
+    $sites = [];
+    $scope = user_scope($me);
+    foreach ((array) (state_read(STATE_WEBSITES_KEY) ?? []) as $w) {
+        if (is_array($w) && !empty($w['id']) && ($scope === null || in_array((string) $w['id'], $scope, true))) {
+            $sites[] = ['id' => (string) $w['id'], 'external' => false, 'name' => (string) ($w['name'] ?? ''), 'domain' => (string) ($w['domain'] ?? '')];
+        }
+    }
+    foreach (targets_list($me) as $t) {
+        $sites[] = ['id' => (string) $t['id'], 'external' => true, 'name' => (string) $t['name'], 'domain' => (string) $t['domain']];
+    }
+    $out = [];
+    foreach ($sites as $s) {
+        if (!is_dir(data_dir() . '/modules/audit/' . preg_replace('/[^a-z0-9_-]/i', '', $s['id']))) {
+            continue;
+        }
+        $runs = array_values(array_filter(audit_runs($s['id']), fn($r) => is_array($r) && ($r['status'] ?? 'done') === 'done'));
+        $cur = audit_current($s['id']);
+        $cur = $cur && $cur['status'] === 'running' ? audit_run_public($cur) : null;
+        if (!$runs && !$cur) {
+            continue;
+        }
+        $shot = null;
+        foreach (array_slice($runs, 0, 10) as $r) {
+            if (is_file(audit_run_dir($s['id'], (string) $r['id']) . '/shot-desktop.img')) {
+                $shot = $r['id'];
+                break;
+            }
+        }
+        $out[] = $s + ['runs' => $runs, 'latestId' => audit_latest_run($runs)['id'] ?? null, 'run' => $cur, 'shot' => $shot];
+    }
+    $at = fn($s) => (string) ($s['run']['startedAt'] ?? $s['runs'][0]['finishedAt'] ?? '');
+    usort($out, fn($a, $b) => (int) !empty($b['run']) <=> (int) !empty($a['run']) ?: strcmp($at($b), $at($a)));
+    return ['sites' => $out, 'canRun' => user_can($me, 'sync')];
+}
+
 /** Run folder for a ?run= parameter (default: newest finished run). */
 function audit_pick_run(string $siteId): ?string
 {
@@ -877,6 +918,9 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
     }
     if ($method !== 'GET') {
         return;
+    }
+    if ($r2 === 'shot') {
+        audit_send_shot(audit_require_run($siteId), $r3);
     }
     if ($r2 === 'compare') {
         $cmp = audit_compare_runs($siteId, (string) ($_GET['a'] ?? ''), (string) ($_GET['b'] ?? ''));
