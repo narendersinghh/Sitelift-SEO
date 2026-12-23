@@ -185,7 +185,7 @@ export const DomainTab: React.FC<{
         {!f ? (
           <Note>This audit has no domain health data. It was made before the check existed; run the audit again.</Note>
         ) : (
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="md:columns-2 gap-3 -mb-3 [&>*]:mb-3 [&>*]:break-inside-avoid">
             <PartCard icon={Globe2} title="Registration" part={reg} source={<Source kind="third_party" text={reg?.ok ? reg.source.replace(/^RDAP \((.*)\)$/, 'RDAP, $1') : 'RDAP'} />}>
               <Row label="Registered">
                 {reg?.registeredAt ? `${fmtDate(reg.registeredAt, false)}${reg.ageYears !== null && reg.ageYears !== undefined ? ` (${fmtN(reg.ageYears, 1)} years)` : ''}` : NA}

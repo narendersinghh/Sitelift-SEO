@@ -154,16 +154,18 @@ export function getResearchScope(): { scope?: 'project' | 'any'; target?: string
   return { scope: s === 'any' || s === 'project' ? s : undefined, target: t && /^ext-[0-9a-f]{16}$/.test(t) ? t : undefined };
 }
 
-/** Write the research scope into the hash without adding a history entry (keeps the path and other parameters such as `site`). */
-export function setResearchScope(scope: 'project' | 'any', target?: string): void {
+/** Write the research scope into the hash (keeps the path and other parameters such as `site`). scope null removes it; push adds a history entry, so Back returns to the page before. */
+export function setResearchScope(scope: 'project' | 'any' | null, target?: string, push = false): void {
   if (typeof window === 'undefined') return;
   const hash = window.location.hash || '#/dashboard';
   const q = hash.indexOf('?');
   const path = q >= 0 ? hash.slice(0, q) : hash;
   const params = hashQuery();
-  params.set('scope', scope);
+  if (scope) params.set('scope', scope);
+  else params.delete('scope');
   if (scope === 'any' && target) params.set('target', target);
   else params.delete('target');
-  const next = `${path}?${params.toString()}`;
-  if (next !== window.location.hash) window.history.replaceState(null, '', next);
+  const query = params.toString();
+  const next = query ? `${path}?${query}` : path;
+  if (next !== window.location.hash) window.history[push ? 'pushState' : 'replaceState'](null, '', next);
 }

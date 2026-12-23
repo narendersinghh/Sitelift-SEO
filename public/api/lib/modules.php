@@ -85,6 +85,9 @@ function module_route(string $module, string $siteId, string $r2, string $r3, st
     if ($siteId === '') {
         json_error(422, 'NO_SITE', 'Website id is required.');
     }
+    if ($module === 'audit' && $siteId === 'reports' && $r2 === '' && $method === 'GET') {
+        json_out(audit_reports($me));
+    }
     $site = module_site($me, $siteId);
     $fn = $module . '_route';
     if (!function_exists($fn)) {

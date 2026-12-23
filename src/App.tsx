@@ -30,7 +30,7 @@ const screenLoaders = {
   UsersView: () => import('./components/UsersView'),
   SettingsView: () => import('./components/SettingsView'),
   UpdatesView: () => import('./components/UpdatesView'),
-  AuditView: () => import('./components/audit/AuditView'),
+  AuditHome: () => import('./components/audit/AuditHome'),
   CompetitorsView: () => import('./components/competitors/CompetitorsView'),
   MarketView: () => import('./components/market/MarketView'),
   ResearchScope: () => import('./components/research/ResearchScope'),
@@ -75,7 +75,7 @@ const LogsView = lazy(() => screenLoaders.LogsView().then(m => ({ default: m.Log
 const UsersView = lazy(() => screenLoaders.UsersView().then(m => ({ default: m.UsersView })));
 const SettingsView = lazy(() => screenLoaders.SettingsView().then(m => ({ default: m.SettingsView })));
 const UpdatesView = lazy(() => screenLoaders.UpdatesView().then(m => ({ default: m.UpdatesView })));
-const AuditView = lazy(() => screenLoaders.AuditView().then(m => ({ default: m.AuditView })));
+const AuditHome = lazy(() => screenLoaders.AuditHome().then(m => ({ default: m.AuditHome })));
 const CompetitorsView = lazy(() => screenLoaders.CompetitorsView().then(m => ({ default: m.CompetitorsView })));
 const MarketView = lazy(() => screenLoaders.MarketView().then(m => ({ default: m.MarketView })));
 const ResearchScope = lazy(() => screenLoaders.ResearchScope().then(m => ({ default: m.ResearchScope })));
@@ -465,7 +465,7 @@ export function App({ onLogout }: { onLogout: () => void }) {
 
           {viewTab === 'deployment' && <UpdatesView />}
           {/* Research modules: "This project" or "Any website" (research websites, see docs/RESEARCH_TARGETS.md). */}
-          {viewTab === 'audit' && <ResearchScope module="audit" title="Site audit" project={activeWebsite}>{w => <AuditView website={w} />}</ResearchScope>}
+          {viewTab === 'audit' && <AuditHome projects={websites} project={activeWebsite} onSelectProject={handleSelectWebsite} />}
           {viewTab === 'competitors' && <ResearchScope module="competitors" title="Competitor analysis" project={activeWebsite}>{w => <CompetitorsView website={w} />}</ResearchScope>}
           {viewTab === 'market' && <ResearchScope module="market" title="Market analysis" project={activeWebsite}>{w => <MarketView website={w} />}</ResearchScope>}
           </>}

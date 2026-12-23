@@ -251,6 +251,8 @@ export interface AuditSummary {
   checks?: number;
   js?: AuditJsInfo | null;
   links?: AuditLinksSummary | null;
+  /** Homepage screenshots taken by PageSpeed Insights. */
+  shots?: ('mobile' | 'desktop')[];
   /** Findings left out by the "hidden issues" rules. */
   hidden?: number;
   /** Lost URLs check (Wayback Machine). Missing in audits made before the check existed. */
@@ -511,6 +513,26 @@ export interface AuditLostRow {
   final: string | null;
   archived: string | null;
   suggest: string | null;
+}
+
+/** One website in the list of audit reports. */
+export interface AuditReportSite {
+  id: string;
+  /** A research website, not a project. */
+  external: boolean;
+  name: string;
+  domain: string;
+  /** Finished audits, newest first. */
+  runs: AuditRunListItem[];
+  latestId: string | null;
+  /** The running audit, if any. */
+  run: AuditRunProgress | null;
+  /** Newest audit that has a homepage screenshot. */
+  shot: string | null;
+}
+export interface AuditReportList {
+  sites: AuditReportSite[];
+  canRun: boolean;
 }
 
 export interface AuditStatus {

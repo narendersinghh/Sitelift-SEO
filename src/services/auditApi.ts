@@ -2,7 +2,7 @@ import { api, API_BASE, ApiError } from './api';
 import type {
   AuditStatus, AuditSettings, AuditIssuesResponse, AuditIssueDetailResponse, AuditPagesQuery, AuditPagesResponse,
   AuditPageDetail, AuditSpeedResponse, AuditIndexingResponse, AuditSummary, AuditRunListItem, AuditDomainResponse, AuditLostRow, AuditLostSummary, AuditLostRetryResponse,
-  AuditLinksQuery, AuditLinksResponse, AuditContentResponse, AuditFolderRow, AuditCompareResponse, AuditExportOptions, AuditHiddenRule, AuditExtractRule, AuditExtractTest
+  AuditLinksQuery, AuditLinksResponse, AuditContentResponse, AuditFolderRow, AuditCompareResponse, AuditExportOptions, AuditHiddenRule, AuditExtractRule, AuditExtractTest, AuditReportList
 } from '../types/audit';
 
 const base = (siteId: string) => `audit/${encodeURIComponent(siteId)}`;
@@ -18,6 +18,10 @@ const qs = (params: Record<string, string | number | undefined | null>) => {
 
 /** Client for /api/audit/<siteId>/... Reading needs site access; start, step, stop, cancel and settings need the "sync" permission. */
 export const auditApi = {
+  /** Every website the user can see that has a finished or running audit, newest first. */
+  reports: () => api<AuditReportList>('audit/reports'),
+  /** Address of the homepage screenshot PageSpeed took during an audit. */
+  shotUrl: (siteId: string, run: string, device: 'desktop' | 'mobile') => `${API_BASE}${base(siteId)}/shot/${device}${qs({ run })}`,
   status: (siteId: string) => api<AuditStatus>(`${base(siteId)}/status`),
   /** Start an audit. list: check only these URLs (one per line) instead of the whole website. */
   start: (siteId: string, o: { label?: string; list?: string } = {}) =>
@@ -62,8 +66,8 @@ export const auditApi = {
   lostRetry: (siteId: string) => api<AuditLostRetryResponse>(`${base(siteId)}/lost/retry`, { method: 'POST', body: {}, noReport: true }),
 
   /**
-   * Download a file: 'issues' (CSV of one, several or all issues), a data table (CSV), 'zip' (one CSV per issue plus
-   * tables) or 'xlsx'. issues and tables take ids separated by commas, 'all' or 'none'.
+   * Download a file: 'issues' (CSV of one, several or all issues), a data table (CSV), 'xlsx' (one workbook
+   * with a tab per group) or 'zip' (one CSV per group plus tables). issues and tables take ids separated by commas, 'all' or 'none'.
    */
   download: (siteId: string, type: string, o: { issue?: string; issues?: string; tables?: string; run?: string } = {}) => downloadFile(`${base(siteId)}/export/${type}${qs(o)}`, `audit-${type}`),
   downloadCompare: (siteId: string, a: string, b: string) => downloadFile(`${base(siteId)}/compare/csv${qs({ a, b })}`, 'audit-changes.csv')

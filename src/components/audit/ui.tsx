@@ -263,19 +263,19 @@ export const LimitBar: React.FC<{ value: number | null; limit: number; min?: num
 };
 
 /** Score ring (0 to 100). */
-export const ScoreRing: React.FC<{ score: number | null; size?: number; label?: string }> = ({ score, size = 112, label = 'Health score' }) => {
+export const ScoreRing: React.FC<{ score: number | null; size?: number; label?: string; compact?: boolean; dark?: boolean }> = ({ score, size = 112, label = 'Health score', compact, dark }) => {
   const r = 42;
   const c = 2 * Math.PI * r;
   const v = score === null ? 0 : Math.max(0, Math.min(100, score));
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }} role="img" aria-label={`${label}: ${score === null ? NA : score} of 100`}>
       <svg viewBox="0 0 100 100" width={size} height={size} className="-rotate-90">
-        <circle cx="50" cy="50" r={r} fill="none" stroke="#e2e8f0" strokeWidth="9" />
-        <circle cx="50" cy="50" r={r} fill="none" stroke={scoreStroke(score)} strokeWidth="9" strokeLinecap="round" strokeDasharray={`${(v / 100) * c} ${c}`} />
+        <circle cx="50" cy="50" r={r} fill="none" stroke={dark ? 'rgba(255,255,255,.16)' : '#e2e8f0'} strokeWidth="9" />
+        <circle cx="50" cy="50" r={r} fill="none" stroke={dark ? '#f5d708' : scoreStroke(score)} strokeWidth="9" strokeLinecap="round" strokeDasharray={`${(v / 100) * c} ${c}`} />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className={`font-heading text-3xl font-bold leading-none ${scoreTone(score)}`}>{score === null ? NA : score}</span>
-        <span className="text-[11px] text-slate-500 mt-1">of 100</span>
+        <span className={`font-heading font-bold leading-none ${compact ? 'text-xl' : dark ? 'text-4xl' : 'text-3xl'} ${dark ? 'text-white' : scoreTone(score)}`}>{score === null ? NA : score}</span>
+        {!compact && <span className={`text-[12px] mt-1 ${dark ? 'text-slate-300' : 'text-slate-500'}`}>of 100</span>}
       </div>
     </div>
   );

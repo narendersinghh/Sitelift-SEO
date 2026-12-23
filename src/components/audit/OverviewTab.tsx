@@ -1,35 +1,98 @@
 import React from 'react';
-import { BarChart3, CheckCircle2, Gauge, Globe, Info, ListChecks, Map as MapIcon, ScanSearch, TrendingUp } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, Info } from 'lucide-react';
 import type { AuditRunListItem, AuditSummary } from '../../types/audit';
 import { AUDIT_SCORE_NOTE } from '../../services/auditReport';
 import { JsNotice } from './JsNotice';
-import {
-  Badge, ChangeBadge, ExtLink, LineChart, NA, Note, RatingBadge, ScoreRing, Section, SevBadge, Stat, depthList, fmtBytes, fmtCls, fmtDate, fmtMs, fmtN, plural, psiTone, scoreBar, scoreTone, sevDot, shortUrl
-} from './ui';
+import { Spot } from './ArtImage';
+import type { SpotName } from './art';
+import type { AuditTab } from './AuditView';
+import { Badge, ChangeBadge, ExtLink, LineChart, NA, Note, card, depthList, fmtBytes, fmtDate, fmtMs, fmtN, plural, scoreBar, scoreTone, sevDot, shortUrl } from './ui';
+
+/** Good points of an audit in plain words (screen and visual report). */
+export function goodPoints(s: AuditSummary): string[] {
+  const out: string[] = [];
+  const clean = (id: string) => { const c = s.categories.find(x => x.id === id); return !!c && c.error + c.warning === 0; };
+  if (s.https && clean('security')) out.push('HTTPS works without security problems');
+  if (s.cwv?.origin.phone?.passed) out.push('Real visitors on phones get a fast experience');
+  if (s.sitemaps.length && clean('sitemaps')) out.push('The XML sitemap is present and clean');
+  if (s.stats.status['5xx'] === 0) out.push('No page answers with a server error');
+  if (s.stats.status['4xx'] === 0) out.push('No broken pages were found');
+  if (s.links && s.links.extChecked > 0 && s.links.extBroken === 0) out.push('No broken links to other websites');
+  const quiet: Record<string, string> = { redirects: 'Redirects are clean', images: 'Images are in order', mobile: 'Mobile settings are correct', structured: 'Structured data has no errors', links: 'Internal links are in order', content: 'Content has no problems', onpage: 'Titles, descriptions and headings are in order', indexing: 'Pages can be indexed without conflicts', international: 'Language versions are set up correctly' };
+  s.categories.forEach(c => c.issues === 0 && quiet[c.id] && (c.id !== 'international' || s.stats.hreflangPages > 0) && out.push(quiet[c.id]));
+  // Areas with only small points, best first, when there is little else to say.
+  if (out.length < 6)
+    s.categories
+      .filter(c => c.issues > 0 && c.score >= 90)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 6 - out.length)
+      .forEach(c => out.push(`${c.label}: ${c.score} of 100`));
+  return out;
+}
+
+const Head: React.FC<{ title: string; text?: React.ReactNode; right?: React.ReactNode }> = ({ title, text, right }) => (
+  <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1 mb-3">
+    <div className="min-w-0">
+      <h2 className="font-heading text-lg font-bold text-slate-900">{title}</h2>
+      {text && <p className="text-xs text-slate-500 mt-0.5">{text}</p>}
+    </div>
+    {right}
+  </div>
+);
+const more = 'inline-flex items-center gap-1 text-xs font-semibold text-[#101ec5] hover:underline';
 
 export const OverviewTab: React.FC<{
   summary: AuditSummary;
   runs: AuditRunListItem[];
   onOpenIssue: (id: string) => void;
-  onOpenTab: (t: 'issues' | 'pages' | 'speed' | 'indexing' | 'settings') => void;
+  onOpenTab: (t: AuditTab) => void;
   hasApiKey: boolean;
   gscConnected: boolean;
 }> = ({ summary: s, runs, onOpenIssue, onOpenTab, hasApiKey, gscConnected }) => {
   const list = s.mode === 'list';
-  const delta = s.prevScore !== null && s.prevScore !== undefined ? s.score - s.prevScore : null;
   const trend = runs
     .filter(r => r.score !== undefined && r.score !== null && (r.mode || 'site') === (s.mode || 'site') && (!list || r.id === s.runId || r.label === s.label))
     .slice()
     .reverse();
-  const idxSel = trend.findIndex(r => r.id === s.runId);
-  const trendUpTo = idxSel >= 0 ? trend.slice(0, idxSel + 1) : trend;
+  const at = trend.findIndex(r => r.id === s.runId);
+  const upTo = (at >= 0 ? trend.slice(0, at + 1) : trend).slice(-12);
   const cwv = s.cwv;
   const idx = s.indexing;
   const depth = depthList(s.stats.depth);
   const maxDepthCount = Math.max(1, ...depth);
+  const good = goodPoints(s);
+  const top = s.top.slice(0, 6);
+  const st = s.stats.status;
+  const phone = cwv?.origin.phone;
+  const dh = s.domainHealth;
+
+  const facts: { art: SpotName; title: string; value: React.ReactNode; tone?: string; text: string; tab: AuditTab }[] = [
+    cwv && (cwv.psiMobile !== null || phone)
+      ? {
+          art: 'speed',
+          title: 'Speed on phones',
+          value: cwv.psiMobile !== null ? `${cwv.psiMobile} of 100` : phone?.passed ? 'Passed' : 'Not passed',
+          tone: cwv.psiMobile !== null ? (cwv.psiMobile >= 90 ? 'text-emerald-700' : cwv.psiMobile >= 50 ? 'text-amber-700' : 'text-rose-700') : phone?.passed ? 'text-emerald-700' : 'text-rose-700',
+          text: phone ? `Real visitors: Core Web Vitals ${phone.passed ? 'passed' : 'not passed'}` : `Desktop ${cwv.psiDesktop ?? NA} of 100`,
+          tab: 'speed'
+        }
+      : { art: 'speed', title: 'Server response', value: fmtMs(s.stats.avgTtfb), text: !hasApiKey ? 'Speed tests need a Google API key' : s.speed?.skipped === 'off' ? 'Speed tests are turned off' : s.speed?.error || 'No speed test in this audit', tab: 'speed' },
+    idx && idx.inspected > 0
+      ? { art: 'google', title: 'In the Google index', value: `${fmtN(idx.indexed)} of ${fmtN(idx.inspected)}`, tone: idx.notIndexed ? 'text-amber-700' : 'text-emerald-700', text: idx.notIndexed ? `${plural(idx.notIndexed, 'inspected page')} not indexed` : 'Every inspected page is indexed', tab: 'indexing' }
+      : { art: 'google', title: 'Can appear in Google', value: fmtN(s.stats.indexable), text: s.external ? `of ${plural(s.pages, 'checked page')}` : gscConnected ? 'Index status comes with the next audit' : 'Connect Search Console for the index status', tab: 'pages' },
+    { art: 'structure', title: 'Pages that work', value: `${fmtN(st['2xx'])} of ${fmtN(s.pages)}`, tone: st['4xx'] + st['5xx'] ? 'text-amber-700' : undefined, text: `${fmtN(st['3xx'])} redirect, ${fmtN(st['4xx'] + st['5xx'] + st.failed)} broken`, tab: 'pages' },
+    {
+      art: 'shield',
+      title: 'Domain and security',
+      value: dh?.tlsDaysLeft != null ? plural(dh.tlsDaysLeft, 'day') : s.https ? 'HTTPS on' : 'No HTTPS',
+      tone: s.https && (dh?.tlsDaysLeft == null || dh.tlsDaysLeft > 20) ? 'text-emerald-700' : 'text-rose-700',
+      text: dh?.tlsDaysLeft != null ? 'left on the HTTPS certificate' : dh ? `SPF ${dh.spf === null ? NA : dh.spf ? 'set' : 'missing'}, DMARC ${dh.dmarc === null ? NA : dh.dmarc ? 'set' : 'missing'}` : 'Certificate, DNS and registration',
+      tab: 'domain'
+    }
+  ];
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-7">
       {s.js && <JsNotice js={s.js} home={s.home} />}
       {!!s.hidden && (
         <Note>
@@ -39,257 +102,6 @@ export const OverviewTab: React.FC<{
           </button>
         </Note>
       )}
-      <div className="grid lg:grid-cols-3 gap-5">
-        <section className="bg-white border border-slate-200 rounded-2xl shadow-xs p-4 sm:p-5 lg:col-span-2">
-          <div className="flex flex-col sm:flex-row gap-5 sm:items-center">
-            <ScoreRing score={s.score} />
-            <div className="min-w-0 flex-1 space-y-3">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="font-heading text-base font-bold text-slate-900">Health score</h2>
-                {delta !== null && (
-                  <Badge className={delta > 0 ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : delta < 0 ? 'bg-rose-50 text-rose-800 border-rose-200' : 'bg-slate-50 text-slate-600 border-slate-200'} title={`Previous audit: ${s.prevScore}`}>
-                    {delta > 0 ? '+' : ''}
-                    {delta} vs previous
-                  </Badge>
-                )}
-                {s.partial && <Badge className="bg-amber-50 text-amber-900 border-amber-200">Partial crawl</Badge>}
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {(['error', 'warning', 'notice'] as const).map(k => (
-                  <button key={k} type="button" onClick={() => onOpenTab('issues')} className="text-left p-2.5 rounded-xl border border-slate-200 hover:border-slate-300 hover:bg-slate-50">
-                    <div className="flex items-center gap-1.5 text-[11px] uppercase font-bold tracking-wider text-slate-500">
-                      <span className={`w-2 h-2 rounded-full ${sevDot(k)}`} />
-                      {k === 'error' ? 'Errors' : k === 'warning' ? 'Warnings' : 'Notices'}
-                    </div>
-                    <div className="font-heading text-lg font-bold text-slate-900">{fmtN(s.counts[k])}</div>
-                    <div className="text-[11px] text-slate-500">{plural(s.types[k], 'issue type')}</div>
-                  </button>
-                ))}
-              </div>
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-slate-600">
-                <span>
-                  <span className="font-semibold text-slate-800">{fmtN(s.pages)}</span> URLs checked
-                </span>
-                <span>
-                  <span className="font-semibold text-slate-800">{fmtN(s.stats.indexable)}</span> indexable
-                </span>
-                <span>
-                  <span className="font-semibold text-slate-800">{fmtN(s.scoreDetail.pagesWithPenalty)}</span> with scored issues
-                </span>
-                {s.scoreDetail.sitePoints > 0 && (
-                  <span>
-                    <span className="font-semibold text-slate-800">-{s.scoreDetail.sitePoints}</span> site-wide points
-                  </span>
-                )}
-              </div>
-              <details className="text-[12px] text-slate-500 leading-relaxed">
-                <summary className="cursor-pointer font-semibold text-slate-600 inline-flex items-center gap-1">
-                  <Info className="w-3 h-3" /> How the score works
-                </summary>
-                <p className="mt-1">{AUDIT_SCORE_NOTE}</p>
-                <p className="mt-1">
-                  This audit: average page penalty {(s.scoreDetail.avgPenalty * 100).toFixed(1)}% over {fmtN(s.pages)} URLs ({fmtN(s.scoreDetail.pagesWithPenalty)} with at least one scored
-                  issue), site-wide points {s.scoreDetail.sitePoints}.
-                </p>
-              </details>
-            </div>
-          </div>
-        </section>
-
-        <Section icon={TrendingUp} title="Score trend" subtitle={trend.length > 1 ? `Last ${trend.length} audits` : undefined}>
-          {trendUpTo.length > 1 ? (
-            <LineChart
-              values={trendUpTo.map(r => r.score as number)}
-              labels={trendUpTo.map(r => fmtDate(r.finishedAt || r.startedAt, false))}
-              min={0}
-              max={100}
-              height={130}
-              ariaLabel="Health score per audit"
-            />
-          ) : (
-            <p className="text-xs text-slate-500">The trend appears after the second audit.{s.external ? '' : ' Turn on a weekly or monthly schedule in Settings to track it automatically.'}</p>
-          )}
-          {s.compare && (
-            <div className="grid grid-cols-2 gap-2 text-[12px]">
-              <div className="p-2 rounded-lg bg-[#f5d708]/15 border border-[#f5d708]/60">
-                <div className="font-bold text-slate-900">{fmtN(s.compare.newTypes)} new</div>
-                <div className="text-slate-600">{fmtN(s.compare.newInstances)} new instances</div>
-              </div>
-              <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200">
-                <div className="font-bold text-emerald-900">{fmtN(s.compare.fixedTypes)} fixed</div>
-                <div className="text-emerald-800">{fmtN(s.compare.fixedInstances)} fixed instances</div>
-              </div>
-            </div>
-          )}
-          {s.prevFinishedAt && <p className="text-[11px] text-slate-400">Compared with the audit of {fmtDate(s.prevFinishedAt)}.</p>}
-        </Section>
-      </div>
-
-      <div className="grid lg:grid-cols-2 gap-5">
-        <Section icon={ListChecks} title="Top issues" subtitle="Ordered by severity, then by the number of affected URLs." bodyClassName="p-0">
-          {s.top.length === 0 ? (
-            <div className="p-5">
-              <Note tone="ok">No scored issues found. Well done.</Note>
-            </div>
-          ) : (
-            <ul className="divide-y divide-slate-100">
-              {s.top.map(t => (
-                <li key={t.id}>
-                  <button type="button" onClick={() => onOpenIssue(t.id)} className="w-full text-left px-4 sm:px-5 py-2.5 hover:bg-slate-50 flex items-start gap-2">
-                    <span className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${sevDot(t.sev)}`} />
-                    <span className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="text-xs font-semibold text-slate-800">{t.title}</span>
-                      <Badge className="bg-slate-100 text-slate-700 border-slate-200">{fmtN(t.count)}</Badge>
-                      {t.status === 'new' && s.prevRunId && <ChangeBadge status="new" />}
-                      {t.status === 'persisting' && t.prevCount !== t.count && (
-                        <span className={`text-[11px] whitespace-nowrap shrink-0 ${t.count > t.prevCount ? 'text-rose-700' : 'text-emerald-700'}`}>was {fmtN(t.prevCount)}</span>
-                      )}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Section>
-
-        <Section icon={BarChart3} title="Categories" subtitle="Score per category uses the same formula with that category's issues only.">
-          <div className="grid sm:grid-cols-2 gap-x-5 gap-y-3">
-            {s.categories.map(c => (
-              <div key={c.id} className="min-w-0">
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="font-semibold text-slate-800 truncate">{c.label}</span>
-                  <span className={`font-bold ${scoreTone(c.score)}`}>{c.score}</span>
-                </div>
-                <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden mt-1">
-                  <div className={`h-full ${scoreBar(c.score)}`} style={{ width: c.score + '%' }} />
-                </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  {c.issues === 0 ? 'No issues' : `${plural(c.error, 'error')}, ${plural(c.warning, 'warning')}, ${plural(c.notice, 'notice')}`}
-                </div>
-              </div>
-            ))}
-          </div>
-        </Section>
-      </div>
-
-      {s.fixed.length > 0 && (
-        <Section icon={CheckCircle2} title="Fixed since the previous audit" badge={<ChangeBadge status="fixed" />}>
-          <ul className="flex flex-wrap gap-2">
-            {s.fixed.map(f => (
-              <li key={f.id} className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border border-emerald-200 bg-emerald-50 text-emerald-900">
-                <span className={`w-1.5 h-1.5 rounded-full ${sevDot(f.sev)}`} />
-                {f.title}
-                <span className="text-emerald-700">({fmtN(f.prevCount)})</span>
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
-
-      <div className="grid lg:grid-cols-2 gap-5">
-        <Section icon={Gauge} title="Speed" right={<button type="button" className="text-xs font-semibold text-[#101ec5] hover:underline" onClick={() => onOpenTab('speed')}>Details</button>}>
-          {cwv ? (
-            <div className="space-y-3">
-              <div className="grid grid-cols-2 gap-2">
-                {(['phone', 'desktop'] as const).map(ff => {
-                  const o = cwv.origin[ff];
-                  return (
-                    <div key={ff} className="p-3 rounded-xl border border-slate-200 space-y-1.5">
-                      <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                        {ff === 'phone' ? 'Mobile' : 'Desktop'} field data
-                        {o && (
-                          <Badge className={o.passed ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-800 border-rose-200'}>
-                            {o.passed ? 'CWV passed' : 'CWV failed'}
-                          </Badge>
-                        )}
-                      </div>
-                      {o ? (
-                        <dl className="grid grid-cols-3 gap-1 text-[12px]">
-                          <div>
-                            <dt className="text-slate-500">LCP</dt>
-                            <dd className="font-semibold">{fmtMs(o.lcpMs)}</dd>
-                            <RatingBadge r={o.lcpRating} />
-                          </div>
-                          <div>
-                            <dt className="text-slate-500">INP</dt>
-                            <dd className="font-semibold">{fmtMs(o.inpMs)}</dd>
-                            <RatingBadge r={o.inpRating} />
-                          </div>
-                          <div>
-                            <dt className="text-slate-500">CLS</dt>
-                            <dd className="font-semibold">{fmtCls(o.cls)}</dd>
-                            <RatingBadge r={o.clsRating} />
-                          </div>
-                        </dl>
-                      ) : (
-                        <p className="text-[12px] text-slate-500">{cwv.origin[ff === 'phone' ? 'phoneError' : 'desktopError'] || 'No Chrome UX Report data.'}</p>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                <span>PageSpeed (lab, {fmtN(cwv.psiUrls)} URLs):</span>
-                <Badge className={psiTone(cwv.psiMobile)}>Mobile {cwv.psiMobile ?? NA}</Badge>
-                <Badge className={psiTone(cwv.psiDesktop)}>Desktop {cwv.psiDesktop ?? NA}</Badge>
-              </div>
-            </div>
-          ) : (
-            <Note tone={hasApiKey ? 'info' : 'warn'}>
-              {s.speed?.skipped === 'no_key' || (!hasApiKey && s.speed?.skipped !== 'stopped')
-                ? 'Speed checks need a Google API key with PageSpeed Insights and Chrome UX Report enabled. An administrator adds it in Settings > Google & Search APIs.'
-                : s.speed?.skipped === 'off'
-                  ? 'PageSpeed checks are turned off (PageSpeed sample is 0 in Settings).'
-                  : s.speed?.skipped === 'stopped'
-                    ? 'The audit was stopped early, so speed checks did not run.'
-                  : s.speed?.error || 'No speed data in this audit.'}
-            </Note>
-          )}
-          <p className="text-[12px] text-slate-500">Average server response time (TTFB) while crawling: {fmtMs(s.stats.avgTtfb)}.</p>
-        </Section>
-
-        <Section icon={ScanSearch} title="Indexing in Google" right={<button type="button" className="text-xs font-semibold text-[#101ec5] hover:underline" onClick={() => onOpenTab('indexing')}>Details</button>}>
-          {idx && idx.inspected > 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <Stat label="Inspected" value={fmtN(idx.inspected)} />
-              <Stat label="Indexed" value={fmtN(idx.indexed)} tone="text-emerald-700" />
-              <Stat label="Not indexed" value={fmtN(idx.notIndexed)} tone={idx.notIndexed ? 'text-rose-700' : 'text-slate-900'} />
-              <Stat label="Other canonical" value={fmtN(idx.canonicalMismatch)} title="Google chose a different canonical than the page declares" />
-            </div>
-          ) : s.external || idx?.skipped === 'external' ? (
-            <Note>
-              Google only shares indexing data (URL Inspection) with the verified owner of a website, so it is not available when auditing another website. The crawl still shows
-              which pages are indexable.
-            </Note>
-          ) : (
-            <Note tone={gscConnected ? 'info' : 'warn'}>
-              {!idx || idx.skipped === 'not_connected'
-                ? gscConnected
-                  ? 'Search Console is connected now. The next audit checks indexing with URL Inspection.'
-                  : 'Connect Search Console for this project to check indexing, Google canonicals and rich results with URL Inspection.'
-                : idx.skipped === 'off'
-                  ? 'URL Inspection is turned off (inspection sample is 0 in Settings).'
-                  : idx.skipped === 'stopped'
-                    ? 'The audit was stopped early, so URL Inspection did not run.'
-                  : idx.error || 'No URLs were inspected.'}
-            </Note>
-          )}
-          {s.gsc?.connected && <p className="text-[12px] text-slate-500">Search Console pages with impressions (last 30 days): {fmtN(s.gsc.pages ?? null)}.{s.gsc.error ? ` Error: ${s.gsc.error}` : ''}</p>}
-        </Section>
-      </div>
-
-      <div className="grid lg:grid-cols-2 gap-5">
-        <Section icon={Globe} title="Crawl">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <Stat label="URLs" value={fmtN(s.pages)} sub={`${fmtN(s.stats.indexable)} indexable`} />
-            <Stat label="2xx" value={fmtN(s.stats.status['2xx'])} />
-            <Stat label="3xx" value={fmtN(s.stats.status['3xx'])} />
-            <Stat
-              label="4xx / 5xx"
-              value={`${fmtN(s.stats.status['4xx'])} / ${fmtN(s.stats.status['5xx'])}`}
-              sub={`${fmtN(s.stats.status.blocked)} blocked, ${fmtN(s.stats.status.failed)} failed`}
-            />
-          </div>
           {s.crawl.limitHit && (
             <Note tone="warn">
               The page limit was reached and {fmtN(s.crawl.notCrawled)} known URLs were not crawled. Raise the maximum pages in Settings for a complete picture (orphan checks and
@@ -298,19 +110,147 @@ export const OverviewTab: React.FC<{
           )}
           {s.crawl.abort && <Note tone="error">The crawl stopped early: {s.crawl.abort}</Note>}
           {s.crawl.slow && <Note tone="warn">The website answered slowly or with errors, so the crawl slowed down to protect it.</Note>}
-          {depth.length > 0 && (
-            <div>
-              <div className="text-[11px] uppercase font-bold tracking-wider text-slate-500 mb-1.5">Click depth from the homepage</div>
-              <div className="flex items-end gap-1 h-16" role="img" aria-label="Pages per click depth">
-                {depth.map((n, i) => (
-                  <div key={i} className="flex-1 min-w-0 flex flex-col items-center justify-end h-full" title={`Depth ${i}: ${n} pages`}>
-                    <div className={`w-full rounded-t ${i > 4 ? 'bg-amber-400' : 'bg-[#101ec5]/70'}`} style={{ height: Math.max(2, (n / maxDepthCount) * 100) + '%' }} />
-                    <div className="text-[10px] text-slate-500 mt-0.5">{i}</div>
+      <div className="grid lg:grid-cols-[1.65fr_1fr] gap-x-6 gap-y-7">
+        <section>
+          <Head
+            title="Fix these first"
+            text="Most severe first. Open one to see the pages and how to fix it."
+            right={
+              <button type="button" className={more} onClick={() => onOpenTab('issues')}>
+                All {fmtN(s.types.error + s.types.warning + s.types.notice)} issues <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            }
+          />
+          {top.length === 0 ? (
+            <div className={`${card} p-6 flex items-center gap-5`}>
+              <Spot name="look" className="w-32 shrink-0" />
+              <p className="text-sm text-slate-700">No scored issues were found. Repeat the audit after bigger changes to the website.</p>
+            </div>
+          ) : (
+            <ol className={`${card} divide-y divide-slate-100 overflow-hidden`}>
+              {top.map((t, i) => (
+                <li key={t.id}>
+                  <button type="button" onClick={() => onOpenIssue(t.id)} className="group w-full text-left px-4 sm:px-5 py-3.5 hover:bg-slate-50 flex items-center gap-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#101ec5]">
+                    <span className={`font-heading w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold shrink-0 ${t.sev === 'error' ? 'bg-rose-100 text-rose-800' : t.sev === 'warning' ? 'bg-amber-100 text-amber-900' : 'bg-sky-100 text-sky-900'}`}>{i + 1}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="text-sm font-semibold text-slate-900">{t.title}</span>
+                        {t.status === 'new' && s.prevRunId && <ChangeBadge status="new" />}
+                      </span>
+                      <span className="block text-[12px] text-slate-500 mt-0.5">
+                        {plural(t.count, 'place')}
+                        {t.status === 'persisting' && t.prevCount !== t.count && <span className={t.count > t.prevCount ? 'text-rose-700' : 'text-emerald-700'}>, was {fmtN(t.prevCount)}</span>}
+                      </span>
+                    </span>
+                    <ArrowRight className="w-4 h-4 text-slate-300 group-hover:text-[#101ec5] shrink-0" />
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+
+        <section className="flex flex-col">
+          <Head title={upTo.length > 1 ? 'Progress' : 'What works well'} text={upTo.length > 1 ? `Health score of the last ${upTo.length} audits` : 'Keep these as they are.'} />
+          <div className={`${card} p-4 sm:p-5 flex-1 flex flex-col gap-4 justify-between`}>
+            {upTo.length > 1 ? (
+              <>
+                <LineChart values={upTo.map(r => r.score as number)} labels={upTo.map(r => fmtDate(r.finishedAt || r.startedAt, false))} min={0} max={100} height={272} ariaLabel="Health score per audit" />
+                {s.compare && (
+                  <div className="grid grid-cols-2 divide-x divide-slate-200 border-t border-slate-100 pt-4">
+                    <div className="pr-3">
+                      <div className="font-heading text-2xl font-bold text-emerald-700">{fmtN(s.compare.fixedInstances)}</div>
+                      <div className="text-[12px] text-slate-600">problems fixed</div>
+                    </div>
+                    <div className="pl-4">
+                      <div className="font-heading text-2xl font-bold text-rose-700">{fmtN(s.compare.newInstances)}</div>
+                      <div className="text-[12px] text-slate-600">new problems</div>
+                    </div>
                   </div>
-                ))}
+                )}
+              </>
+            ) : (
+              <>
+                <ul className="space-y-2.5">
+                  {(good.length ? good.slice(0, 6) : ['Every area has points to improve, so start with the list of issues.']).map(g => (
+                    <li key={g} className="flex items-start gap-2.5 text-sm text-slate-800">
+                      <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 mt-px">
+                        <Check className="w-3 h-3" strokeWidth={3} />
+                      </span>
+                      {g}
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex items-center gap-4 border-t border-slate-100 pt-4">
+                  <Spot name="progress" className="w-24 shrink-0" />
+                  <p className="text-[12px] text-slate-500 leading-relaxed">Audit again after the fixes to see your progress here.</p>
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+      </div>
+
+      <section>
+        <Head title="Score by area" text="Each area is scored on its own, 100 is best." />
+        <div className={`${card} p-4 sm:p-6 grid sm:grid-cols-2 lg:grid-cols-3 gap-x-9 gap-y-4`}>
+          {s.categories.map(c => (
+            <div key={c.id} className="min-w-0">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[13px] font-semibold text-slate-800 truncate">{c.label}</span>
+                <span className={`font-heading text-base font-bold tabular-nums ${scoreTone(c.score)}`}>{c.score}</span>
+              </div>
+              <div className="h-2 rounded-full bg-slate-100 overflow-hidden mt-1">
+                <div className={`h-full rounded-full ${scoreBar(c.score)}`} style={{ width: c.score + '%' }} />
               </div>
             </div>
-          )}
+          ))}
+          <p className={`text-[12px] text-slate-500 self-center flex items-start gap-1.5 ${s.categories.length % 3 === 1 ? 'lg:col-span-2' : ''}`}>
+            <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" /> <span>{plural(s.scoreDetail.pagesWithPenalty, 'page has', 'pages have')} at least one scored issue. {AUDIT_SCORE_NOTE.split('. ').slice(1, 2).join('. ')}.</span>
+          </p>
+        </div>
+      </section>
+
+      <section>
+        <Head title="Key facts" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          {facts.map(f => (
+            <button key={f.title} type="button" onClick={() => onOpenTab(f.tab)} className={`${card} p-4 text-left flex items-center gap-4 hover:border-[#101ec5]/40 hover:shadow-md transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#101ec5]`}>
+              <Spot name={f.art} className="w-20 shrink-0" />
+              <span className="min-w-0">
+                <span className="block text-[12px] text-slate-500">{f.title}</span>
+                <span className={`block font-heading text-xl font-bold leading-snug ${f.tone || 'text-slate-900'}`}>{f.value}</span>
+                <span className="block text-[12px] text-slate-600 leading-snug">{f.text}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {upTo.length > 1 && (s.fixed.length > 0 || good.length > 0) && (
+        <section>
+          <Head title={s.fixed.length ? 'Fixed since the last audit' : 'What works well'} />
+          <ul className="flex flex-wrap gap-2">
+            {(s.fixed.length ? s.fixed.map(f => ({ k: f.id, t: `${f.title} (${fmtN(f.prevCount)})` })) : good.map(g => ({ k: g, t: g }))).map(x => (
+              <li key={x.k} className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-900">
+                <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" strokeWidth={3} /> {x.t}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <details className={`${card} group`}>
+        <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden px-4 sm:px-5 py-4 flex items-center justify-between gap-3 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#101ec5]">
+          <span>
+            <span className="block font-heading text-base font-bold text-slate-900">Technical details</span>
+            <span className="block text-xs text-slate-500 mt-0.5">robots.txt, sitemaps, homepage addresses, click depth and how the score is made</span>
+          </span>
+          <ChevronDown className="w-5 h-5 text-slate-400 transition-transform group-open:rotate-180 shrink-0" />
+        </summary>
+        <div className="border-t border-slate-100 px-4 sm:px-5 py-5 grid lg:grid-cols-2 gap-x-10 gap-y-6 items-start">
+          <div className="space-y-5 min-w-0">
+            <h3 className="font-heading text-sm font-bold text-slate-900">Website</h3>
           <dl className="text-xs grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
             <dt className="text-slate-500">Homepage</dt>
             <dd className="min-w-0">
@@ -352,9 +292,23 @@ export const OverviewTab: React.FC<{
               </table>
             </div>
           )}
-        </Section>
-
-        <Section icon={MapIcon} title="robots.txt and sitemaps">
+            {depth.length > 0 && (
+              <div>
+                <h3 className="font-heading text-sm font-bold text-slate-900 mb-2">Clicks from the homepage</h3>
+                <div className="flex items-end gap-1.5 h-24" role="img" aria-label="Pages per click depth">
+                  {depth.map((n, i) => (
+                    <div key={i} className="flex-1 min-w-0 flex flex-col items-center justify-end h-full" title={`Depth ${i}: ${n} pages`}>
+                      <div className="text-[11px] font-semibold text-slate-700">{fmtN(n)}</div>
+                      <div className={`w-full rounded-t ${i > 4 ? 'bg-amber-400' : 'bg-[#101ec5]'}`} style={{ height: Math.max(2, (n / maxDepthCount) * 60) + '%' }} />
+                      <div className="text-[11px] text-slate-500 mt-0.5">{i}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+          <div className="space-y-4 min-w-0">
+            <h3 className="font-heading text-sm font-bold text-slate-900">robots.txt and sitemaps</h3>
           {s.robots.map(r => (
             <div key={r.origin} className="text-xs space-y-1">
               <div className="flex items-center gap-2 flex-wrap">
@@ -416,8 +370,16 @@ export const OverviewTab: React.FC<{
             {fmtN(s.stats.sitemapUrls)} URLs listed in {fmtN(s.stats.sitemapFiles)} sitemap files.
             {s.stats.sitemapNotChecked > 0 ? ` ${fmtN(s.stats.sitemapNotChecked)} sitemap URLs were not crawled because of the page limit.` : ''}
           </p>
-        </Section>
-      </div>
+            <div>
+              <h3 className="font-heading text-sm font-bold text-slate-900 mb-1">How the score works</h3>
+              <p className="text-[12px] text-slate-600 leading-relaxed">{AUDIT_SCORE_NOTE}</p>
+              <p className="text-[12px] text-slate-600 leading-relaxed mt-1">
+                This audit: average page penalty {(s.scoreDetail.avgPenalty * 100).toFixed(1)}%, site-wide points {s.scoreDetail.sitePoints}.
+              </p>
+            </div>
+          </div>
+        </div>
+      </details>
 
       {s.notes.length > 0 && (
         <div className="space-y-2">
@@ -426,8 +388,8 @@ export const OverviewTab: React.FC<{
           ))}
         </div>
       )}
-      <p className="text-[11px] text-slate-400">
-        Audit {s.runId}, {s.trigger === 'schedule' ? 'scheduled' : 'started manually'}, {fmtDate(s.startedAt)} to {fmtDate(s.finishedAt)}. The crawler reads the HTML as served.
+      <p className="text-[12px] text-slate-500">
+        {s.trigger === 'schedule' ? 'Scheduled audit' : 'Started manually'}, {fmtDate(s.startedAt)} to {fmtDate(s.finishedAt)}. The crawler reads the HTML as the server sends it.
       </p>
     </div>
   );

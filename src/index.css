@@ -17,11 +17,15 @@
   --color-accent: #f5d708;
   --color-accent-soft: #fef9d6;
   --color-ink: #000000;
+  /* Headings use normal letter spacing everywhere. */
+  --tracking-tighter: 0em;
+  --tracking-tight: 0em;
 }
 
-h1, h2, h3, .font-heading {
+h1, h2, h3, h4, h5, h6, .font-heading {
   font-family: var(--font-heading);
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
+  word-spacing: 0.06em; /* the heading font has narrow spaces */
 }
 
 html,

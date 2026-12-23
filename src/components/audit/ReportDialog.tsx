@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, FileArchive, FileCode2, FileDown, FileSpreadsheet, FileText, Loader2, Search } from 'lucide-react';
+import { ChevronDown, Download, FileArchive, FileCode2, FileDown, FileSpreadsheet, FileText, Layers, Loader2, Search } from 'lucide-react';
 import type { Website } from '../../types';
 import type { AuditCategoryId, AuditExportOptions, AuditIssueItem, AuditRunListItem, AuditSeverity, AuditSummary } from '../../types/audit';
 import Modal from '../ui/Modal';
@@ -8,8 +8,8 @@ import { errorMessage } from '../../services/api';
 import { storage } from '../../services/storage';
 import { AUDIT_CATEGORY_LABELS } from '../../services/auditReport';
 import { profileLabel } from '../reports/CompanyProfileSettings';
-import { auditReportHtml, exportAuditReport } from './auditReportExport';
-import type { AuditReportOptions } from './auditReportExport';
+import { auditReportHtml, auditShots, exportAuditReport } from './auditReportExport';
+import type { AuditReportOptions, AuditShots } from './auditReportExport';
 import { runName } from './RunsTab';
 import { Note, btnGhost, btnPrimary, fmtN, inputCls, plural, selectCls, sevDot } from './ui';
 
@@ -23,7 +23,7 @@ const readPrefs = (): { branded?: boolean; profileId?: string; orientation?: 'po
   }
 };
 
-/** Download an audit: a designed overview (HTML or PDF, with or without the agency's branding) or the data as CSV files. */
+/** Download an audit: a designed overview (HTML or PDF, with or without the agency's branding) or the data as one Excel file with a tab per group of issues. */
 export const ReportDialog: React.FC<{
   website: Website;
   runs: AuditRunListItem[];
@@ -68,8 +68,8 @@ export const ReportDialog: React.FC<{
           )}
         </div>
         <div className="grid sm:grid-cols-2 gap-2" role="radiogroup" aria-label="Kind of report">
-          {choice('report', FileText, 'Designed report', 'Overview for clients or your team, as PDF or HTML.')}
-          {choice('data', FileSpreadsheet, 'Data files (CSV)', 'Every issue with all affected URLs, as ZIP or single files.')}
+          {choice('report', FileText, 'Visual report', 'Overview for clients or your team, as PDF or HTML.')}
+          {choice('data', FileSpreadsheet, 'Excel data file', 'Every issue with all affected URLs, similar issues together in one tab.')}
         </div>
       </div>
       {error && (
@@ -93,7 +93,7 @@ const DesignedReport: React.FC<{ website: Website; runs: AuditRunListItem[]; run
   const [note, setNote] = useState('');
   const [allIssues, setAllIssues] = useState(prefs.allIssues !== false);
   const [orientation, setOrientation] = useState<'portrait' | 'landscape'>(prefs.orientation === 'landscape' ? 'landscape' : 'portrait');
-  const [data, setData] = useState<{ summary: AuditSummary; issues: AuditIssueItem[] } | null>(null);
+  const [data, setData] = useState<{ summary: AuditSummary; issues: AuditIssueItem[]; shots: AuditShots } | null>(null);
   const profile = profiles.find(p => p.id === profileId) || profiles[0];
   const noName = branded && !profile?.name.trim();
 
@@ -101,9 +101,10 @@ const DesignedReport: React.FC<{ website: Website; runs: AuditRunListItem[]; run
     let off = false;
     setData(null);
     Promise.all([auditApi.summary(website.id, run), auditApi.issues(website.id, run)])
-      .then(([s, i]) => {
+      .then(async ([s, i]) => {
+        const shots = s.summary ? await auditShots(website.id, s.summary) : {};
         if (off) return;
-        if (s.summary) setData({ summary: s.summary, issues: i.items });
+        if (s.summary) setData({ summary: s.summary, issues: i.items, shots });
         else setError('This audit is no longer available.');
       })
       .catch(e => !off && setError(errorMessage(e, 'Could not load this audit.')));
@@ -121,7 +122,7 @@ const DesignedReport: React.FC<{ website: Website; runs: AuditRunListItem[]; run
 
   const opts = (kind: 'html' | 'pdf'): AuditReportOptions => ({ kind, orientation, profileId: branded ? profileId : null, client: client.trim(), note, allIssues });
   const preview = useMemo(
-    () => (data ? auditReportHtml(website, data.summary, data.issues, runs, opts('html')).replace(/<div class="toolbar">[\s\S]*?<\/div>/, '') : ''),
+    () => (data ? auditReportHtml(website, data.summary, data.issues, runs, data.shots, opts('html')).replace(/<div class="toolbar">[\s\S]*?<\/div>/, '') : ''),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data, branded, profileId, client, note, allIssues, orientation]
   );
@@ -129,7 +130,7 @@ const DesignedReport: React.FC<{ website: Website; runs: AuditRunListItem[]; run
     if (!data) return;
     setError(null);
     try {
-      exportAuditReport(website, data.summary, data.issues, runs, opts(kind));
+      exportAuditReport(website, data.summary, data.issues, runs, data.shots, opts(kind));
     } catch (e) {
       setError(errorMessage(e, 'Could not build the report.'));
     }
@@ -233,10 +234,12 @@ const Preview: React.FC<{ html: string }> = ({ html }) => {
 
 /* --------------------------------- Data files --------------------------------- */
 
+/** One Excel file: a tab per group of similar issues, plus the complete tables as tabs. Everything is included unless unticked. */
 const DataFiles: React.FC<{ siteId: string; run: string; setError: (e: string | null) => void }> = ({ siteId, run, setError }) => {
   const [opt, setOpt] = useState<AuditExportOptions | null>(null);
   const [issues, setIssues] = useState<Set<string>>(new Set());
   const [tables, setTables] = useState<Set<string>>(new Set());
+  const [open, setOpen] = useState('');
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState('');
 
@@ -261,14 +264,14 @@ const DataFiles: React.FC<{ siteId: string; run: string; setError: (e: string | 
     if (!opt) return [];
     const needle = q.trim().toLowerCase();
     return (Object.keys(AUDIT_CATEGORY_LABELS) as AuditCategoryId[])
-      .map(c => ({ id: c, label: AUDIT_CATEGORY_LABELS[c], items: opt.issues.filter(i => i.cat === c && (!needle || i.title.toLowerCase().includes(needle))) }))
+      .map(c => ({ id: c as string, label: AUDIT_CATEGORY_LABELS[c], items: opt.issues.filter(i => i.cat === c && (!needle || i.title.toLowerCase().includes(needle))) }))
       .filter(g => g.items.length);
   }, [opt, q]);
 
   if (!opt)
     return (
       <div className="flex-1 p-10 flex items-center justify-center gap-2 text-sm text-slate-500">
-        <Loader2 className="w-4 h-4 animate-spin" /> Loading the files…
+        <Loader2 className="w-4 h-4 animate-spin" /> Loading the audit data…
       </div>
     );
 
@@ -281,8 +284,6 @@ const DataFiles: React.FC<{ siteId: string; run: string; setError: (e: string | 
     setIssues(new Set(sev === 'none' ? [] : opt.issues.filter(i => sev === 'all' || (i.sev === sev && !i.info)).map(i => i.id)));
     setTables(new Set(sev === 'all' ? opt.tables.map(t => t.id) : []));
   };
-  const count = issues.size + tables.size;
-  const everything = issues.size === opt.issues.length && tables.size === opt.tables.length;
   const get = async (key: string, type: string, o: { issue?: string; issues?: string; tables?: string } = {}) => {
     setBusy(key);
     setError(null);
@@ -295,34 +296,26 @@ const DataFiles: React.FC<{ siteId: string; run: string; setError: (e: string | 
     }
   };
   const list = (s: Set<string>, all: number) => (s.size === all ? 'all' : s.size ? [...s].join(',') : 'none');
-  const main = () => {
-    if (count === 1) return issues.size ? get('main', 'issues', { issue: [...issues][0] }) : get('main', [...tables][0]);
-    return get('main', 'zip', { issues: list(issues, opt.issues.length), tables: list(tables, opt.tables.length) });
-  };
-  const one = (key: string, label: string, fn: () => void) => (
-    <button type="button" className="p-1.5 rounded-lg text-slate-400 hover:text-[#101ec5] hover:bg-[#101ec5]/10 shrink-0" onClick={fn} disabled={!!busy} aria-label={`Download only ${label}`} title="Download only this CSV">
-      {busy === key ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-    </button>
-  );
-  const head = (label: string, ids: string[], sel: Set<string>, set: (s: Set<string>) => void, extra?: React.ReactNode) => {
+  const chosen = { issues: list(issues, opt.issues.length), tables: list(tables, opt.tables.length) };
+  const cats = new Set(opt.issues.filter(i => issues.has(i.id)).map(i => i.cat)).size;
+  const single = cats === 1 && !tables.size;
+  const tabs = (single ? issues.size : cats) + tables.size;
+  const none = !issues.size && !tables.size;
+  const spin = (key: string, Icon: React.FC<{ className?: string }>) => (busy === key ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Icon className="w-3.5 h-3.5" />);
+  const icon = 'p-1.5 rounded-lg text-slate-400 hover:text-[#101ec5] hover:bg-[#101ec5]/10 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#101ec5]';
+  const box = (label: string, ids: string[], sel: Set<string>, set: (s: Set<string>) => void) => {
     const on = ids.filter(i => sel.has(i)).length;
     return (
-      <div className="flex items-center gap-2 px-3 py-2 bg-slate-50 border-b border-slate-200">
-        <label className="flex items-center gap-2 text-xs font-bold text-slate-800 flex-1 min-w-0 cursor-pointer">
-          <input
-            type="checkbox"
-            className="accent-[#101ec5]"
-            checked={on === ids.length}
-            ref={el => {
-              if (el) el.indeterminate = on > 0 && on < ids.length;
-            }}
-            onChange={e => set(flip(sel, ids, e.target.checked))}
-          />
-          <span className="truncate">{label}</span>
-          <span className="font-normal text-slate-500 whitespace-nowrap">{on} of {ids.length}</span>
-        </label>
-        {extra}
-      </div>
+      <input
+        type="checkbox"
+        className="accent-[#101ec5] w-4 h-4 shrink-0"
+        aria-label={`Include ${label}`}
+        checked={on === ids.length}
+        ref={el => {
+          if (el) el.indeterminate = on > 0 && on < ids.length;
+        }}
+        onChange={e => set(flip(sel, ids, e.target.checked))}
+      />
     );
   };
 
@@ -332,66 +325,101 @@ const DataFiles: React.FC<{ siteId: string; run: string; setError: (e: string | 
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative flex-1 basis-48 min-w-0">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input className={inputCls + ' pl-8'} placeholder="Find an issue" value={q} onChange={e => setQ(e.target.value)} aria-label="Find an issue" />
+            <input className={inputCls + ' !pl-8'} placeholder="Find an issue" value={q} onChange={e => setQ(e.target.value)} aria-label="Find an issue" />
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label="Quick selection">
             {([['all', 'Everything'], ['error', 'Errors'], ['warning', 'Warnings'], ['notice', 'Notices'], ['none', 'None']] as const).map(([k, l]) => (
-              <button key={k} type="button" className="rounded-full border border-slate-200 px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50" onClick={() => pick(k)}>
+              <button key={k} type="button" className="rounded-full border border-slate-200 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#101ec5]" onClick={() => pick(k)}>
                 {l}
               </button>
             ))}
           </div>
         </div>
-        {!opt.zip && <Note tone="warn">This server cannot make ZIP or Excel files (the PHP zip extension is off). Download single CSV files with the arrow next to each row, or select several issues of one group.</Note>}
-        <div className="columns-1 md:columns-2 gap-4">
-          {opt.tables.length > 0 && !q && (
-            <div className="border border-slate-200 rounded-xl overflow-hidden mb-4 break-inside-avoid">
-              {head('Complete tables', opt.tables.map(t => t.id), tables, setTables)}
-              <ul className="divide-y divide-slate-100">
-                {opt.tables.map(t => (
-                  <li key={t.id} className="flex items-center gap-2 pl-3 pr-1.5 py-1">
-                    <label className="flex items-center gap-2 text-xs text-slate-800 flex-1 min-w-0 cursor-pointer">
-                      <input type="checkbox" className="accent-[#101ec5]" checked={tables.has(t.id)} onChange={e => setTables(flip(tables, [t.id], e.target.checked))} />
-                      {t.label}
-                    </label>
-                    {one(t.id, t.label, () => get(t.id, t.id))}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {groups.map(g => (
-            <div key={g.id} className="border border-slate-200 rounded-xl overflow-hidden mb-4 break-inside-avoid">
-              {head(g.label, g.items.map(i => i.id), issues, setIssues, g.items.length > 1 ? one('g-' + g.id, `${g.label} as one CSV`, () => get('g-' + g.id, 'issues', { issues: g.items.map(i => i.id).join(',') })) : undefined)}
-              <ul className="divide-y divide-slate-100">
-                {g.items.map(i => (
-                  <li key={i.id} className="flex items-center gap-2 pl-3 pr-1.5 py-1">
-                    <label className="flex items-center gap-2 text-xs text-slate-800 flex-1 min-w-0 cursor-pointer">
-                      <input type="checkbox" className="accent-[#101ec5] shrink-0" checked={issues.has(i.id)} onChange={e => setIssues(flip(issues, [i.id], e.target.checked))} />
-                      <span className={`w-2 h-2 rounded-full shrink-0 ${i.info ? 'bg-slate-300' : sevDot(i.sev)}`} />
-                      <span className="min-w-0 break-words">{i.title}</span>
-                      <span className="text-slate-500 whitespace-nowrap">{fmtN(i.count)}</span>
-                    </label>
-                    {one(i.id, i.title, () => get(i.id, 'issues', { issue: i.id }))}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
+        {!opt.zip && <Note tone="warn">This server cannot make Excel or ZIP files (the PHP zip extension is off). Use the arrow of a group to download it as one CSV file.</Note>}
+
+        <div>
+          <h3 className="font-heading text-sm font-bold text-slate-900">Issues</h3>
+          <p className="text-[12px] text-slate-500 mt-0.5">{single ? 'Only one group is chosen, so each issue gets its own tab.' : 'Each group is one tab in the file.'}</p>
+          <ul className="mt-2 rounded-xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+            {groups.map(g => {
+              const ids = g.items.map(i => i.id);
+              const urls = g.items.reduce((a, i) => a + i.count, 0);
+              const on = open === g.id || !!q.trim();
+              return (
+                <li key={g.id}>
+                  <div className="flex items-center gap-3 pl-3.5 pr-2 py-1.5">
+                    {box(g.label, ids, issues, setIssues)}
+                    <button type="button" className="flex-1 min-w-0 flex items-center gap-2 py-1 text-left rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#101ec5]" aria-expanded={on} onClick={() => setOpen(open === g.id ? '' : g.id)}>
+                      <span className="min-w-0 flex flex-wrap items-baseline gap-x-2">
+                        <span className="text-[13px] font-semibold text-slate-900">{g.label}</span>
+                        <span className="text-[12px] text-slate-500 whitespace-nowrap">
+                          {plural(g.items.length, 'issue')}, {plural(urls, 'row')}
+                        </span>
+                      </span>
+                      <ChevronDown className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${on ? 'rotate-180' : ''}`} />
+                    </button>
+                    <button type="button" className={icon} disabled={!!busy} onClick={() => (opt.zip ? get('g-' + g.id, 'xlsx', { issues: ids.join(','), tables: 'none' }) : get('g-' + g.id, 'issues', { issues: ids.join(',') }))} aria-label={`Download only ${g.label}`} title={opt.zip ? 'Download only this group, one tab per issue' : 'Download only this group as CSV'}>
+                      {spin('g-' + g.id, Download)}
+                    </button>
+                  </div>
+                  {on && (
+                    <ul className="bg-slate-50/70 border-t border-slate-100 py-1.5 sm:columns-2 gap-0">
+                      {g.items.map(i => (
+                        <li key={i.id} className="flex items-center gap-2 pl-10 sm:pl-4 pr-2 py-0.5 break-inside-avoid sm:first:pl-4">
+                          <label className="flex items-center gap-2 text-xs text-slate-800 flex-1 min-w-0 cursor-pointer">
+                            <input type="checkbox" className="accent-[#101ec5] shrink-0" checked={issues.has(i.id)} onChange={e => setIssues(flip(issues, [i.id], e.target.checked))} />
+                            <span className={`w-2 h-2 rounded-full shrink-0 ${i.info ? 'bg-slate-300' : sevDot(i.sev)}`} />
+                            <span className="min-w-0 break-words">{i.title}</span>
+                            <span className="text-slate-500 whitespace-nowrap">{fmtN(i.count)}</span>
+                          </label>
+                          <button type="button" className={icon} disabled={!!busy} onClick={() => get(i.id, 'issues', { issue: i.id })} aria-label={`Download only ${i.title}`} title="Download only this issue as CSV">
+                            {spin(i.id, Download)}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {!groups.length && <p className="text-xs text-slate-500 mt-2">{q ? `No issue matches "${q}".` : 'No issues were found in this audit.'}</p>}
         </div>
-        {q && !groups.length && <p className="text-xs text-slate-500">No issue matches "{q}".</p>}
+
+        {opt.tables.length > 0 && !q && (
+          <div>
+            <h3 className="font-heading text-sm font-bold text-slate-900">Complete tables</h3>
+            <p className="text-[12px] text-slate-500 mt-0.5">Each one is a tab after the issues.</p>
+            <ul className="mt-2 grid sm:grid-cols-2 gap-2">
+              {opt.tables.map(t => (
+                <li key={t.id} className={`flex items-center gap-2 rounded-xl border pl-3.5 pr-2 py-1 ${tables.has(t.id) ? 'border-[#101ec5]/40 bg-[#101ec5]/[0.03]' : 'border-slate-200'}`}>
+                  <label className="flex items-center gap-3 text-[13px] text-slate-800 flex-1 min-w-0 cursor-pointer py-1">
+                    <input type="checkbox" className="accent-[#101ec5] w-4 h-4 shrink-0" checked={tables.has(t.id)} onChange={e => setTables(flip(tables, [t.id], e.target.checked))} />
+                    <span className="truncate">{t.label}</span>
+                  </label>
+                  <button type="button" className={icon} disabled={!!busy} onClick={() => get(t.id, t.id)} aria-label={`Download only ${t.label}`} title="Download only this table as CSV">
+                    {spin(t.id, Download)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
       <div className="px-5 sm:px-6 py-3.5 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2">
-        <span className="text-[12px] text-slate-500 mr-auto">Files open in Excel, Google Sheets and Numbers. They carry no company name.</span>
+        <span className="text-[12px] text-slate-500 mr-auto flex items-center gap-1.5">
+          <Layers className="w-3.5 h-3.5" /> {none ? 'Choose what to include' : `One file with ${plural(tabs, 'tab')} and an overview. No company name inside.`}
+        </span>
         {opt.zip && (
-          <button type="button" className={btnGhost} disabled={!count || !!busy} onClick={() => get('xlsx', 'xlsx', { issues: list(issues, opt.issues.length), tables: list(tables, opt.tables.length) })}>
-            {busy === 'xlsx' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />} One Excel workbook
-          </button>
+          <>
+            <button type="button" className={btnGhost} disabled={none || !!busy} onClick={() => get('zip', 'zip', chosen)} title="For tools that cannot read Excel files: one CSV per group">
+              {spin('zip', FileArchive)} CSV files (ZIP)
+            </button>
+            <button type="button" className={btnPrimary} disabled={none || !!busy} onClick={() => get('xlsx', 'xlsx', chosen)}>
+              {spin('xlsx', FileSpreadsheet)} Download Excel file
+            </button>
+          </>
         )}
-        <button type="button" className={btnPrimary} disabled={!count || !!busy || (count > 1 && !opt.zip)} onClick={main}>
-          {busy === 'main' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : count === 1 ? <Download className="w-3.5 h-3.5" /> : <FileArchive className="w-3.5 h-3.5" />}
-          {count === 0 ? 'Select files' : count === 1 ? 'Download CSV' : everything ? `Download everything (ZIP, ${plural(count, 'file')})` : `Download ZIP (${plural(count, 'file')})`}
-        </button>
       </div>
     </>
   );

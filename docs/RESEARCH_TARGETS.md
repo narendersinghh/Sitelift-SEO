@@ -173,11 +173,11 @@ targetsApi.list(); targetsApi.get(id); targetsApi.create(input); targetsApi.upda
 
 ### ResearchScope
 
-`App.tsx` wraps the three research views:
+`App.tsx` wraps Competitors and Market analysis (Site audit has its own start page, see "Site audit specifics"):
 
 ```tsx
-<ResearchScope module="audit" title="Site audit" project={activeWebsite}>
-  {w => <AuditView website={w} />}
+<ResearchScope module="competitors" title="Competitors" project={activeWebsite}>
+  {w => <CompetitorsView website={w} />}
 </ResearchScope>
 ```
 
@@ -187,7 +187,7 @@ What the component does:
 - In "Any website", shows a picker (add form, recent list, search, delete) until a target is chosen. After that it
   shows a header strip with the target and a "Change website" button, then renders `children(targetAsWebsite(t))`.
 - Keeps the choice in the URL hash, so a link opens the same website for anyone who can see it:
-  `#/site-audit?scope=any&target=ext-3f9a0c1b2d4e5f60` (helpers `getResearchScope` / `setResearchScope` in
+  `#/competitors?scope=any&target=ext-3f9a0c1b2d4e5f60` (helpers `getResearchScope` / `setResearchScope` in
   `src/utils/router.ts`, using `history.replaceState`).
 - Also remembers the choice per module in `localStorage` (`sitelift_research_scope_<module>`).
 - Choosing another project in the header switches back to "This project".
@@ -229,9 +229,19 @@ What the component does:
   "could not verify", not as broken.
 - JavaScript is not run. Pages whose content is added in the browser are listed (`js_rendered`), left out of the
   content checks, and a notice explains the alternatives.
-- "Download report" offers a designed overview (HTML or PDF, with the agency's branding or without any company or
-  tool name) and data files: one CSV per issue, per group or per list, as a ZIP, a single CSV or an Excel workbook
-  (`GET export/options`, `GET export/<kind>`).
+- Start page (`AuditHome.tsx`): `#/site-audit` lists the websites with finished audits (`GET /api/audit/reports`), with
+  view, download, rename and delete on each card. "New audit" takes any address or a project and starts the audit.
+  Running audits are shown above the cards and are driven from there. `?scope=project` opens the audit of the active
+  project and `?scope=any&target=ext-...` the audit of another website; Back returns to the list.
+- Homepage screenshots (phone and computer) come with the PageSpeed answer of the first tested URL, so they need a
+  Google API key. They are stored in the run folder and served by `GET /api/audit/<id>/shot/<desktop|mobile>?run=`.
+  Without them the app and the report show a drawn page.
+- "Download report" offers a visual report (HTML or PDF, with the agency's branding or without any company or tool
+  name) and the data as one Excel workbook: an overview, the list of all issues with links, one tab per group of
+  similar issues, then the complete tables. A single group gets one tab per issue. For other tools there is a ZIP with
+  one CSV per group, and single CSV files (`GET export/options`, `GET export/<kind>`).
+- The visual report (`auditPresentation.ts`) is built from fixed A4 pages. Its page heights are planned in
+  `ROOM`; check every page in portrait and landscape after changing texts or font sizes.
 
 ## Test-only settings
 

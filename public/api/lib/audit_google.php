@@ -114,8 +114,48 @@ function audit_psi_parse(array $j, string $strategy): array
     ];
 }
 
+const AUDIT_SHOTS = ['mobile', 'desktop'];
+
+/** Keep the screenshot PageSpeed took of the page (a small JPEG), for the reports list and the visual report. */
+function audit_save_shot(string $dir, string $strategy, $data): bool
+{
+    if (!in_array($strategy, AUDIT_SHOTS, true) || !is_string($data) || !preg_match('#^data:image/(?:jpeg|webp|png);base64,#', $data, $m)) {
+        return false;
+    }
+    $raw = base64_decode(substr($data, strlen($m[0])), true);
+    if (!is_string($raw) || strlen($raw) < 500 || strlen($raw) > 1500000) {
+        return false;
+    }
+    $i = @getimagesizefromstring($raw);
+    return is_array($i) && in_array($i['mime'], ['image/jpeg', 'image/webp', 'image/png'], true) && $i[0] >= 100 && file_put_contents($dir . '/shot-' . $strategy . '.img', $raw) !== false;
+}
+
+/** Which screenshots an audit has. */
+function audit_shots(string $dir): array
+{
+    return array_values(array_filter(AUDIT_SHOTS, fn($s) => is_file($dir . '/shot-' . $s . '.img')));
+}
+
+function audit_send_shot(string $dir, string $strategy): void
+{
+    $f = $dir . '/shot-' . $strategy . '.img';
+    if (!in_array($strategy, AUDIT_SHOTS, true) || !is_file($f)) {
+        json_error(404, 'NO_SHOT', 'This audit has no screenshot.');
+    }
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+    http_response_code(200);
+    header('Content-Type: ' . ((@getimagesize($f)['mime'] ?? '') ?: 'image/jpeg'));
+    header('X-Content-Type-Options: nosniff');
+    header('Content-Length: ' . filesize($f));
+    header('Cache-Control: private, max-age=604800, immutable');
+    readfile($f);
+    exit;
+}
+
 /** Run several PSI requests in parallel. $reqs: key => [url, strategy]. */
-function audit_psi_multi(array $reqs, int $timeout): array
+function audit_psi_multi(array $reqs, int $timeout, string $shotDir = '', string $shotUrl = ''): array
 {
     $key = google_api_key();
     $mh = curl_multi_init();
@@ -145,6 +185,9 @@ function audit_psi_multi(array $reqs, int $timeout): array
         curl_close($ch);
         if ($code === 200 && is_array($j)) {
             $out[$k] = audit_psi_parse($j, $reqs[$k][1]);
+            if ($shotDir !== '' && $reqs[$k][0] === $shotUrl) {
+                audit_save_shot($shotDir, $reqs[$k][1], $j['lighthouseResult']['audits']['final-screenshot']['details']['data'] ?? null);
+            }
         } else {
             $out[$k] = ['ok' => false, 'status' => $code, 'error' => is_array($j) ? (string) ($j['error']['message'] ?? 'HTTP ' . $code) : ($err ?: 'HTTP ' . $code)];
         }
@@ -187,7 +230,7 @@ function audit_phase_speed(array &$state, array $site, float $deadline): void
             $reqs[$i . 'm'] = [$u, 'mobile'];
             $reqs[$i . 'd'] = [$u, 'desktop'];
         }
-        $res = audit_psi_multi($reqs, 70);
+        $res = audit_psi_multi($reqs, 70, $dir, (string) ($sample[0] ?? ''));
         foreach ($batch as $i => $u) {
             $m = $res[$i . 'm'];
             $d = $res[$i . 'd'];
