@@ -5,8 +5,8 @@ declare(strict_types=1);
  * Site audit: screenshots of the homepage on desktop and mobile. PageSpeed Insights takes them when a Google API key
  * is saved (it does so anyway for the speed test); otherwise, and when PageSpeed fails, the free public API of
  * Microlink does, which needs no key and allows a few pictures a day. Only the public homepage address is sent. An
- * audit keeps its own pictures in its folder; audits without any share one pair in the website's folder, taken later
- * (audit_site_shots).
+ * audit keeps its pictures in its folder and they are not taken again: only a new audit brings new ones. When the
+ * newest audit has none, they are taken once its page is opened (audit_site_shots).
  */
 
 const AUDIT_SHOTS = ['desktop', 'mobile'];
@@ -43,11 +43,11 @@ function audit_shots(string $dir): array
     return array_values(array_filter(AUDIT_SHOTS, fn($s) => is_file($dir . '/shot-' . $s . '.img')));
 }
 
-/** Picture for an audit: its own, the website's, or the one of its newest audit that has one. '' when there is none. */
+/** Picture for an audit: its own, else the one of the newest audit that has one. '' when there is none. */
 function audit_shot_file(string $siteId, string $dir, string $device, ?array $runs = null): string
 {
     $n = '/shot-' . $device . '.img';
-    foreach ([$dir, module_dir('audit', $siteId)] as $d) {
+    foreach ([$dir, module_dir('audit', $siteId)] as $d) { // the website's folder: pictures taken by an earlier version
         if (is_file($d . $n)) {
             return $d . $n;
         }
@@ -85,7 +85,8 @@ function audit_send_shot(string $siteId, string $dir, string $device): void
     header('Content-Type: ' . ((@getimagesize($f)['mime'] ?? '') ?: 'image/jpeg'));
     header('X-Content-Type-Options: nosniff');
     header('Content-Length: ' . filesize($f));
-    header('Cache-Control: private, max-age=604800');
+    // Its own picture never changes; a borrowed one is replaced as soon as this audit has its own.
+    header('Cache-Control: private, ' . (dirname($f) === rtrim($dir, '/') ? 'max-age=2592000, immutable' : 'no-store'));
     readfile($f);
     exit;
 }
@@ -120,9 +121,9 @@ function audit_shot_service_rest(?int $until = null): int
 }
 
 /** Take the missing pictures of $url into $dir. Returns the devices that still have none. */
-function audit_take_shots(string $dir, string $url, ?array $need = null): array
+function audit_take_shots(string $dir, string $url): array
 {
-    $left = fn() => array_values(array_diff($need ?? AUDIT_SHOTS, audit_shots($dir)));
+    $left = fn() => array_values(array_diff(AUDIT_SHOTS, audit_shots($dir)));
     if ($left() && google_api_key() !== '') {
         $reqs = [];
         foreach ($left() as $d) {
@@ -165,18 +166,18 @@ function audit_phase_shots(array &$state): void
     $state['phase'] = 'inspect';
 }
 
-/** Are pictures missing that may be asked for now? */
-function audit_shots_due(string $siteId, string $host, array $have): bool
+/** Does the newest audit still miss pictures of its own, and may they be asked for now? */
+function audit_shots_due(string $siteId, string $runId, string $host): bool
 {
-    if (count($have) >= count(AUDIT_SHOTS) || $host === '' || (google_api_key() === '' && (audit_shot_service_rest() || audit_shot_service('https://' . $host . '/', 'desktop') === ''))) {
+    if (count(audit_shots(audit_run_dir($siteId, $runId))) >= count(AUDIT_SHOTS) || $host === '' || (google_api_key() === '' && (audit_shot_service_rest() || audit_shot_service('https://' . $host . '/', 'desktop') === ''))) {
         return false;
     }
     $s = (array) module_read('audit', $siteId, 'shots', []);
-    // A Google API key saved since the last try changes everything: do not wait.
-    return (int) ($s['next'] ?? 0) <= time() || (empty($s['key']) && google_api_key() !== '');
+    // A new audit, or a Google API key saved since the last try, changes everything: do not wait.
+    return (int) ($s['next'] ?? 0) <= time() || ($s['run'] ?? '') !== $runId || (empty($s['key']) && google_api_key() !== '');
 }
 
-/** Take the missing pictures of a website with finished audits. pending: another request is taking them right now. */
+/** Take the missing pictures of the newest audit of a website. pending: another request is taking them right now. */
 function audit_site_shots(array $site): array
 {
     $siteId = (string) $site['id'];
@@ -185,21 +186,28 @@ function audit_site_shots(array $site): array
         json_error(404, 'NO_RUN', 'No finished audit yet. Start an audit first.');
     }
     $dir = audit_run_dir($siteId, (string) $run['id']);
-    $have = audit_shots_for($siteId, $dir);
-    if (!audit_shots_due($siteId, audit_site_host($site), $have)) {
-        return ['shots' => $have, 'pending' => false];
+    if (!audit_shots_due($siteId, (string) $run['id'], audit_site_host($site))) {
+        return ['shots' => audit_shots_for($siteId, $dir), 'pending' => false];
     }
     $fp = @fopen(data_dir() . '/.lock-audit-shots-' . preg_replace('/[^a-z0-9_-]/i', '', $siteId), 'c');
     if (!$fp || !flock($fp, LOCK_EX | LOCK_NB)) {
-        return ['shots' => $have, 'pending' => true];
+        return ['shots' => audit_shots_for($siteId, $dir), 'pending' => true];
     }
     ignore_user_abort(true);
     @set_time_limit(180);
     $s = (array) module_read('audit', $siteId, 'shots', []);
     $home = (string) (audit_read_file($dir . '/summary.json', [])['home'] ?? '') ?: 'https://' . audit_site_host($site) . '/';
-    $missing = audit_take_shots(module_dir('audit', $siteId), $home, array_values(array_diff(AUDIT_SHOTS, $have)));
-    $have = audit_shots_for($siteId, $dir);
-    if (!$missing) {
+    if (($s['run'] ?? '') !== $run['id']) {
+        $s = [];
+    }
+    foreach (AUDIT_SHOTS as $d) { // pictures an earlier version took for this audit
+        $old = module_dir('audit', $siteId) . '/shot-' . $d . '.img';
+        if (is_file($old) && filemtime($old) >= (int) strtotime((string) ($run['finishedAt'] ?? 'now')) && !is_file($dir . '/shot-' . $d . '.img')) {
+            @rename($old, $dir . '/shot-' . $d . '.img');
+        }
+    }
+    if (!audit_take_shots($dir, $home)) {
+        audit_shots_clear($siteId);
         $s = [];
     } elseif (google_api_key() === '' && audit_shot_service_rest()) {
         $s = ['fails' => (int) ($s['fails'] ?? 0), 'next' => audit_shot_service_rest()]; // the day's allowance is used up: not this website's fault
@@ -207,8 +215,10 @@ function audit_site_shots(array $site): array
         $fails = (int) ($s['fails'] ?? 0) + 1;
         $s = ['fails' => $fails, 'next' => time() + (int) min(7 * 86400, 21600 * 2 ** ($fails - 1))];
     }
-    module_write('audit', $siteId, 'shots', $s ? $s + ['key' => google_api_key() !== ''] : []);
+    if ($s) {
+        module_write('audit', $siteId, 'shots', $s + ['key' => google_api_key() !== '', 'run' => $run['id']]);
+    }
     flock($fp, LOCK_UN);
     fclose($fp);
-    return ['shots' => $have, 'pending' => false];
+    return ['shots' => audit_shots_for($siteId, $dir), 'pending' => false];
 }

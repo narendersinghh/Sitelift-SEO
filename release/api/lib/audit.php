@@ -735,7 +735,7 @@ function audit_status(array $me, array $site): array
         'run' => $cur && $cur['status'] !== 'done' ? audit_run_public($cur) : null,
         'latest' => $latest, 'runs' => $runs, 'nextDue' => audit_next_due($settings, $runs, $cur, audit_last_start($siteId)),
         'domain' => audit_site_host($site), 'keep' => ['runs' => AUDIT_KEEP_RUNS, 'detail' => AUDIT_KEEP_DETAIL_RUNS], 'listMax' => AUDIT_LIST_MAX,
-        'shotsDue' => $lr !== null && audit_shots_due($siteId, audit_site_host($site), (array) ($latest['shots'] ?? [])),
+        'shotsDue' => $lr !== null && audit_shots_due($siteId, (string) $lr['id'], audit_site_host($site)),
     ];
 }
 
@@ -769,12 +769,11 @@ function audit_reports(array $me): array
             continue;
         }
         $latest = audit_latest_run($runs)['id'] ?? null;
-        $shots = $latest ? audit_shots_for($s['id'], audit_run_dir($s['id'], (string) $latest), $runs) : [];
-        $out[] = $s + ['runs' => $runs, 'latestId' => $latest, 'run' => $cur, 'shots' => $shots, 'shotsDue' => $latest !== null && audit_shots_due($s['id'], audit_site_host($s), $shots)];
+        $out[] = $s + ['runs' => $runs, 'latestId' => $latest, 'run' => $cur];
     }
     $at = fn($s) => (string) ($s['run']['startedAt'] ?? $s['runs'][0]['finishedAt'] ?? '');
     usort($out, fn($a, $b) => (int) !empty($b['run']) <=> (int) !empty($a['run']) ?: strcmp($at($b), $at($a)));
-    return ['sites' => $out, 'canRun' => user_can($me, 'sync'), 'hasApiKey' => google_api_key() !== ''];
+    return ['sites' => $out, 'canRun' => user_can($me, 'sync')];
 }
 
 /** Run folder for a ?run= parameter (default: newest finished run). */
@@ -934,7 +933,7 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
         json_out(audit_lost_retry($site, 38.0));
     }
     if ($r2 === 'shots' && $method === 'POST') {
-        // Pictures for audits made before screenshots existed, or whose own could not be taken. Open to everyone who
+        // Pictures for a newest audit that has none (made before screenshots existed, or it failed). Open to everyone who
         // can see the audit: it changes nothing but the picture, and the server decides when to try again.
         throttle('audit-shots:' . $siteId, 40, 3600);
         json_out(audit_site_shots($site));
