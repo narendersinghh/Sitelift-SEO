@@ -530,15 +530,10 @@ export interface AuditReportSite {
   latestId: string | null;
   /** The running audit, if any. */
   run: AuditRunProgress | null;
-  /** Homepage screenshots there are for the newest audit. */
-  shots: ('mobile' | 'desktop')[];
-  /** Screenshots are missing and may be asked for now. */
-  shotsDue?: boolean;
 }
 export interface AuditReportList {
   sites: AuditReportSite[];
   canRun: boolean;
-  hasApiKey: boolean;
 }
 
 export interface AuditStatus {

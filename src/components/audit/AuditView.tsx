@@ -54,8 +54,8 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
   const external = !!website.external;
 
   const st = a.status;
-  const { found } = useShots(st?.shotsDue ? [website.id] : []);
   const latest = st?.latest ?? null;
+  const fresh = useShots(website.id, latest?.runId || '', !!st?.shotsDue);
   const runs = (st?.runs || []).filter(r => r.status === 'done');
   const selectedRun = run && runs.some(r => r.id === run) ? run : '';
 
@@ -165,7 +165,9 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
     setTab(t);
   };
   const fromHeader = (t: AuditTab) => (openTab(t), toSections());
-  const shot = (d: 'desktop' | 'mobile') => (summary && (summary.shots?.includes(d) || found[website.id]?.includes(d)) ? auditApi.shotUrl(website.id, summary.runId, d) : null);
+  const shot = (d: 'desktop' | 'mobile') => (summary && (summary.shots?.includes(d) || fresh.shots?.includes(d)) ? auditApi.shotUrl(website.id, summary.runId, d, !!fresh.shots) : null);
+  const pics = { desktop: shot('desktop'), mobile: shot('mobile') };
+  const hasPic = !!(pics.desktop || pics.mobile);
   const ofViewed = summary && summary.runId === viewed ? summary : null;
   const delta = ofViewed && ofViewed.prevScore != null ? ofViewed.score - ofViewed.prevScore : 0;
 
@@ -269,7 +271,21 @@ export const AuditView: React.FC<{ website: Website; start?: { run?: string; tab
                 </div>
               </div>
             </div>
-            <Devices desktop={shot('desktop')} mobile={shot('mobile')} className="hidden lg:block w-72 xl:w-[340px]" />
+            <figure className={`${hasPic || fresh.taking ? '' : 'hidden lg:block'} w-full max-w-[17rem] sm:max-w-xs mx-auto lg:mx-0 lg:w-72 xl:w-[340px] xl:max-w-none`}>
+              <Devices {...pics} />
+              {hasPic && !fresh.taking && <figcaption className="sr-only">Screenshots of the homepage on a computer and a phone</figcaption>}
+              {summary && (fresh.taking || !hasPic) && (
+                <figcaption className="mt-2 text-xs text-white text-center flex items-center justify-center gap-1.5">
+                  {fresh.taking ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Taking the screenshots
+                    </>
+                  ) : (
+                    'No screenshot of this website yet'
+                  )}
+                </figcaption>
+              )}
+            </figure>
           </div>
         </div>
         {ofViewed && (

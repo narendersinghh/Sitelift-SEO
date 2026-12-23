@@ -13,7 +13,6 @@ import { AuditView } from './AuditView';
 import type { AuditTab } from './AuditView';
 import { NewAuditDialog } from './NewAuditDialog';
 import { AuditAgainDialog } from './ScopeFields';
-import { useShots } from './useShots';
 import { CapsuleTabs } from '../ui/CapsuleTabs';
 import { useAudit } from './useAudit';
 import { runName, scopeName } from './RunsTab';
@@ -150,7 +149,6 @@ export const AuditHome: React.FC<{ projects: Website[]; project?: Website; onSel
 const ReportsHome: React.FC<{ projects: Website[]; onOpen: (o: Open) => void; onStarted: (w: Website) => void }> = ({ projects, onOpen, onStarted }) => {
   const [sites, setSites] = useState<AuditReportSite[] | null>(null);
   const [canRun, setCanRun] = useState(false);
-  const [hasApiKey, setHasApiKey] = useState(true);
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
   const [q, setQ] = useState('');
@@ -158,14 +156,12 @@ const ReportsHome: React.FC<{ projects: Website[]; onOpen: (o: Open) => void; on
   const [rename, setRename] = useState<{ site: AuditReportSite; run: AuditRunListItem } | null>(null);
   const [remove, setRemove] = useState<{ site: AuditReportSite; ids: string[] } | null>(null);
   const [again, setAgain] = useState<AuditReportSite | null>(null);
-  const { found, taking } = useShots(useMemo(() => (sites || []).filter(s => s.shotsDue).map(s => s.id), [sites]));
 
   const load = useCallback(async () => {
     try {
       const r = await auditApi.reports();
       setSites(r.sites);
       setCanRun(r.canRun);
-      setHasApiKey(r.hasApiKey);
       setError('');
     } catch (e) {
       setError(errorMessage(e, 'Could not load the audit reports.'));
@@ -177,8 +173,6 @@ const ReportsHome: React.FC<{ projects: Website[]; onOpen: (o: Open) => void; on
 
   const done = useMemo(() => (sites || []).filter(s => s.runs.length), [sites]);
   const running = (sites || []).filter(s => s.run);
-  const shotsOf = (s: AuditReportSite) => [...s.shots, ...(found[s.id] || [])];
-  const noPicture = done.filter(s => !taking[s.id] && (!shotsOf(s).includes('desktop') || !shotsOf(s).includes('mobile'))).length;
   const needle = q.trim().toLowerCase();
   const shown = done.filter(s => !needle || `${s.name} ${s.domain} ${s.runs.map(r => r.label || '').join(' ')}`.toLowerCase().includes(needle));
   const reports = done.reduce((a, s) => a + s.runs.length, 0);
@@ -231,7 +225,7 @@ const ReportsHome: React.FC<{ projects: Website[]; onOpen: (o: Open) => void; on
       {!sites && !error && (
         <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3" role="status" aria-label="Loading the audit reports">
           {[0, 1, 2].map(i => (
-            <div key={i} className={`${card} h-80 animate-pulse !bg-slate-100`} />
+            <div key={i} className={`${card} h-64 animate-pulse !bg-slate-100`} />
           ))}
         </div>
       )}
@@ -270,8 +264,6 @@ const ReportsHome: React.FC<{ projects: Website[]; onOpen: (o: Open) => void; on
             <SiteCard
               key={s.id}
               site={s}
-              shots={shotsOf(s)}
-              taking={!!taking[s.id]}
               canRun={canRun}
               onOpen={o => onOpen({ id: s.id, ...o })}
               onDownload={run => setReport({ site: s, run })}
@@ -294,11 +286,6 @@ const ReportsHome: React.FC<{ projects: Website[]; onOpen: (o: Open) => void; on
             </button>
           )}
         </div>
-      )}
-      {canRun && !hasApiKey && noPicture > 0 && !Object.values(taking).some(Boolean) && (
-        <p className="text-[12px] text-slate-500 leading-relaxed max-w-3xl">
-          {plural(noPicture, 'website')} still {noPicture === 1 ? 'shows' : 'show'} a drawn picture, because without a Google API key only a few screenshots can be taken per day. More are taken each day this page is opened. With a free key (Settings, Google & Search APIs) they are all taken right away.
-        </p>
       )}
       {needle && !shown.length && <p className="text-sm text-slate-500">No report matches "{q}".</p>}
 
@@ -330,38 +317,24 @@ const Spark: React.FC<{ values: number[] }> = ({ values }) => {
 
 const SiteCard: React.FC<{
   site: AuditReportSite;
-  shots: string[];
-  /** The screenshots are being taken now. */
-  taking: boolean;
   canRun: boolean;
   onOpen: (o: { run?: string; tab?: AuditTab }) => void;
   onDownload: (run: string) => void;
   onRename: (r: AuditRunListItem) => void;
   onRemove: (ids: string[]) => void;
   onAgain: () => void;
-}> = ({ site: s, shots, taking, canRun, onOpen, onDownload, onRename, onRemove, onAgain }) => {
+}> = ({ site: s, canRun, onOpen, onDownload, onRename, onRemove, onAgain }) => {
   const r = s.runs.find(x => x.id === s.latestId) || s.runs[0];
-  const pic = (d: 'desktop' | 'mobile') => (shots.includes(d) ? auditApi.shotUrl(s.id, r.id, d) : null);
   const same = s.runs.filter(x => (x.mode || 'site') === (r.mode || 'site') && (x.listKey || '') === (r.listKey || '') && typeof x.score === 'number');
   const prev = same[same.indexOf(r) + 1];
   const d = prev && r.score != null ? r.score - (prev.score as number) : 0;
   const n = s.runs.length;
   const title = s.name || s.domain;
   return (
-    <article className={`${card} overflow-hidden flex flex-col transition-shadow hover:shadow-md`} aria-label={`Audit of ${s.domain}`}>
-      <button type="button" onClick={() => onOpen({})} className="relative block h-48 w-full bg-[#101ec5]/[0.07] overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#101ec5]" aria-label={`Open the audit of ${s.domain}`} tabIndex={-1}>
-        <Devices desktop={pic('desktop')} mobile={pic('mobile')} className="w-[17rem] max-w-[92%] mx-auto pt-4" />
-        {taking && (
-          <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-sm">
-            <Loader2 className="w-3 h-3 animate-spin" /> Taking the screenshots
-          </span>
-        )}
-      </button>
-      <div className="relative px-4 sm:px-5 pb-4 flex-1 flex flex-col">
-        <div className="absolute -top-3 right-4 rounded-full bg-white p-1.5 shadow-sm">
-          <ScoreRing score={r.score ?? null} size={68} compact />
-        </div>
-        <div className="pt-4 pr-24 min-w-0">
+    <article className={`${card} p-4 sm:p-5 flex flex-col transition-shadow hover:shadow-md`} aria-label={`Audit of ${s.domain}`}>
+      <div className="flex items-center gap-4">
+        <ScoreRing score={r.score ?? null} size={68} compact />
+        <div className="min-w-0 flex-1">
           <h2 className="font-heading text-base font-bold text-slate-900 truncate" title={title}>
             <button type="button" className="hover:text-[#101ec5] max-w-full truncate" onClick={() => onOpen({})}>
               {title}
@@ -369,58 +342,58 @@ const SiteCard: React.FC<{
           </h2>
           <p className="text-[12px] text-slate-500 truncate">{title === s.domain ? (s.external ? 'Other website' : 'Project') : s.domain}</p>
         </div>
-        <div className="mt-3 flex items-center justify-between gap-3 min-h-7">
-          <div className="text-[12px] text-slate-600 min-w-0">
-            <span className="block truncate" title={fmtDate(r.finishedAt || r.startedAt)}>
-              {r.label ? <b className="text-slate-800">{r.label}</b> : fmtDate(r.finishedAt || r.startedAt, false)}
-              {scopeName(r) && `, ${scopeName(r)}`}
-            </span>
-            <span className="text-slate-500">
-              {plural(r.pages, 'page')}, {ago(r.finishedAt || r.startedAt)}
-            </span>
+      </div>
+      <div className="mt-4 flex items-center justify-between gap-3 min-h-7">
+        <div className="text-[12px] text-slate-600 min-w-0">
+          <span className="block truncate" title={fmtDate(r.finishedAt || r.startedAt)}>
+            {r.label ? <b className="text-slate-800">{r.label}</b> : fmtDate(r.finishedAt || r.startedAt, false)}
+            {scopeName(r) && `, ${scopeName(r)}`}
+          </span>
+          <span className="text-slate-500">
+            {plural(r.pages, 'page')}, {ago(r.finishedAt || r.startedAt)}
+          </span>
+        </div>
+        {same.length > 1 && (
+          <div className="flex items-center gap-2 shrink-0">
+            <Spark values={same.slice(0, 8).map(x => x.score as number).reverse()} />
+            {d !== 0 && <Badge className={d > 0 ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-800 border-rose-200'}>{(d > 0 ? '+' : '') + d}</Badge>}
           </div>
-          {same.length > 1 && (
-            <div className="flex items-center gap-2 shrink-0">
-              <Spark values={same.slice(0, 8).map(x => x.score as number).reverse()} />
-              {d !== 0 && <Badge className={d > 0 ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-800 border-rose-200'}>{(d > 0 ? '+' : '') + d}</Badge>}
-            </div>
-          )}
-        </div>
-        <dl className="mt-3 grid grid-cols-3 rounded-xl bg-slate-50 divide-x divide-slate-200/80">
-          {([['error', 'Errors', r.errors], ['warning', 'Warnings', r.warnings], ['notice', 'Notices', r.notices]] as const).map(([k, l, v]) => (
-            <div key={k} className="px-3 py-2">
-              <dt className="flex items-center gap-1.5 text-[12px] text-slate-500">
-                <span className={`w-2 h-2 rounded-full ${sevDot(k)}`} /> {l}
-              </dt>
-              <dd className="font-heading text-lg font-bold text-slate-900 leading-tight">{fmtN(v)}</dd>
-            </div>
-          ))}
-        </dl>
-        <div className="mt-4 flex items-center gap-2">
-          <button type="button" className={btnPrimary + ' flex-1'} onClick={() => onOpen({})}>
-            View report <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-          <button type="button" className={btnGhost} onClick={() => onDownload(r.id)}>
-            <FileDown className="w-3.5 h-3.5" /> Download
-          </button>
-          <DropdownMenu
-            label={`More for ${s.domain}`}
-            iconOnly
-            triggerClassName={btnGhost + ' !px-2.5'}
-            trigger={<MoreHorizontal className="w-4 h-4" />}
-            entries={[
-              { key: 'all', label: n > 1 ? `All ${n} audits` : 'Audit history', hint: 'Open, compare or delete older audits', icon: History, onSelect: () => onOpen({ tab: 'runs' }) },
-              ...(canRun
-                ? [
-                    { key: 'again', label: 'Audit again', hint: 'Whole website, sitemap or a list of URLs', icon: RefreshCw, onSelect: onAgain },
-                    { key: 'name', label: 'Rename report', icon: Pencil, onSelect: () => onRename(r) },
-                    { key: 'del', label: n > 1 ? 'Delete newest report' : 'Delete report', icon: Trash2, danger: true, onSelect: () => onRemove([r.id]) },
-                    ...(n > 1 ? [{ key: 'delall', label: `Delete all ${n} reports`, icon: Trash2, danger: true, onSelect: () => onRemove(s.runs.map(x => x.id)) }] : [])
-                  ]
-                : [])
-            ]}
-          />
-        </div>
+        )}
+      </div>
+      <dl className="mt-3 grid grid-cols-3 rounded-xl bg-slate-50 divide-x divide-slate-200/80">
+        {([['error', 'Errors', r.errors], ['warning', 'Warnings', r.warnings], ['notice', 'Notices', r.notices]] as const).map(([k, l, v]) => (
+          <div key={k} className="px-3 py-2">
+            <dt className="flex items-center gap-1.5 text-[12px] text-slate-500">
+              <span className={`w-2 h-2 rounded-full ${sevDot(k)}`} /> {l}
+            </dt>
+            <dd className="font-heading text-lg font-bold text-slate-900 leading-tight">{fmtN(v)}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="mt-auto pt-4 flex items-center gap-2">
+        <button type="button" className={btnPrimary + ' flex-1'} onClick={() => onOpen({})}>
+          View report <ArrowRight className="w-3.5 h-3.5" />
+        </button>
+        <button type="button" className={btnGhost} onClick={() => onDownload(r.id)}>
+          <FileDown className="w-3.5 h-3.5" /> Download
+        </button>
+        <DropdownMenu
+          label={`More for ${s.domain}`}
+          iconOnly
+          triggerClassName={btnGhost + ' !px-2.5'}
+          trigger={<MoreHorizontal className="w-4 h-4" />}
+          entries={[
+            { key: 'all', label: n > 1 ? `All ${n} audits` : 'Audit history', hint: 'Open, compare or delete older audits', icon: History, onSelect: () => onOpen({ tab: 'runs' }) },
+            ...(canRun
+              ? [
+                  { key: 'again', label: 'Audit again', hint: 'Whole website, sitemap or a list of URLs', icon: RefreshCw, onSelect: onAgain },
+                  { key: 'name', label: 'Rename report', icon: Pencil, onSelect: () => onRename(r) },
+                  { key: 'del', label: n > 1 ? 'Delete newest report' : 'Delete report', icon: Trash2, danger: true, onSelect: () => onRemove([r.id]) },
+                  ...(n > 1 ? [{ key: 'delall', label: `Delete all ${n} reports`, icon: Trash2, danger: true, onSelect: () => onRemove(s.runs.map(x => x.id)) }] : [])
+                ]
+              : [])
+          ]}
+        />
       </div>
     </article>
   );

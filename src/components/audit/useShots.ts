@@ -4,7 +4,7 @@ import { auditApi } from '../../services/auditApi';
 export type Shot = 'desktop' | 'mobile';
 const busy = new Map<string, Promise<Shot[]>>();
 
-/** Ask the server for the missing screenshots of one website, and again while they are being made (about 2 minutes at most). */
+/** Ask the server for the missing screenshots, and again while they are being made (about 2 minutes at most). */
 const take = (id: string): Promise<Shot[]> => {
   const had = busy.get(id);
   if (had) return had;
@@ -26,16 +26,10 @@ const take = (id: string): Promise<Shot[]> => {
   return job;
 };
 
-/**
- * Takes missing website pictures in the background, two websites at a time. Returns the pictures found so far by
- * website id, and the ids still being worked on.
- */
-export const useShots = (due: string[]): { found: Record<string, Shot[]>; taking: Record<string, boolean> } => {
-  const [found, setFound] = useState<Record<string, Shot[]>>({});
-  const [taking, setTaking] = useState<Record<string, boolean>>({});
-  const asked = useRef(new Set<string>());
-  const queue = useRef<string[]>([]);
-  const workers = useRef(0);
+/** Takes the screenshots the newest audit of a website misses, once per audit. `shots`: what there is afterwards. */
+export const useShots = (id: string, runId: string, due: boolean): { shots: Shot[] | null; taking: boolean } => {
+  const [got, setGot] = useState<{ run: string; shots: Shot[] | null }>({ run: '', shots: null });
+  const asked = useRef('');
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -43,27 +37,11 @@ export const useShots = (due: string[]): { found: Record<string, Shot[]>; taking
       alive.current = false;
     };
   }, []);
-  const key = due.join(',');
   useEffect(() => {
-    const fresh = key.split(',').filter(id => id && !asked.current.has(id));
-    if (!fresh.length) return;
-    fresh.forEach(id => asked.current.add(id));
-    queue.current.push(...fresh);
-    setTaking(t => ({ ...t, ...Object.fromEntries(fresh.map(id => [id, true])) }));
-    const work = async () => {
-      for (let id = queue.current.shift(); id && alive.current; id = queue.current.shift()) {
-        const at = id;
-        const shots = await take(at);
-        if (!alive.current) break;
-        setFound(f => ({ ...f, [at]: shots }));
-        setTaking(t => ({ ...t, [at]: false }));
-      }
-      workers.current--;
-    };
-    while (workers.current < 2 && workers.current < queue.current.length + workers.current) {
-      workers.current++;
-      work();
-    }
-  }, [key]);
-  return { found, taking };
+    if (!due || !runId || asked.current === runId) return;
+    asked.current = runId;
+    setGot({ run: runId, shots: null });
+    take(id).then(shots => alive.current && asked.current === runId && setGot({ run: runId, shots }));
+  }, [id, runId, due]);
+  return { shots: got.run === runId ? got.shots : null, taking: !!runId && got.run === runId && !got.shots };
 };

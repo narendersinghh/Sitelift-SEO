@@ -238,13 +238,14 @@ What the component does:
   address or a project. Running audits are shown above the cards and are driven from there. "This domain"
   (`?scope=project`) is the audit of the project chosen in the header. `?scope=any&target=ext-...` opens another website;
   Back returns to the list. The settings of an audit open in a pop-up (`SettingsDialog.tsx`).
-- Homepage screenshots (computer and phone, `audit_shots.php`) are taken by every audit: by PageSpeed Insights when a
-  Google API key is saved, else (or when that fails) by the free public API of Microlink
-  (`api.microlink.io`), which receives only the public homepage address, needs no key and allows a few pictures a day
-  (after HTTP 429 it is left alone until the allowance is back). They are stored in the run folder and served by
-  `GET /api/audit/<id>/shot/<desktop|mobile>?run=`. An audit without its own pictures uses the website's; when there
-  are none, the browser asks for them with `POST /api/audit/<id>/shots` (one website-wide pair, retried after 6 hours
-  and then less often when it fails). The drawn picture is only shown until then.
+- Homepage screenshots (computer and phone, `audit_shots.php`) are shown on the page of a single audit and in its visual
+  report, not in the list of reports. Every audit takes them once: by PageSpeed Insights when a Google API key is
+  saved, else (or when that fails) by the free public API of Microlink (`api.microlink.io`), which receives only the
+  public homepage address, needs no key and allows a few pictures a day (after HTTP 429 it is left alone until the
+  allowance is back). They are stored in the run folder, served by `GET /api/audit/<id>/shot/<desktop|mobile>?run=` and
+  not taken again until the next audit. When the newest audit has none, opening it asks for them with
+  `POST /api/audit/<id>/shots` (retried after 6 hours and then less often when it fails); until then the picture of the
+  newest audit that has one is shown, or a drawn one.
 - "Download report" offers a visual report (HTML or PDF, with the agency's branding or without any company or tool
   name) and the data as one Excel workbook: an overview, the list of all issues with links, one tab per group of
   similar issues, then the complete tables. A single group gets one tab per issue. For other tools there is a ZIP with

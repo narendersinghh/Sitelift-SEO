@@ -29,10 +29,10 @@ const qs = (params: Record<string, string | number | undefined | null>) => {
 export const auditApi = {
   /** Every website the user can see that has a finished or running audit, newest first. */
   reports: () => api<AuditReportList>('audit/reports'),
-  /** Take the homepage screenshots an audited website still misses. pending: some are being made, ask again. */
+  /** Take the homepage screenshots the newest audit still misses. pending: some are being made, ask again. */
   takeShots: (siteId: string) => api<{ shots: ('desktop' | 'mobile')[]; pending: boolean }>(`${base(siteId)}/shots`, { method: 'POST', body: {}, noReport: true }),
-  /** Address of the homepage screenshot of an audit (its own, or the website's when it has none). */
-  shotUrl: (siteId: string, run: string, device: 'desktop' | 'mobile') => `${API_BASE}${base(siteId)}/shot/${device}${qs({ run })}`,
+  /** Address of the homepage screenshot of an audit (its own, or the newest there is). fresh: just taken, skip the copy in the page. */
+  shotUrl: (siteId: string, run: string, device: 'desktop' | 'mobile', fresh = false) => `${API_BASE}${base(siteId)}/shot/${device}${qs({ run, v: fresh ? 1 : undefined })}`,
   status: (siteId: string) => api<AuditStatus>(`${base(siteId)}/status`),
   /** Start an audit of the whole website, of its sitemap or of a list of URLs. */
   start: (siteId: string, o: AuditStartOptions = {}) =>

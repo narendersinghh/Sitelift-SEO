@@ -131,11 +131,14 @@ export const DropdownMenu: React.FC<{
   const id = useId();
 
   const [shift, setShift] = useState(0);
+  const [up, setUp] = useState(false);
 
-  // Keep the menu inside the viewport on narrow screens.
+  // Keep the menu inside the viewport on narrow screens, and open it upwards when there is no room below.
   useLayoutEffect(() => {
-    if (!open || !menuRef.current) return setShift(0);
+    if (!open || !menuRef.current) return setShift(0), setUp(false);
     const r = menuRef.current.getBoundingClientRect();
+    const btn = btnRef.current?.getBoundingClientRect();
+    setUp(!!btn && btn.bottom + r.height + 14 > window.innerHeight && btn.top - r.height > 80);
     const left = r.left - shift;
     const right = r.right - shift;
     setShift(left < 8 ? 8 - left : right > window.innerWidth - 8 ? window.innerWidth - 8 - right : 0);
@@ -232,7 +235,7 @@ export const DropdownMenu: React.FC<{
           aria-label={label}
           onKeyDown={onMenuKey}
           style={shift ? { transform: `translateX(${shift}px)` } : undefined}
-          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} top-full mt-1.5 z-40 max-w-[calc(100vw-2rem)] bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 ${menuClassName}`}
+          className={`absolute ${align === 'right' ? 'right-0' : 'left-0'} ${up ? 'bottom-full mb-1.5' : 'top-full mt-1.5'} z-40 max-w-[calc(100vw-2rem)] bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 ${menuClassName}`}
         >
           {entries.map(en =>
             'heading' in en ? (
