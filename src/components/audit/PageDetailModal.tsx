@@ -6,6 +6,8 @@ import { errorMessage } from '../../services/api';
 import type { AuditPageDetail, AuditPsiResult, AuditSeverity } from '../../types/audit';
 import { Badge, ExtLink, HttpBadge, LimitBar, NA, Note, RatingBadge, SevBadge, WhyFix, fmtBytes, fmtCls, fmtDate, fmtMs, fmtN, psiTone, sevDot } from './ui';
 
+import { LINK_POS, LinkStateBadge } from './LinksTab';
+
 const SEV_ORDER: Record<AuditSeverity, number> = { error: 0, warning: 1, notice: 2 };
 
 const Row: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
@@ -25,7 +27,7 @@ const Block: React.FC<{ title: string; children: React.ReactNode; right?: React.
   </section>
 );
 
-export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: number; onClose: () => void; onOpenPage: (id: number) => void }> = ({ siteId, run, pageId, onClose }) => {
+export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: number; onClose: () => void; onOpenPage: (id: number) => void }> = ({ siteId, run, pageId, onClose, onOpenPage }) => {
   const [d, setD] = useState<AuditPageDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -86,6 +88,8 @@ export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: n
           <>
             {d.detailRemoved && <Note>Detailed crawl data is kept for the last 3 audits only. The issues below are still complete.</Note>}
 
+            {h?.js && <Note tone="warn">This page is built with JavaScript{h.js.fw ? ` (${h.js.fw})` : ''}: its text is not in the HTML, so words, headings and links below are incomplete.</Note>}
+
             <Block title="Issues on this page" right={<span className="text-[12px] text-slate-500">{issues.length}</span>}>
               {issues.length === 0 ? (
                 <Note tone="ok">No issues on this page.</Note>
@@ -145,6 +149,7 @@ export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: n
                   {rec?.lc && rec.lc.length > 0 && <Row label="Link canonical">{rec.lc.join(' | ')}</Row>}
                   <Row label="Click depth">{p.depth ?? NA}</Row>
                   <Row label="Inlinks">{fmtN(p.inlinks)}</Row>
+                  {p.ls != null && <Row label="Link score">{p.ls} of 100</Row>}
                   {(p.clicks !== null || p.impr !== null) && (
                     <Row label="Search (30 d)">
                       {fmtN(p.clicks)} clicks, {fmtN(p.impr)} impressions
@@ -169,6 +174,8 @@ export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: n
                     <Row label="Words">
                       {fmtN(h.words)} in main content ({fmtN(h.wordsAll)} with menus and footer)
                     </Row>
+                    {h.author && <Row label="Author">{h.author}</Row>}
+                    {h.date && <Row label="Date">{/^\d{4}-\d\d-\d\d/.test(h.date) ? fmtDate(h.date) : h.date}</Row>}
                     <Row label="Canonical">
                       {h.canon.length === 0 ? (
                         <span className="text-slate-500">none</span>
@@ -186,6 +193,8 @@ export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: n
                     <Row label="lang">{h.lang || <span className="text-amber-700">missing</span>}</Row>
                     <Row label="Viewport">{h.viewport || <span className="text-amber-700">missing</span>}</Row>
                     {h.metaRefresh && <Row label="Meta refresh">{h.metaRefresh}</Row>}
+                    {h.og !== undefined && <Row label="Share tags">{Object.keys(h.og).length ? Object.entries(h.og).map(([k, v]) => <div key={k} className="break-all"><span className="text-slate-500">{k}:</span> {v}</div>) : <span className="text-amber-700">none</span>}</Row>}
+                    {!!h.trk?.length && <Row label="Tracking tags">{h.trk.join(', ')}</Row>}
                     <Row label="Images">
                       {fmtN(h.imgs)} images, {fmtN(h.imgNoAlt)} without alt, {fmtN(h.imgNoDim)} without width and height
                     </Row>
@@ -209,6 +218,33 @@ export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: n
                 )
               )}
             </div>
+
+            {(!!h?.phrases?.length || !!h?.xt?.some(v => v.length)) && (
+              <div className="grid md:grid-cols-2 gap-6">
+                {!!h?.phrases?.length && (
+                  <Block title="Most used phrases">
+                    <div className="flex flex-wrap gap-1.5">
+                      {h.phrases.slice(0, 20).map(([t, c]) => (
+                        <Badge key={t} className="bg-slate-50 text-slate-700 border-slate-200">
+                          {t} <span className="text-slate-400">{c}</span>
+                        </Badge>
+                      ))}
+                    </div>
+                  </Block>
+                )}
+                {!!h?.xt?.some(v => v.length) && (
+                  <Block title="Extracted data">
+                    <dl className="grid grid-cols-[7.5rem_1fr] gap-x-3 gap-y-1.5">
+                      {h.xt.map((v, i) => (
+                        <Row key={i} label={d.extractNames?.[i] || `Rule ${i + 1}`}>
+                          {v.length ? v.join(' | ') : <span className="text-slate-400">none</span>}
+                        </Row>
+                      ))}
+                    </dl>
+                  </Block>
+                )}
+              </div>
+            )}
 
             {h && ((h.hreflang && h.hreflang.length > 0) || (rec?.lh && rec.lh.length > 0)) && (
               <Block title="hreflang">
@@ -298,7 +334,23 @@ export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: n
               </Block>
             )}
 
-            {(d.inlinks.length > 0 || d.outlinks.length > 0) && (
+            {d.links ? (
+              <>
+                <div className="grid md:grid-cols-2 gap-6">
+                  <Block title="Linked from" right={<span className="text-[12px] text-slate-500">{d.links.in.length < d.links.inTotal ? `${fmtN(d.links.in.length)} of ${fmtN(d.links.inTotal)}` : d.links.inTotal}</span>}>
+                    <RichLinks links={d.links.in} onOpenPage={onOpenPage} />
+                  </Block>
+                  <Block title="Links to (internal)" right={<span className="text-[12px] text-slate-500">{d.links.out.length}</span>}>
+                    <RichLinks links={d.links.out} onOpenPage={onOpenPage} />
+                  </Block>
+                </div>
+                {d.links.ext.length > 0 && (
+                  <Block title="Links to other websites" right={<span className="text-[12px] text-slate-500">{d.links.ext.length}</span>}>
+                    <RichLinks links={d.links.ext} onOpenPage={onOpenPage} />
+                  </Block>
+                )}
+              </>
+            ) : (d.inlinks.length > 0 || d.outlinks.length > 0) && (
               <div className="grid md:grid-cols-2 gap-6">
                 <Block title="Linked from" right={<span className="text-[12px] text-slate-500">{d.inlinks.length >= 50 ? 'first 50' : d.inlinks.length}</span>}>
                   <LinkList urls={d.inlinks} />
@@ -314,6 +366,37 @@ export const PageDetailModal: React.FC<{ siteId: string; run?: string; pageId: n
     </Modal>
   );
 };
+
+/** Links with their text and position; internal pages open in this window, external ones show whether they work. */
+const RichLinks: React.FC<{ links: (NonNullable<AuditPageDetail['links']>['in'][number] | NonNullable<AuditPageDetail['links']>['ext'][number])[]; onOpenPage: (id: number) => void }> = ({ links, onOpenPage }) =>
+  links.length === 0 ? (
+    <p className="text-xs text-slate-500">None found.</p>
+  ) : (
+    <ul className="max-h-64 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
+      {links.map((l, i) => {
+        const [url, text, pos, nofollow, id] = l;
+        return (
+          <li key={i} className="px-2.5 py-1.5 text-[12px]">
+            {id ? (
+              <button type="button" className="font-mono break-all text-left text-[#101ec5] hover:underline" onClick={() => onOpenPage(id)}>
+                {url}
+              </button>
+            ) : (
+              <span className="font-mono break-all">
+                <ExtLink href={url} />
+              </span>
+            )}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-slate-500 mt-0.5">
+              <span className="break-words min-w-0">{text ? `"${text}"` : 'no link text'}</span>
+              <span className="whitespace-nowrap">{LINK_POS[pos]}</span>
+              {nofollow && <span>nofollow</span>}
+              {l.length > 5 && <LinkStateBadge state={(l as NonNullable<AuditPageDetail['links']>['ext'][number])[6]} status={(l as NonNullable<AuditPageDetail['links']>['ext'][number])[5]} />}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
 
 const LinkList: React.FC<{ urls: string[] }> = ({ urls }) =>
   urls.length === 0 ? (

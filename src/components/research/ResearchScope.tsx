@@ -6,12 +6,12 @@ import { targetsApi, targetAsWebsite } from '../../services/targetsApi';
 import { errorMessage } from '../../services/api';
 import { getResearchScope, setResearchScope } from '../../utils/router';
 import { CapsuleTabs } from '../ui/CapsuleTabs';
-import { Badge, Note, ago, btnGhost, btnPrimary, card, inputCls } from '../audit/ui';
+import { Badge, Note, ago, btnGhost, btnPrimary, card, inputCls, plural, scoreTone } from '../audit/ui';
 
 export type ResearchModuleId = 'audit' | 'competitors' | 'market';
 
 const MODULE_TEXT: Record<ResearchModuleId, { action: string; intro: string }> = {
-  audit: { action: 'Audit', intro: 'Crawl any public website, check technical SEO, speed and domain health, and download a branded report. Useful for prospects and pitches.' },
+  audit: { action: 'Audit', intro: 'Crawl any public website, check technical SEO, speed and domain health, keep every audit to compare progress, and download reports. Useful for prospects and pitches.' },
   competitors: { action: 'Analyse', intro: 'Research the competitors of any public website, for example a prospect before the first meeting.' },
   market: { action: 'Analyse', intro: 'Look at demand and topic opportunities for any website, without making it a project.' }
 };
@@ -141,7 +141,7 @@ export const ResearchScope: React.FC<{
                 {target.url} · {target.country} · {target.language}
               </div>
             </div>
-            <button type="button" className={btnGhost} onClick={() => setTargetId(undefined)}>
+            <button type="button" className={btnGhost} onClick={() => (setTargetId(undefined), load())}>
               <ArrowLeftRight className="w-3.5 h-3.5" /> Change website
             </button>
           </div>
@@ -337,7 +337,7 @@ const TargetPicker: React.FC<{
 
       <section className={`${card} p-4 sm:p-5 space-y-3 lg:col-span-2 min-w-0`} aria-label="Research websites">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="font-heading text-sm font-bold text-slate-900">Recent websites</h2>
+          <h2 className="font-heading text-sm font-bold text-slate-900">{module === 'audit' ? 'Audited websites' : 'Recent websites'}</h2>
           {targets && (
             <Badge className="bg-slate-50 text-slate-600 border-slate-200" title={`You can keep up to ${maxPerUser} research websites`}>
               {list.length}
@@ -374,10 +374,15 @@ const TargetPicker: React.FC<{
                   {t.name !== t.domain && <span className="text-[12px] text-slate-500 break-all">{t.domain}</span>}
                 </span>
                 <span className="block text-[12px] text-slate-500">
-                  Used {ago(t.lastUsedAt)}
+                  {module !== 'audit' ? `Used ${ago(t.lastUsedAt)}` : t.audit?.running ? 'Audit running' : t.audit ? `${plural(t.audit.count, 'audit')}, last ${ago(t.audit.at)}` : 'Not audited yet'}
                   {t.createdByName && !t.canEdit ? ` · added by ${t.createdByName}` : t.createdByName && mine !== list.length ? ` · ${t.createdByName}` : ''}
                 </span>
               </button>
+              {module === 'audit' && t.audit?.score != null && (
+                <span className={`font-heading text-lg font-bold tabular-nums shrink-0 ${scoreTone(t.audit.score)}`} title="Health score of the newest audit">
+                  {t.audit.score}
+                </span>
+              )}
               {t.canEdit && (
                 <button
                   type="button"

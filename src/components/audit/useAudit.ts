@@ -25,10 +25,13 @@ export interface UseAudit {
   /** Bumps whenever a run finishes, so tabs reload their data. */
   dataVersion: number;
   reload: () => Promise<void>;
-  start: () => Promise<void>;
+  /** Resolves to an error message, or null when the audit started. */
+  start: (o?: { label?: string; list?: string }) => Promise<string | null>;
   stop: () => Promise<void>;
   cancel: () => Promise<void>;
   resume: () => void;
+  /** Make the tabs reload their data (after hiding issues). */
+  refreshData: () => void;
   setStatus: (s: AuditStatus) => void;
 }
 
@@ -53,9 +56,9 @@ export function useAudit(siteId: string): UseAudit {
 
   const setStatus = useCallback((s: AuditStatus) => {
     setStatusRaw(prev => {
-      const prevLatest = prev?.latest?.runId ?? null;
-      const nextLatest = s.latest?.runId ?? null;
-      if (prev && prevLatest !== nextLatest) setDataVersion(v => v + 1);
+      // A new finished audit, or one that was deleted (list audits do not become "latest").
+      const key = (x: AuditStatus | null) => (x?.latest?.runId ?? '') + '|' + (x?.runs?.[0]?.id ?? '');
+      if (prev && key(prev) !== key(s)) setDataVersion(v => v + 1);
       return s;
     });
     setBusy(!!s.busy);
@@ -163,16 +166,19 @@ export function useAudit(siteId: string): UseAudit {
     };
   }, [runId, canRun, siteId, stalled, loopKey, setStatus]);
 
-  const act = async (kind: 'start' | 'stop' | 'cancel') => {
+  const act = async (kind: 'start' | 'stop' | 'cancel', o?: { label?: string; list?: string }): Promise<string | null> => {
     setActing(kind);
     setActionError(null);
     try {
-      const s = await auditApi[kind](siteId);
+      const s = kind === 'start' ? await auditApi.start(siteId, o) : await auditApi[kind](siteId);
       setStatus(s);
       if (kind === 'start') setStalled(null);
+      return null;
     } catch (e) {
-      setActionError(errorMessage(e, 'The request failed.'));
+      const msg = errorMessage(e, 'The request failed.');
+      if (!o?.list) setActionError(msg); // the list dialog shows its own error
       reload();
+      return msg;
     } finally {
       setActing('');
     }
@@ -189,9 +195,10 @@ export function useAudit(siteId: string): UseAudit {
     stalled,
     dataVersion,
     reload,
-    start: () => act('start'),
-    stop: () => act('stop'),
-    cancel: () => act('cancel'),
+    start: o => act('start', o),
+    stop: () => act('stop').then(() => undefined),
+    cancel: () => act('cancel').then(() => undefined),
+    refreshData: () => setDataVersion(v => v + 1),
     resume: () => {
       setStalled(null);
       setLoopKey(k => k + 1);

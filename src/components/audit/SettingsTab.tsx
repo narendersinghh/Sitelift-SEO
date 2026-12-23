@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CalendarClock, Check, Loader2, Settings2 } from 'lucide-react';
 import { auditApi } from '../../services/auditApi';
 import { errorMessage } from '../../services/api';
+import { ExtractRules, HiddenRules } from './RuleSettings';
 import type { AuditSettings, AuditStatus } from '../../types/audit';
 import { Note, Section, btnPrimary, fmtDate, inputCls, selectCls } from './ui';
 
@@ -18,7 +19,7 @@ const Field: React.FC<{ label: string; hint?: React.ReactNode; htmlFor: string; 
 type Form = Omit<AuditSettings, 'include' | 'exclude'> & { include: string; exclude: string };
 const toForm = (s: AuditSettings): Form => ({ ...s, include: s.include.join('\n'), exclude: s.exclude.join('\n') });
 
-export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSaved: (s: AuditSettings) => void }> = ({ siteId, status, onSaved }) => {
+export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSaved: (s: AuditSettings) => void; onStatus: (s: AuditStatus) => void }> = ({ siteId, status, onSaved, onStatus }) => {
   const [f, setF] = useState<Form>(() => toForm(status.settings));
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -42,8 +43,9 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
     setSaving(true);
     setError(null);
     try {
+      const { hidden: _h, ...rest } = f; // hidden issues are saved on their own
       const r = await auditApi.saveSettings(siteId, {
-        ...f,
+        ...rest,
         include: f.include.split('\n').map(x => x.trim()).filter(Boolean),
         exclude: f.exclude.split('\n').map(x => x.trim()).filter(Boolean)
       });
@@ -125,6 +127,9 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
           >
             <input {...num('psiLimit', 0, 30)} />
           </Field>
+          <Field label="Links to other websites to check" htmlFor="audit-extLimit" hint="0 to 1,000. Finds dead links to other websites; the ones on most pages are checked first. 0 turns the check off.">
+            <input {...num('extLimit', 0, 1000)} />
+          </Field>
           {!external && (
           <Field
             label="URL Inspection sample (pages)"
@@ -169,6 +174,8 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
         </div>
       </Section>
 
+      <ExtractRules siteId={siteId} rules={f.extract || []} readOnly={ro} onChange={r => set('extract', r)} />
+
       {error && <Note tone="error">{error}</Note>}
       {!ro && (
         <div className="flex items-center gap-3">
@@ -179,6 +186,7 @@ export const SettingsTab: React.FC<{ siteId: string; status: AuditStatus; onSave
           {saved && <span className="text-xs text-emerald-700">Saved</span>}
         </div>
       )}
+      <HiddenRules siteId={siteId} rules={status.settings.hidden || []} readOnly={ro} onStatus={onStatus} />
     </form>
   );
 };

@@ -1,7 +1,8 @@
 import { api, API_BASE, ApiError } from './api';
 import type {
   AuditStatus, AuditSettings, AuditIssuesResponse, AuditIssueDetailResponse, AuditPagesQuery, AuditPagesResponse,
-  AuditPageDetail, AuditSpeedResponse, AuditIndexingResponse, AuditSummary, AuditRunListItem, AuditDomainResponse, AuditLostRow, AuditLostSummary, AuditLostRetryResponse
+  AuditPageDetail, AuditSpeedResponse, AuditIndexingResponse, AuditSummary, AuditRunListItem, AuditDomainResponse, AuditLostRow, AuditLostSummary, AuditLostRetryResponse,
+  AuditLinksQuery, AuditLinksResponse, AuditContentResponse, AuditFolderRow, AuditCompareResponse, AuditExportOptions, AuditHiddenRule, AuditExtractRule, AuditExtractTest
 } from '../types/audit';
 
 const base = (siteId: string) => `audit/${encodeURIComponent(siteId)}`;
@@ -18,7 +19,9 @@ const qs = (params: Record<string, string | number | undefined | null>) => {
 /** Client for /api/audit/<siteId>/... Reading needs site access; start, step, stop, cancel and settings need the "sync" permission. */
 export const auditApi = {
   status: (siteId: string) => api<AuditStatus>(`${base(siteId)}/status`),
-  start: (siteId: string) => api<AuditStatus & { success: boolean }>(`${base(siteId)}/start`, { method: 'POST', body: {} }),
+  /** Start an audit. list: check only these URLs (one per line) instead of the whole website. */
+  start: (siteId: string, o: { label?: string; list?: string } = {}) =>
+    api<AuditStatus & { success: boolean; list: { urls: number; skipped: number; foreign: number } | null }>(`${base(siteId)}/start`, { method: 'POST', body: o }),
   /** Runs about 40 s of work on the server. The answer has busy=true when another step (or the scheduler) is already working. */
   step: (siteId: string) => api<AuditStatus>(`${base(siteId)}/step`, { method: 'POST', body: {}, noReport: true }),
   /** Stop crawling and finish the report with what was found. */
@@ -28,6 +31,21 @@ export const auditApi = {
   getSettings: (siteId: string) => api<{ settings: AuditSettings }>(`${base(siteId)}/settings`),
   saveSettings: (siteId: string, s: Partial<AuditSettings>) => api<{ success: boolean; settings: AuditSettings }>(`${base(siteId)}/settings`, { method: 'PUT', body: s }),
   runs: (siteId: string) => api<{ runs: AuditRunListItem[] }>(`${base(siteId)}/runs`),
+  deleteRuns: (siteId: string, ids: string[]) => api<AuditStatus & { deleted: number }>(`${base(siteId)}/runs/delete`, { method: 'POST', body: { ids } }),
+  renameRun: (siteId: string, id: string, label: string) => api<AuditStatus>(`${base(siteId)}/runs/rename`, { method: 'POST', body: { id, label } }),
+  /** Compare two audits; rows are the changed pages (kind and issue filter them). */
+  compare: (siteId: string, a: string, b: string, o: { kind?: string; issue?: string; q?: string; offset?: number; limit?: number } = {}) =>
+    api<AuditCompareResponse>(`${base(siteId)}/compare${qs({ a, b, ...o })}`),
+  links: (siteId: string, q: AuditLinksQuery = {}) => api<AuditLinksResponse>(`${base(siteId)}/links${qs(q as Record<string, string | number | undefined>)}`),
+  /** Every page that holds one link. */
+  linkSources: (siteId: string, o: { url: string; text: string; pos: number; type: 'internal' | 'external'; run?: string }) =>
+    api<{ total: number; rows: { id: number; url: string }[] }>(`${base(siteId)}/links/sources${qs(o)}`),
+  content: (siteId: string, run?: string) => api<AuditContentResponse>(`${base(siteId)}/content${qs({ run })}`),
+  structure: (siteId: string, run?: string) => api<{ rows: AuditFolderRow[] }>(`${base(siteId)}/structure${qs({ run })}`),
+  /** Replace the hidden-issue rules; recent audits are recalculated right away. */
+  saveHidden: (siteId: string, hidden: AuditHiddenRule[]) => api<AuditStatus>(`${base(siteId)}/hidden`, { method: 'PUT', body: { hidden } }),
+  testExtract: (siteId: string, url: string, rules: AuditExtractRule[]) => api<AuditExtractTest>(`${base(siteId)}/extract/test`, { method: 'POST', body: { url, rules } }),
+  exportOptions: (siteId: string, run?: string) => api<AuditExportOptions>(`${base(siteId)}/export/options${qs({ run })}`),
   summary: (siteId: string, run?: string) => api<{ summary: AuditSummary | null }>(`${base(siteId)}/summary${qs({ run })}`),
   issues: (siteId: string, run?: string) => api<AuditIssuesResponse>(`${base(siteId)}/issues${qs({ run })}`),
   issue: (siteId: string, issueId: string, o: { q?: string; offset?: number; limit?: number; run?: string } = {}) =>
@@ -43,9 +61,16 @@ export const auditApi = {
   /** Retry only the Lost URLs check of the latest audit (about 40 s of work per call; call again until done). */
   lostRetry: (siteId: string) => api<AuditLostRetryResponse>(`${base(siteId)}/lost/retry`, { method: 'POST', body: {}, noReport: true }),
 
-  /** Download a CSV (issues, one issue's URLs, or pages) as a file. */
-  async download(siteId: string, type: 'issues' | 'pages', o: { issue?: string; run?: string } = {}): Promise<void> {
-    const url = API_BASE + `${base(siteId)}/export/${type}${qs(o)}`;
+  /**
+   * Download a file: 'issues' (CSV of one, several or all issues), a data table (CSV), 'zip' (one CSV per issue plus
+   * tables) or 'xlsx'. issues and tables take ids separated by commas, 'all' or 'none'.
+   */
+  download: (siteId: string, type: string, o: { issue?: string; issues?: string; tables?: string; run?: string } = {}) => downloadFile(`${base(siteId)}/export/${type}${qs(o)}`, `audit-${type}`),
+  downloadCompare: (siteId: string, a: string, b: string) => downloadFile(`${base(siteId)}/compare/csv${qs({ a, b })}`, 'audit-changes.csv')
+};
+
+async function downloadFile(path: string, fallback: string): Promise<void> {
+    const url = API_BASE + path;
     let res: Response;
     try {
       res = await fetch(url, { credentials: 'same-origin' });
@@ -65,7 +90,7 @@ export const auditApi = {
     const blob = await res.blob();
     const cd = res.headers.get('Content-Disposition') || '';
     const m = cd.match(/filename="?([^";]+)"?/i);
-    const name = m ? m[1] : `audit-${type}.csv`;
+    const name = m ? m[1] : fallback;
     const a = document.createElement('a');
     const href = URL.createObjectURL(blob);
     a.href = href;
@@ -74,5 +99,4 @@ export const auditApi = {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(href), 2000);
-  }
-};
+}

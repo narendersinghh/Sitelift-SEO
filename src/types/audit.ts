@@ -21,7 +21,27 @@ export interface AuditSettings {
   schedule: AuditSchedule;
   /** Check historic URLs from the Wayback Machine (Lost URLs). Default true. */
   lostUrls?: boolean;
+  /** Links to other websites checked per audit (0 = off, max 1000). */
+  extLimit: number;
+  /** Values to read from every page (CSS selector or XPath). */
+  extract: AuditExtractRule[];
+  /** Issues left out of the results. */
+  hidden: AuditHiddenRule[];
 }
+
+export interface AuditExtractRule {
+  name: string;
+  sel: string;
+  get: 'text' | 'attr' | 'html';
+  attr: string;
+}
+/** issue '' = every issue; url '' = everywhere, else a full URL or a pattern such as /tag/*. */
+export interface AuditHiddenRule {
+  issue: string;
+  url: string;
+}
+/** 'site' = the whole website, 'list' = only a pasted list of URLs. */
+export type AuditMode = 'site' | 'list';
 
 export interface AuditRunListItem {
   id: string;
@@ -36,9 +56,15 @@ export interface AuditRunListItem {
   notices?: number;
   partial?: boolean;
   error?: string | null;
+  label?: string;
+  mode?: AuditMode;
+  listKey?: string;
+  startedBy?: string;
 }
 
 export interface AuditRunProgress {
+  mode?: AuditMode;
+  label?: string;
   id: string;
   status: 'running' | 'failed' | 'cancelled' | string;
   phase: string;
@@ -56,7 +82,7 @@ export interface AuditRunProgress {
   stopping: boolean;
   counts: {
     fetched: number; queued: number; known: number; sitemapUrls: number; sitemapFiles: number; maxPages: number;
-    psiDone: number; psiTotal: number; inspectDone: number; inspectLeft: number;
+    extDone?: number; extTotal?: number; psiDone: number; psiTotal: number; inspectDone: number; inspectLeft: number;
   };
   home: string | null;
 }
@@ -77,7 +103,8 @@ export interface AuditTopIssue {
   sev: AuditSeverity;
   cat: AuditCategoryId;
   count: number;
-  status: AuditIssueStatus;
+  /** null: nothing to compare with (first audit, or a check the previous audit did not have). */
+  status: AuditIssueStatus | null;
   prevCount: number;
 }
 
@@ -217,10 +244,163 @@ export interface AuditSummary {
   settings: AuditSettings;
   /** The audit was of a research website ("Any website"), not a project. */
   external?: boolean;
+  label?: string;
+  mode?: AuditMode;
+  listCount?: number | null;
+  /** Version of the checks; missing in audits made before links and content were stored. */
+  checks?: number;
+  js?: AuditJsInfo | null;
+  links?: AuditLinksSummary | null;
+  /** Findings left out by the "hidden issues" rules. */
+  hidden?: number;
   /** Lost URLs check (Wayback Machine). Missing in audits made before the check existed. */
   lost?: AuditLostSummary;
   /** Compact domain health facts; full data at GET /api/audit/<id>/domain. */
   domainHealth?: AuditDomainHealthSummary | null;
+}
+
+/** Pages whose content is added by JavaScript, so the crawler could not read it. */
+export interface AuditJsInfo {
+  pages: number;
+  of: number;
+  fw: string | null;
+  home: boolean;
+  samples: string[];
+}
+
+export interface AuditLinksSummary {
+  internal: number;
+  external: number;
+  extUrls: number;
+  extTotal: number;
+  extChecked: number;
+  extBroken: number;
+  extUnverified: number;
+  intBroken: number;
+  intRedirect: number;
+  nofollow: number;
+  cut: boolean;
+}
+
+export type AuditLinkState = 'ok' | 'redirect' | 'broken' | 'blocked' | 'unchecked' | 'unverified';
+export interface AuditLinkRow {
+  url: string;
+  text: string;
+  /** 0 content, 1 menu or header, 2 footer, 3 sidebar. */
+  pos: 0 | 1 | 2 | 3;
+  nofollow: boolean;
+  image: boolean;
+  empty: boolean;
+  pages: number;
+  from: { id: number; url: string }[];
+  status: number | null;
+  state: AuditLinkState;
+  internal: boolean;
+}
+export interface AuditLinksQuery {
+  type?: 'internal' | 'external' | '';
+  q?: string;
+  pos?: string;
+  state?: AuditLinkState | 'nofollow' | 'empty' | 'image' | '';
+  host?: string;
+  sort?: 'pages' | 'url' | 'text' | 'status';
+  dir?: 'asc' | 'desc';
+  offset?: number;
+  limit?: number;
+  run?: string;
+}
+export interface AuditLinksResponse {
+  total: number;
+  rows: AuditLinkRow[];
+  /** true: this audit has no link data (older audit). */
+  missing?: boolean;
+  summary: AuditLinksSummary | null;
+  domains: { host: string; pages: number; urls: number; follow: boolean }[];
+}
+
+export interface AuditTrustItem {
+  id: string;
+  label: string;
+  ok: boolean;
+  detail: string;
+  url: string | null;
+  tip: string;
+}
+/** [phrase, uses, pages, in titles, in H1s, in link texts] */
+export type AuditPhrase = [string, number, number, number, number, number];
+export interface AuditContentResponse {
+  ready: boolean;
+  js: AuditJsInfo | null;
+  trackers: { name: string; pages: number }[];
+  trust: AuditTrustItem[];
+  phrases: { pages: number; n: Record<string, AuditPhrase[]> } | null;
+  extract: { rules: { name: string; sel: string }[]; total: number; rows: [number, string, string[][]][] } | null;
+}
+
+export interface AuditFolderRow {
+  path: string;
+  depth: number;
+  pages: number;
+  indexable: number;
+  e: number;
+  w: number;
+  ls: number;
+  clicks: number | null;
+  kids: number;
+}
+
+export type AuditChangeKind = 'added' | 'removed' | 'status' | 'indexable' | 'title' | 'desc' | 'h1' | 'canonical' | 'words' | 'new_issue' | 'fixed_issue';
+export interface AuditCompareSide {
+  id: string;
+  finishedAt: string;
+  label: string;
+  mode: AuditMode;
+  score: number;
+  pages: number;
+  indexable: number | null;
+  errors: number;
+  warnings: number;
+  notices: number;
+  avgTtfb: number | null;
+  psiMobile: number | null;
+  extBroken: number | null;
+}
+export interface AuditCompareIssue {
+  id: string;
+  title: string;
+  sev: AuditSeverity;
+  cat: AuditCategoryId;
+  info: boolean;
+  /** null: the older audit did not have this check. */
+  a: number | null;
+  b: number;
+  new: number;
+  fixed: number;
+  state: 'new' | 'fixed' | 'worse' | 'better' | 'moved' | 'same' | 'unknown';
+}
+export interface AuditCompareResponse {
+  a: AuditCompareSide;
+  b: AuditCompareSide;
+  counts: Record<AuditChangeKind, number>;
+  issues: AuditCompareIssue[];
+  categories: { id: AuditCategoryId; label: string; a: number | null; b: number }[];
+  notes: string[];
+  total: number;
+  rows: { kind: AuditChangeKind; url: string; from: string | number | null; to: string | number | null; pageId: number | null; issue?: string }[];
+}
+
+export interface AuditExportOptions {
+  issues: { id: string; title: string; sev: AuditSeverity; cat: AuditCategoryId; info: boolean; count: number }[];
+  tables: { id: string; label: string }[];
+  /** false: the server cannot make ZIP and Excel files (PHP zip extension missing). */
+  zip: boolean;
+}
+
+export interface AuditExtractTest {
+  url: string;
+  rules: AuditExtractRule[];
+  values: string[][];
+  js: { why: string; fw: string | null } | null;
 }
 
 export interface AuditLostSummary {
@@ -232,7 +412,7 @@ export interface AuditLostSummary {
   checked: number;
   /** Lost: 404/410 or unreachable without a redirect. */
   found: number;
-  skipped: 'off' | 'unavailable' | 'stopped' | null;
+  skipped: 'off' | 'unavailable' | 'stopped' | 'list' | null;
   error: string | null;
   source: string | null;
   fetchedAt: string | null;
@@ -347,6 +527,9 @@ export interface AuditStatus {
   nextDue: string | null;
   domain: string;
   busy?: boolean;
+  /** How many audits are kept, and how many of them with all details. */
+  keep?: { runs: number; detail: number };
+  listMax?: number;
 }
 
 /** [pageId (null for site-wide), url, detail] */
@@ -364,10 +547,11 @@ export interface AuditIssueItem {
   count: number;
   /** Site-wide issue (not tied to pages). */
   site: boolean;
-  status: AuditIssueStatus;
+  /** null: nothing to compare with. */
+  status: AuditIssueStatus | null;
   prevCount: number;
-  newCount: number;
-  fixedCount: number;
+  newCount: number | null;
+  fixedCount: number | null;
   samples?: AuditIssueSample[];
 }
 
@@ -378,6 +562,10 @@ export interface AuditIssuesResponse {
   categories: AuditCategorySummary[];
   compare: AuditCompare | null;
   prevFinishedAt: string | null;
+  hidden?: AuditHiddenRule[];
+  hiddenCount?: number;
+  /** Hiding issues changes this audit right away (its working data is still stored). */
+  canRebuild?: boolean;
 }
 
 export interface AuditIssueRow {
@@ -421,9 +609,14 @@ export interface AuditPageRow {
   e: number;
   w: number;
   n: number;
+  /** Link score 1 to 100; missing in older audits. */
+  ls?: number | null;
+  desc?: string | null;
+  h1?: string | null;
+  js?: boolean;
 }
 
-export type AuditPageSort = 'issues' | 'url' | 'status' | 'title' | 'words' | 'depth' | 'inlinks' | 'ttfb' | 'bytes' | 'clicks';
+export type AuditPageSort = 'ls' | 'issues' | 'url' | 'status' | 'title' | 'words' | 'depth' | 'inlinks' | 'ttfb' | 'bytes' | 'clicks';
 
 export interface AuditPagesQuery {
   q?: string;
@@ -432,6 +625,8 @@ export interface AuditPagesQuery {
   issue?: string;
   sev?: AuditSeverity | 'clean' | '';
   sitemap?: 'yes' | 'no' | '';
+  /** Only pages under this path, e.g. /blog/. */
+  folder?: string;
   sort?: AuditPageSort;
   dir?: 'asc' | 'desc';
   offset?: number;
@@ -471,6 +666,14 @@ export interface AuditHtmlFacts {
   imgNoDim: number;
   words: number;
   wordsAll: number;
+  /* From audits with the version 2 checks: */
+  og?: Record<string, string> | [];
+  trk?: string[];
+  author?: string | null;
+  date?: string | null;
+  js?: { why: string; fw: string | null } | null;
+  phrases?: [string, number][];
+  xt?: string[][];
 }
 
 /** Stored crawl record (raw facts). Keys are short to keep files small. */
@@ -570,6 +773,15 @@ export interface AuditPageDetail {
   inspection: AuditInspection | null;
   psi: { mobile: AuditPsiResult; desktop: AuditPsiResult } | null;
   detailRemoved: boolean;
+  /** Names of the extraction rules of this audit, in the order of html.xt. */
+  extractNames?: string[];
+  /** Links with their text: [url, text, position, nofollow, pageId]; external ones add [status, state]. */
+  links?: {
+    in: [string, string, number, boolean, number | null][];
+    inTotal: number;
+    out: [string, string, number, boolean, number | null][];
+    ext: [string, string, number, boolean, null, number | null, AuditLinkState][];
+  } | null;
 }
 
 export interface AuditCruxRecord {
@@ -626,7 +838,7 @@ export interface AuditReportData {
   /** Issue types (not instances) per severity. */
   types: Record<AuditSeverity, number>;
   categories: { id: AuditCategoryId; label: string; score: number; error: number; warning: number; notice: number }[];
-  topIssues: { id: string; title: string; severity: AuditSeverity; category: AuditCategoryId; categoryLabel: string; count: number; previousCount: number; status: AuditIssueStatus }[];
+  topIssues: { id: string; title: string; severity: AuditSeverity; category: AuditCategoryId; categoryLabel: string; count: number; previousCount: number; status: AuditIssueStatus | null }[];
   compare: { newTypes: number; fixedTypes: number; persistingTypes: number; newInstances: number; fixedInstances: number } | null;
   fixedIssues: { id: string; title: string; severity: AuditSeverity; previousCount: number }[];
   cwv: {

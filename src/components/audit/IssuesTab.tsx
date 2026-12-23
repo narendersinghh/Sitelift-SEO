@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, ChevronRight, Download, ExternalLink, Loader2, Search, Table2 } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronRight, Download, ExternalLink, EyeOff, Loader2, Search, Table2 } from 'lucide-react';
 import Modal from '../ui/Modal';
+import { DropdownMenu } from '../reports/reportUi';
 import { auditApi } from '../../services/auditApi';
 import { errorMessage } from '../../services/api';
 import { AUDIT_CATEGORY_LABELS } from '../../services/auditReport';
-import type { AuditCategoryId, AuditIssueDetailResponse, AuditIssueItem, AuditIssuesResponse, AuditSeverity } from '../../types/audit';
+import type { AuditCategoryId, AuditIssueDetailResponse, AuditHiddenRule, AuditIssueItem, AuditIssuesResponse, AuditSeverity, AuditStatus } from '../../types/audit';
 import { Badge, ChangeBadge, Empty, ExtLink, Note, Pager, Section, SevBadge, WhyFix, btnGhost, card, fmtN, inputCls, plural, selectCls, sevDot, shortUrl } from './ui';
 
 const SEV_ORDER: Record<AuditSeverity, number> = { error: 0, warning: 1, notice: 2 };
@@ -20,7 +21,12 @@ export const IssuesTab: React.FC<{
   openIssue: { id: string; nonce: number } | null;
   onOpenPage: (id: number) => void;
   onShowPages: (issueId: string) => void;
-}> = ({ siteId, run, version, home, openIssue, onOpenPage, onShowPages }) => {
+  /** The user may hide issues. */
+  canHide: boolean;
+  onStatus: (s: AuditStatus) => void;
+}> = ({ siteId, run, version, home, openIssue, onOpenPage, onShowPages, canHide, onStatus }) => {
+  const [undo, setUndo] = useState<{ rules: AuditHiddenRule[]; text: string } | null>(null);
+  const [hiding, setHiding] = useState(false);
   const [data, setData] = useState<AuditIssuesResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
@@ -77,6 +83,24 @@ export const IssuesTab: React.FC<{
     });
     return out;
   }, [items, group]);
+
+  const saveHidden = async (rules: AuditHiddenRule[], text: string | null) => {
+    const before = data?.hidden || [];
+    setHiding(true);
+    setExportError(null);
+    try {
+      onStatus(await auditApi.saveHidden(siteId, rules));
+      setUndo(text ? { rules: before, text } : null);
+    } catch (e) {
+      setExportError(errorMessage(e, 'Could not hide this.'));
+    } finally {
+      setHiding(false);
+    }
+  };
+  const hide = (issue: AuditIssueItem, url: string) => {
+    if (!url) setOpen(null);
+    saveHidden([...(data?.hidden || []), { issue: issue.id, url }], url ? `"${issue.title}" is hidden for ${shortUrl(url, home)}.` : `"${issue.title}" is hidden on this website.`);
+  };
 
   const exportAll = async () => {
     setExporting(true);
@@ -141,6 +165,15 @@ export const IssuesTab: React.FC<{
         </button>
       </div>
       {exportError && <Note tone="error">{exportError}</Note>}
+      {undo && (
+        <Note tone="ok">
+          {undo.text} {data.canRebuild === false ? 'It applies to the newest audits and all coming ones, not to this older one. ' : ''}
+          <button type="button" className="underline font-semibold" disabled={hiding} onClick={() => saveHidden(undo.rules, null)}>
+            Undo
+          </button>
+        </Note>
+      )}
+      {!undo && !!data.hiddenCount && <p className="text-[12px] text-slate-500">{fmtN(data.hiddenCount)} hidden by your rules (Settings, Hidden issues).</p>}
 
       {data.items.length === 0 ? (
         <Empty icon={CheckCircle2} title="No issues found">
@@ -220,6 +253,8 @@ export const IssuesTab: React.FC<{
           onClose={() => setOpen(null)}
           onOpenPage={onOpenPage}
           onShowPages={() => onShowPages(openItem.id)}
+          onHide={canHide ? url => hide(openItem, url) : undefined}
+          version={version}
         />
       )}
     </div>
@@ -237,7 +272,9 @@ const IssueDrawer: React.FC<{
   onClose: () => void;
   onOpenPage: (id: number) => void;
   onShowPages: () => void;
-}> = ({ siteId, run, item, hasPrev, home, onClose, onOpenPage, onShowPages }) => {
+  onHide?: (url: string) => void;
+  version: number;
+}> = ({ siteId, run, item, hasPrev, home, onClose, onOpenPage, onShowPages, onHide, version }) => {
   const [q, setQ] = useState('');
   const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
@@ -268,7 +305,7 @@ const IssueDrawer: React.FC<{
     return () => {
       off = true;
     };
-  }, [siteId, item.id, query, offset, run]);
+  }, [siteId, item.id, query, offset, run, version]);
 
   const exportCsv = async () => {
     setExporting(true);
@@ -293,7 +330,7 @@ const IssueDrawer: React.FC<{
         <div className="flex items-center gap-2 flex-wrap">
           <SevBadge sev={item.sev} info={item.info} />
           <Badge className="bg-slate-50 text-slate-600 border-slate-200">{AUDIT_CATEGORY_LABELS[item.cat] || item.cat}</Badge>
-          {hasPrev && <ChangeBadge status={item.status} />}
+          {hasPrev && item.status && <ChangeBadge status={item.status} />}
         </div>
         <h2 id={titleId} className="font-heading text-base font-bold text-slate-900 mt-2">
           {item.title}
@@ -320,6 +357,30 @@ const IssueDrawer: React.FC<{
             {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
             CSV
           </button>
+          {onHide && (
+            <DropdownMenu
+              label="Hide this issue"
+              triggerClassName={btnGhost}
+              trigger={
+                <>
+                  <EyeOff className="w-3.5 h-3.5" /> Hide <ChevronDown className="w-3.5 h-3.5" />
+                </>
+              }
+              entries={[
+                { key: 'all', label: 'On the whole website', hint: 'Leave this issue out of results and score', icon: EyeOff, onSelect: () => onHide('') },
+                {
+                  key: 'pattern',
+                  label: 'For some pages…',
+                  hint: 'By folder or pattern, for example /tag/*',
+                  icon: EyeOff,
+                  onSelect: () => {
+                    const p = window.prompt('Hide this issue for pages matching (use * for anything):', '/tag/*');
+                    if (p && p.trim()) onHide(p.trim());
+                  }
+                }
+              ]}
+            />
+          )}
         </div>
         {error && <Note tone="error">{error}</Note>}
         <div className="border border-slate-200 rounded-xl overflow-hidden">
@@ -346,6 +407,11 @@ const IssueDrawer: React.FC<{
                       <a href={r.url} target="_blank" rel="noopener noreferrer nofollow" className="text-slate-400 hover:text-slate-700 shrink-0 mt-0.5" aria-label="Open URL in a new tab">
                         <ExternalLink className="w-3 h-3" />
                       </a>
+                    )}
+                    {onHide && !item.site && (
+                      <button type="button" className="ml-auto text-slate-300 hover:text-slate-700 shrink-0 mt-0.5" onClick={() => onHide(r.url)} aria-label={`Hide this issue for ${r.url}`} title="Hide this issue for this URL">
+                        <EyeOff className="w-3.5 h-3.5" />
+                      </button>
                     )}
                   </div>
                   {r.detail && <div className="text-slate-600 mt-0.5 break-words">{r.detail}</div>}

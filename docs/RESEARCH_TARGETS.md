@@ -221,8 +221,17 @@ What the component does:
   - `cert_expiring` (21 days or less) and `domain_expiring` (30 days or less): warnings in HTTPS and security.
   - `spf_missing`, `dmarc_missing` and `security_headers`: information only, not scored.
 - New read endpoints: `GET /api/audit/<id>/domain` and `GET /api/audit/<id>/lost`.
-- "Audit report" (Overview header) builds a report holding only the Site audit section. It uses the company
-  profile's branding and default design, and can be downloaded as an HTML file or printed to PDF.
+- Several audits are kept per website (30 by default, the newest 3 with full link and page detail). Each can be
+  named, opened, deleted and compared with any other: `POST runs/rename`, `POST runs/delete`.
+- An audit can cover the whole website or only a pasted list of URLs (`mode: list`). List audits have their own score
+  trend and are never compared automatically with whole-website audits.
+- Links to other websites are checked in their own phase (`extlinks`). Answers such as 403 or 429 count as
+  "could not verify", not as broken.
+- JavaScript is not run. Pages whose content is added in the browser are listed (`js_rendered`), left out of the
+  content checks, and a notice explains the alternatives.
+- "Download report" offers a designed overview (HTML or PDF, with the agency's branding or without any company or
+  tool name) and data files: one CSV per issue, per group or per list, as a ZIP, a single CSV or an Excel workbook
+  (`GET export/options`, `GET export/<kind>`).
 
 ## Test-only settings
 

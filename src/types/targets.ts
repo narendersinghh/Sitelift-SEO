@@ -26,6 +26,8 @@ export interface ResearchTarget {
   createdByName?: string;
   /** May the signed-in user edit or delete it (list and detail answers only). */
   canEdit?: boolean;
+  /** Audits of this website (list answers only); null when it was never audited. */
+  audit?: { count: number; score: number | null; at: string | null; running: boolean } | null;
   createdAt: string;
   updatedAt: string;
   lastUsedAt: string;

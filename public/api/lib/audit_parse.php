@@ -664,12 +664,20 @@ function audit_extract(string $html, string $url, array $headers, array $site): 
             }
             $text .= $clean($a->getAttribute('aria-label')) . $clean($a->getAttribute('title'));
         }
-        $links[] = [$abs, audit_rel_has($a->getAttribute('rel'), 'nofollow'), $text === ''];
+        $links[] = [$abs, audit_rel_has($a->getAttribute('rel'), 'nofollow'), $text === '', mb_substr($text, 0, 120), audit_link_pos($a), $clean($a->textContent) === '' && $x->query('.//img', $a)->length > 0];
         if (count($links) >= 2000) {
             break;
         }
     }
     $f['links'] = $links;
+
+    // Share tags, tracking tags, author and date, JavaScript signals and custom extraction (all need the full document).
+    $f += audit_page_signals($x, $jsonld, $clean);
+    $f['trk'] = audit_trackers($html);
+    if (!empty($site['extract'])) {
+        $f['xt'] = audit_extract_custom($doc, $x, $site['extract']);
+    }
+    $jsSig = audit_js_signals($x, $html);
 
     // Main text: body without scripts, navigation and boilerplate regions.
     foreach ($x->query('//script|//style|//noscript|//template|//svg|//iframe') as $n) {
@@ -685,6 +693,10 @@ function audit_extract(string $html, string $url, array $headers, array $site): 
     $words = audit_words($text);
     $f['words'] = count($words);
     $f['wordsAll'] = count(audit_words($full));
+    $why = audit_js_verdict($jsSig, $f['words'], $f['wordsAll']);
+    $f['js'] = $why !== null ? ['why' => $why, 'fw' => $jsSig['fw']] : null;
+    $f['text'] = $main && $why === null ? audit_block_text($x, $main) : '';
+    $f['phrases'] = $f['text'] !== '' ? audit_page_phrases($f['text']) : [];
     $f['textHash'] = count($words) ? md5(implode(' ', $words)) : null;
     $f['simhash'] = count($words) >= 50 ? audit_simhash($words) : null;
     // "Not found" wording in the title or H1 (a bare "404" only when it is the whole title or next to "error"/"not found").

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Activity, AlertTriangle, ChevronDown, FileCode2, FileDown, FileSearch, FileText, Gauge, ListChecks, Loader2, Play, RefreshCw, ScanSearch, Settings2, ShieldCheck, Square, Table2, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Activity, AlertTriangle, ArrowLeftRight, ChevronDown, FileDown, FileSearch, Gauge, Globe, History, Link2, ListChecks, ListPlus, Loader2, Play, Quote, RefreshCw, ScanSearch, Settings2, ShieldCheck, Square, Table2, X } from 'lucide-react';
 import { Website } from '../../types';
 import { CapsuleTabs } from '../ui/CapsuleTabs';
 import { auditApi } from '../../services/auditApi';
@@ -16,8 +16,14 @@ import { SettingsTab } from './SettingsTab';
 import { PageDetailModal } from './PageDetailModal';
 import { DomainTab } from './DomainTab';
 import { DropdownMenu } from '../reports/reportUi';
+import { LinksTab } from './LinksTab';
+import { ContentTab } from './ContentTab';
+import { RunsTab, runName } from './RunsTab';
+import { ListAuditDialog } from './ListAuditDialog';
 
-type Tab = 'overview' | 'issues' | 'pages' | 'speed' | 'indexing' | 'domain' | 'settings';
+const ReportDialog = React.lazy(() => import('./ReportDialog').then(m => ({ default: m.ReportDialog })));
+
+type Tab = 'overview' | 'issues' | 'pages' | 'links' | 'content' | 'runs' | 'speed' | 'indexing' | 'domain' | 'settings';
 
 /** Site audit: crawl, technical and on-page checks, speed and indexing samples, with run history. */
 export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
@@ -29,7 +35,10 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
   const [pageId, setPageId] = useState<number | null>(null);
   const [issueFilter, setIssueFilter] = useState<{ issue?: string; nonce: number }>({ nonce: 0 });
   const [openIssue, setOpenIssue] = useState<{ id: string; nonce: number } | null>(null);
-  const [reportError, setReportError] = useState<string | null>(null);
+  const [reportFor, setReportFor] = useState<string | null>(null);
+  const [listOpen, setListOpen] = useState(false);
+  const [pair, setPair] = useState<[string, string] | null>(null);
+  const runningId = useRef<string | null>(null);
   const external = !!website.external;
 
   useEffect(() => {
@@ -37,12 +46,32 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
     setRun('');
     setPageId(null);
     setOpenIssue(null);
+    setPair(null);
+    setReportFor(null);
+    runningId.current = null;
   }, [website.id]);
 
   const st = a.status;
   const latest = st?.latest ?? null;
   const runs = (st?.runs || []).filter(r => r.status === 'done');
   const selectedRun = run && runs.some(r => r.id === run) ? run : '';
+
+  // Show an audit of a URL list as soon as it is done (it does not become the latest audit of the website).
+  useEffect(() => {
+    if (!st) return;
+    if (st.run?.status === 'running') {
+      runningId.current = st.run.id;
+      return;
+    }
+    const id = runningId.current;
+    runningId.current = null;
+    const done = id ? st.runs.find(r => r.id === id && r.status === 'done') : undefined;
+    if (done) {
+      setRun(done.id === st.latest?.runId ? '' : done.id);
+      setPair(null);
+      setTab(t => (t === 'settings' || t === 'runs' ? 'overview' : t));
+    }
+  }, [st]);
 
   // Summary of the selected run (latest comes with the status).
   useEffect(() => {
@@ -89,7 +118,7 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
 
   const startBtn = (label: string, primary = true) =>
     st.canRun ? (
-      <button type="button" onClick={a.start} disabled={!!a.acting || running} className={primary ? btnPrimary : btnGhost}>
+      <button type="button" onClick={() => a.start()} disabled={!!a.acting || running} className={primary ? btnPrimary : btnGhost}>
         {a.acting === 'start' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
         {label}
       </button>
@@ -110,40 +139,29 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
     { id: 'overview' as Tab, label: 'Overview', icon: Activity },
     { id: 'issues' as Tab, label: 'Issues', icon: ListChecks, count: summary ? summary.types.error + summary.types.warning + summary.types.notice : undefined },
     { id: 'pages' as Tab, label: 'Pages', icon: Table2, count: summary?.pages },
+    { id: 'links' as Tab, label: 'Links', icon: Link2 },
+    { id: 'content' as Tab, label: 'Content', icon: Quote },
     { id: 'speed' as Tab, label: 'Speed', icon: Gauge },
     { id: 'indexing' as Tab, label: 'Indexing', icon: ScanSearch },
     { id: 'domain' as Tab, label: 'Domain', icon: ShieldCheck },
+    { id: 'runs' as Tab, label: 'All audits', icon: History, count: runs.length },
     { id: 'settings' as Tab, label: 'Settings', icon: Settings2 }
   ];
   const curTab: Tab = hasData ? tab : 'settings';
 
-  // Standalone branded report of the selected audit (report renderer loaded on demand).
-  const exportReport = (kind: 'html' | 'pdf', orientation: 'portrait' | 'landscape' = 'portrait') => {
-    if (!summary) return;
-    setReportError(null);
-    import('./auditReportExport')
-      .then(m => m.exportAuditReport(kind, website, summary, runs, { orientation, pageBreaks: true }))
-      .catch(e => setReportError(errorMessage(e, 'Could not build the audit report.')));
+  const viewed = selectedRun || latest?.runId || '';
+  const viewRun = (id: string) => {
+    setRun(id === latest?.runId ? '' : id);
+    setTab('overview');
   };
-  const reportMenu =
-    hasData && summary ? (
-      <DropdownMenu
-        label="Audit report"
-        triggerClassName={btnGhost}
-        trigger={
-          <>
-            <FileText className="w-3.5 h-3.5" /> Audit report <ChevronDown className="w-3.5 h-3.5" />
-          </>
-        }
-        entries={[
-          { key: 'h-pdf', heading: 'PDF (print dialog, choose Save as PDF)' },
-          { key: 'pdf-p', label: 'PDF: Portrait', hint: 'A4 pages, upright', icon: FileDown, onSelect: () => exportReport('pdf', 'portrait') },
-          { key: 'pdf-l', label: 'PDF: Landscape', hint: 'A4 pages, sideways', icon: FileDown, onSelect: () => exportReport('pdf', 'landscape') },
-          { key: 'h-file', heading: 'File' },
-          { key: 'html', label: 'HTML file', hint: 'Branded page to email or host', icon: FileCode2, onSelect: () => exportReport('html') }
-        ]}
-      />
-    ) : null;
+  const comparePrevious = () => {
+    const at = runs.findIndex(r => r.id === viewed);
+    const cur0 = runs[at];
+    const prev = cur0 && (runs.slice(at + 1).find(r => (r.mode || 'site') === (cur0.mode || 'site') && (r.listKey || '') === (cur0.listKey || '')) || runs.find(r => r.id !== viewed));
+    if (!prev) return;
+    setPair(runs.indexOf(prev) > at ? [prev.id, viewed] : [viewed, prev.id]);
+    setTab('runs');
+  };
 
   return (
     <div className="space-y-5 sm:space-y-6">
@@ -178,16 +196,39 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
                 <span className="sr-only sm:not-sr-only">View</span>
                 <select className={selectCls} value={selectedRun} onChange={e => setRun(e.target.value)} aria-label="Audit to view">
                   <option value="">Latest audit</option>
-                  {runs.slice(1).map(r => (
+                  {runs.filter(r => r.id !== latest?.runId).map(r => (
                     <option key={r.id} value={r.id}>
-                      {fmtDate(r.finishedAt || r.startedAt)} (score {r.score ?? 'n/a'})
+                      {runName(r)}{r.mode === 'list' ? ', URL list' : ''} (score {r.score ?? 'n/a'})
                     </option>
                   ))}
                 </select>
               </label>
             )}
-            {reportMenu}
-            {!running && startBtn(hasData ? 'Run audit again' : 'Start audit')}
+            {runs.length > 1 && hasData && !running && (
+              <button type="button" className={btnGhost} onClick={comparePrevious}>
+                <ArrowLeftRight className="w-3.5 h-3.5" /> Compare
+              </button>
+            )}
+            {hasData && (
+              <button type="button" className={btnGhost} onClick={() => setReportFor(viewed)}>
+                <FileDown className="w-3.5 h-3.5" /> Download report
+              </button>
+            )}
+            {!running && st.canRun && (
+              <DropdownMenu
+                label="Run audit"
+                triggerClassName={btnPrimary}
+                trigger={
+                  <>
+                    {a.acting === 'start' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />} Run audit <ChevronDown className="w-3.5 h-3.5" />
+                  </>
+                }
+                entries={[
+                  { key: 'site', label: 'Whole website', hint: `Crawl up to ${fmtN(st.settings.maxPages)} pages`, icon: Globe, onSelect: () => !a.acting && a.start() },
+                  { key: 'list', label: 'Only a list of URLs', hint: 'Paste or upload the pages to check', icon: ListPlus, onSelect: () => setListOpen(true) }
+                ]}
+              />
+            )}
           </div>
         </div>
 
@@ -227,6 +268,11 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
                 Crawled {fmtN(cur.counts.fetched)} of max {fmtN(cur.counts.maxPages)}
               </span>
               <span>Queued {fmtN(cur.counts.queued)}</span>
+              {!!cur.counts.extTotal && (
+                <span>
+                  Links to other websites {fmtN(cur.counts.extDone)} of {fmtN(cur.counts.extTotal)}
+                </span>
+              )}
               {cur.counts.sitemapFiles > 0 && (
                 <span>
                   Sitemaps {fmtN(cur.counts.sitemapFiles)} files, {fmtN(cur.counts.sitemapUrls)} URLs
@@ -277,18 +323,17 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
           </Note>
         )}
         {a.actionError && <Note tone="error">{a.actionError}</Note>}
-        {reportError && <Note tone="error">{reportError}</Note>}
         {summaryError && <Note tone="error">{summaryError}</Note>}
         {viewingOld && summary && (
           <Note tone="warn">
-            You are viewing the audit from {fmtDate(summary.finishedAt)}.{' '}
+            You are viewing {summary.label ? <strong>{summary.label}</strong> : 'the audit'} from {fmtDate(summary.finishedAt)}{summary.mode === 'list' ? `, a check of ${fmtN(summary.listCount ?? summary.pages)} listed URLs` : ''}.{' '}
             <button type="button" className="underline font-semibold" onClick={() => setRun('')}>
               Back to the latest
             </button>
           </Note>
         )}
 
-        {hasData && <CapsuleTabs ariaLabel="Site audit sections" value={curTab} onChange={t => (setOpenIssue(null), setTab(t))} tabs={tabs} />}
+        {hasData && <CapsuleTabs ariaLabel="Site audit sections" value={curTab} onChange={t => (setOpenIssue(null), setPair(null), setTab(t))} tabs={tabs} />}
       </div>
 
       {!hasData && !running && (
@@ -298,7 +343,7 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
           actions={startBtn('Start the first audit')}
         >
           <p>
-            The audit reads robots.txt and the sitemaps, crawls up to {fmtN(st.settings.maxPages)} pages, then checks more than 90 issues and builds a health score. Speed checks use
+            The audit reads robots.txt and the sitemaps, crawls up to {fmtN(st.settings.maxPages)} pages, then checks more than 100 issues and builds a health score. Speed checks use
             PageSpeed Insights and the Chrome UX Report{st.hasApiKey ? '' : ' (needs a Google API key)'};{' '}
             {external
               ? 'domain health uses public registry, DNS and certificate data, and lost URLs come from the Wayback Machine. Google indexing data is only available for websites you own (connect them as a project).'
@@ -327,10 +372,17 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
         <OverviewTab summary={summary} runs={runs} onOpenIssue={showIssue} onOpenTab={t => setTab(t)} hasApiKey={st.hasApiKey} gscConnected={st.gsc.connected} />
       )}
       {hasData && curTab === 'issues' && (
-        <IssuesTab siteId={website.id} run={runParam} version={a.dataVersion} openIssue={openIssue} onOpenPage={openPage} onShowPages={showPagesWithIssue} home={summary?.home} />
+        <IssuesTab siteId={website.id} run={runParam} version={a.dataVersion} openIssue={openIssue} onOpenPage={openPage} onShowPages={showPagesWithIssue} home={summary?.home} canHide={st.canRun} onStatus={s => (a.setStatus(s), a.refreshData())} />
       )}
       {hasData && curTab === 'pages' && (
         <PagesTab siteId={website.id} run={runParam} version={a.dataVersion} initialIssue={issueFilter} onOpenPage={openPage} home={summary?.home} />
+      )}
+      {hasData && curTab === 'links' && <LinksTab key={runParam || 'latest'} siteId={website.id} run={runParam} version={a.dataVersion} home={summary?.home} onOpenPage={openPage} />}
+      {hasData && curTab === 'content' && (
+        <ContentTab siteId={website.id} run={runParam} version={a.dataVersion} home={summary?.home} canRun={st.canRun} onOpenPage={openPage} onOpenSettings={() => setTab('settings')} onOpenIssue={showIssue} />
+      )}
+      {hasData && curTab === 'runs' && (
+        <RunsTab siteId={website.id} status={st} runs={runs} viewing={viewed} home={summary?.home} pair={pair} onPair={setPair} onView={viewRun} onDownload={setReportFor} onStatus={a.setStatus} />
       )}
       {hasData && curTab === 'speed' && <SpeedTab siteId={website.id} run={runParam} version={a.dataVersion} hasApiKey={st.hasApiKey} />}
       {hasData && curTab === 'indexing' && <IndexingTab siteId={website.id} run={runParam} version={a.dataVersion} gscConnected={st.gsc.connected} home={summary?.home} external={external} />}
@@ -345,7 +397,14 @@ export const AuditView: React.FC<{ website: Website }> = ({ website }) => {
           onLostRetried={a.reload}
         />
       )}
-      {(curTab === 'settings' || !hasData) && <SettingsTab siteId={website.id} status={st} onSaved={s => a.setStatus({ ...st, settings: s })} />}
+      {(curTab === 'settings' || !hasData) && <SettingsTab siteId={website.id} status={st} onSaved={s => a.setStatus({ ...st, settings: s })} onStatus={s => (a.setStatus(s), a.refreshData())} />}
+
+      {listOpen && <ListAuditDialog domain={st.domain || website.domain} max={st.listMax || 2000} onClose={() => setListOpen(false)} onStart={a.start} />}
+      {reportFor && (
+        <React.Suspense fallback={null}>
+          <ReportDialog website={website} runs={runs} runId={reportFor} onClose={() => setReportFor(null)} />
+        </React.Suspense>
+      )}
 
       {pageId !== null && <PageDetailModal siteId={website.id} run={runParam} pageId={pageId} onClose={() => setPageId(null)} onOpenPage={setPageId} />}
     </div>

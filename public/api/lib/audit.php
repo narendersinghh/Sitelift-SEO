@@ -11,7 +11,8 @@ declare(strict_types=1);
  * Data: module_dir('audit', siteId)/
  *   settings.json        audit settings (see audit_settings)
  *   current.json         {runId} of the newest run (running or finished)
- *   runs.json            the last 10 finished runs (summary rows, newest first)
+ *   runs.json            finished runs (summary rows, newest first; limits in audit_compare.php)
+ *   last_start.json      start of the last full audit (the schedule counts from it)
  *   inspect_quota.json   URL Inspection calls used today (Pacific day)
  *   (research websites, ids "ext-...": no schedule, robots.txt always respected, no URL Inspection,
  *   start limits in audit_extra.php; lost.json and domain.json are written for every run)
@@ -26,16 +27,20 @@ require_once __DIR__ . '/audit_crawl.php';
 require_once __DIR__ . '/audit_analyze.php';
 require_once __DIR__ . '/audit_google.php';
 require_once __DIR__ . '/audit_extra.php';
+require_once __DIR__ . '/audit_links.php';
+require_once __DIR__ . '/audit_insights.php';
+require_once __DIR__ . '/audit_compare.php';
+require_once __DIR__ . '/audit_export.php';
 
-const AUDIT_KEEP_RUNS = 10;
-const AUDIT_KEEP_DETAIL_RUNS = 3; // older runs keep their summary, issues and page table only
 const AUDIT_PHASES = [
     'init' => ['Checking the homepage, robots.txt and HTTPS', 2],
     'sitemaps' => ['Reading sitemaps', 4],
-    'crawl' => ['Crawling pages', 66],
+    'crawl' => ['Crawling pages', 61],
     'images' => ['Checking image sizes', 3],
+    'extlinks' => ['Checking links to other websites', 4],
     'gsc' => ['Reading Search Console pages', 1],
     'analyze' => ['Analysing pages', 3],
+    'insights' => ['Building the link and content reports', 1],
     'history' => ['Checking lost URLs in the Wayback Machine', 3],
     'domain' => ['Checking domain health', 1],
     'speed' => ['Running PageSpeed and CrUX', 11],
@@ -48,7 +53,7 @@ const AUDIT_PHASES = [
 function audit_default_settings(): array
 {
     return ['maxPages' => 500, 'maxDepth' => 10, 'include' => [], 'exclude' => [], 'crawlDelay' => 0, 'respectRobots' => true, 'concurrency' => 3,
-        'psiLimit' => 10, 'inspectLimit' => 100, 'schedule' => 'off', 'lostUrls' => true];
+        'psiLimit' => 10, 'inspectLimit' => 100, 'schedule' => 'off', 'lostUrls' => true, 'extLimit' => 200, 'extract' => [], 'hidden' => []];
 }
 
 function audit_clean_settings(array $in, array $base): array
@@ -59,6 +64,7 @@ function audit_clean_settings(array $in, array $base): array
     $s['maxDepth'] = $int($in['maxDepth'] ?? null, 1, 20, $base['maxDepth']);
     $s['concurrency'] = $int($in['concurrency'] ?? null, 1, 4, $base['concurrency']);
     $s['psiLimit'] = $int($in['psiLimit'] ?? null, 0, 30, $base['psiLimit']);
+    $s['extLimit'] = $int($in['extLimit'] ?? null, 0, 1000, $base['extLimit']);
     $s['inspectLimit'] = $int($in['inspectLimit'] ?? null, 0, AUDIT_INSPECT_DAILY_CAP, $base['inspectLimit']);
     $s['crawlDelay'] = is_numeric($in['crawlDelay'] ?? null) ? max(0, min(30, round((float) $in['crawlDelay'], 1))) : $base['crawlDelay'];
     if (array_key_exists('respectRobots', $in)) {
@@ -67,6 +73,8 @@ function audit_clean_settings(array $in, array $base): array
     if (array_key_exists('lostUrls', $in)) {
         $s['lostUrls'] = (bool) $in['lostUrls'];
     }
+    $s['extract'] = array_key_exists('extract', $in) ? audit_clean_extract($in['extract']) : $base['extract'];
+    $s['hidden'] = array_key_exists('hidden', $in) ? audit_clean_hidden($in['hidden']) : $base['hidden'];
     if (in_array($in['schedule'] ?? null, ['off', 'weekly', 'monthly'], true)) {
         $s['schedule'] = $in['schedule'];
     }
@@ -136,11 +144,14 @@ function audit_fail(array &$state, string $msg): void
     $state['finishedAt'] = gmdate('c');
 }
 
-/** Start a run. Returns the new state, or an error string when one is already running. */
-function audit_start(array $site, string $trigger, ?array $me = null)
+/**
+ * Start a run. $o: label (name of the audit), urls (list audit: only these URLs are checked).
+ * Returns the new state, or an error string when one is already running.
+ */
+function audit_start(array $site, string $trigger, ?array $me = null, array $o = [])
 {
     $siteId = (string) $site['id'];
-    return with_lock('audit-run-' . $siteId, function () use ($site, $siteId, $trigger, $me) {
+    return with_lock('audit-run-' . $siteId, function () use ($site, $siteId, $trigger, $me, $o) {
         $cur = audit_current($siteId);
         if ($cur && in_array($cur['status'], ['running'], true)) {
             return 'An audit is already running for this website.';
@@ -152,7 +163,17 @@ function audit_start(array $site, string $trigger, ?array $me = null)
             'id' => $runId, 'siteId' => $siteId, 'status' => 'running', 'phase' => 'init', 'trigger' => $trigger,
             'startedAt' => gmdate('c'), 'finishedAt' => null, 'startedBy' => $me ? (string) ($me['name'] ?? $me['email'] ?? '') : 'Scheduler',
             'settings' => audit_settings($siteId), 'crawl' => [], 'speed' => [], 'inspect' => [], 'notes' => [], 'dir' => $dir,
+            'label' => mb_substr(trim((string) ($o['label'] ?? '')), 0, 80), 'mode' => 'site',
         ];
+        if (!empty($o['urls'])) {
+            $state['mode'] = 'list';
+            $state['listCount'] = count($o['urls']);
+            $state['listKey'] = substr(md5(implode("\n", $o['urls'])), 0, 12);
+            $state['settings'] = ['maxPages' => count($o['urls']), 'maxDepth' => 0, 'include' => [], 'exclude' => [], 'lostUrls' => false] + $state['settings'];
+            audit_write_file($dir . '/list.json', $o['urls']);
+        } else {
+            module_write('audit', $siteId, 'last_start', ['at' => $state['startedAt']]);
+        }
         audit_state_save($state);
         module_write('audit', $siteId, 'current', ['runId' => $runId]);
         return $state;
@@ -198,8 +219,10 @@ function audit_step(array $site, float $budget): array
                     audit_fail($state, 'Stopped before any page was crawled.');
                     break;
                 }
-                if (in_array($state['phase'], ['crawl', 'images'], true)) {
-                    $state['crawl']['notCrawled'] = $state['crawl']['queued'] ?? 0;
+                if (in_array($state['phase'], ['crawl', 'images', 'extlinks'], true)) {
+                    if ($state['phase'] === 'crawl') {
+                        $state['crawl']['notCrawled'] = $state['crawl']['queued'] ?? 0;
+                    }
                     $state['phase'] = 'gsc';
                 }
             }
@@ -218,6 +241,12 @@ function audit_step(array $site, float $budget): array
                     case 'images':
                         audit_phase_images($state, $deadline);
                         break;
+                    case 'extlinks':
+                        audit_phase_extlinks($state, $deadline);
+                        break;
+                    case 'insights':
+                        audit_phase_insights($state);
+                        break;
                     case 'gsc':
                         audit_phase_gsc($state, $site, $deadline);
                         break;
@@ -225,14 +254,18 @@ function audit_step(array $site, float $budget): array
                         audit_phase_analyze($state, $deadline);
                         break;
                     case 'history':
-                        if (!empty($state['partial'])) {
-                            $state['history'] = ['skipped' => 'stopped'];
+                        if (!empty($state['partial']) || audit_is_list($state)) {
+                            $state['history'] = ['skipped' => audit_is_list($state) ? 'list' : 'stopped'];
                             $state['phase'] = 'domain';
                         } else {
                             audit_phase_history($state, $site, $deadline);
                         }
                         break;
                     case 'domain':
+                        if (audit_is_list($state)) {
+                            $state['phase'] = 'speed';
+                            break;
+                        }
                         audit_phase_domain($state, $site, $deadline);
                         break;
                     case 'speed':
@@ -326,6 +359,13 @@ function audit_phase_finalize(array &$state): void
     foreach (audit_extra_issues($state) as $k => $inst) {
         $all[$k] = array_merge($all[$k] ?? [], $inst);
     }
+    $ins = audit_read_file($dir . '/insights.json', []);
+    foreach ((array) ($ins['issues'] ?? []) as $k => $inst) {
+        $all[$k] = array_merge($all[$k] ?? [], $inst);
+    }
+    $rules = audit_settings($siteId)['hidden'];
+    $hiddenCount = 0;
+    $all = audit_apply_hidden($all, $rules, $hiddenCount);
     $n = count($rows);
     $score = audit_score($all, $n);
 
@@ -333,11 +373,22 @@ function audit_phase_finalize(array &$state): void
     $runs = audit_runs($siteId);
     $prev = null;
     $prevIssues = [];
+    $noBase = [];
     foreach ($runs as $r) {
-        if ($r['id'] !== $state['id'] && ($r['status'] ?? '') === 'done') {
+        if ($r['id'] !== $state['id'] && ($r['status'] ?? '') === 'done' && (string) $r['startedAt'] < (string) $state['startedAt'] && audit_same_kind($r, $state)) {
             $prev = $r;
-            foreach (audit_read_file(audit_run_dir($siteId, $r['id']) . '/issues.json', []) as $it) {
-                $prevIssues[$it['id']] = array_flip(array_map(fn($i) => (string) $i[1], $it['urls']));
+            $pd = audit_run_dir($siteId, $r['id']);
+            foreach (audit_read_file($pd . '/issues.json', []) as $it) {
+                if ($inst = audit_apply_hidden([$it['id'] => $it['urls']], $rules)[$it['id']] ?? []) {
+                    $prevIssues[$it['id']] = array_flip(array_map(fn($i) => (string) $i[1], $inst));
+                }
+            }
+            // Checks the previous audit did not have yet are not "new".
+            $ps = audit_read_file($pd . '/summary.json', []);
+            foreach (AUDIT_CHECKS_SINCE as $k => $v) {
+                if ((int) ($ps['checks'] ?? 1) < $v || ($k === 'ext_broken' && empty($ps['links']['extChecked']))) {
+                    $noBase[$k] = true;
+                }
             }
             break;
         }
@@ -370,14 +421,15 @@ function audit_phase_finalize(array &$state): void
         $prevSet = $prevIssues[$k] ?? null;
         $newCount = $prevSet === null ? count($urlsNow) : count(array_diff_key($urlsNow, $prevSet));
         $fixedCount = $prevSet === null ? 0 : count(array_diff_key($prevSet, $urlsNow));
-        if ($prev) {
+        $cmp = $prev && !isset($noBase[$k]);
+        if ($cmp) {
             $newInst += $newCount;
         }
         $info = array_key_exists(5, $def) && (float) $def[5] === 0.0;
         $items[] = [
             'id' => $k, 'sev' => $def[0], 'cat' => $def[1], 'title' => $def[2], 'why' => $def[3], 'fix' => $def[4], 'info' => $info,
-            'count' => count($uniq), 'site' => $uniq[0][0] === -1, 'status' => $prev === null ? null : ($prevSet === null ? 'new' : 'persisting'),
-            'prevCount' => $prevSet === null ? 0 : count($prevSet), 'newCount' => $prev ? $newCount : null, 'fixedCount' => $prev ? $fixedCount : null,
+            'count' => count($uniq), 'site' => $uniq[0][0] === -1, 'status' => !$cmp ? null : ($prevSet === null ? 'new' : 'persisting'),
+            'prevCount' => $prevSet === null ? 0 : count($prevSet), 'newCount' => $cmp ? $newCount : null, 'fixedCount' => $cmp ? $fixedCount : null,
             'urls' => $uniq,
         ];
         $sevCounts[$def[0]] += count($uniq);
@@ -444,6 +496,8 @@ function audit_phase_finalize(array &$state): void
         'notes' => array_values(array_unique($state['notes'] ?? [])),
         'settings' => $state['settings'],
         'external' => is_target_id($siteId),
+        'mode' => $state['mode'] ?? 'site', 'label' => $state['label'] ?? '', 'listCount' => $state['listCount'] ?? null, 'checks' => $ins ? AUDIT_CHECKS_VERSION : 1,
+        'js' => $ins['js'] ?? null, 'links' => $ins['links'] ?? null, 'hidden' => $hiddenCount,
     ] + audit_extra_summary($state);
     audit_write_file($dir . '/summary.json', $summary);
 
@@ -453,18 +507,11 @@ function audit_phase_finalize(array &$state): void
     unset($state['inspect']['queue']);
     with_lock('audit-run-' . $siteId, function () use ($state, $summary, $siteId) {
         $runs = array_values(array_filter(audit_runs($siteId), fn($r) => $r['id'] !== $state['id']));
-        array_unshift($runs, ['id' => $state['id'], 'status' => 'done', 'trigger' => $state['trigger'], 'startedAt' => $state['startedAt'], 'finishedAt' => $summary['finishedAt'],
-            'score' => $summary['score'], 'pages' => $summary['pages'], 'errors' => $summary['counts']['error'], 'warnings' => $summary['counts']['warning'], 'notices' => $summary['counts']['notice'], 'partial' => $summary['partial']]);
-        foreach (array_slice($runs, AUDIT_KEEP_RUNS) as $old) {
-            audit_rmdir(audit_run_dir($siteId, $old['id']));
-        }
-        $runs = array_slice($runs, 0, AUDIT_KEEP_RUNS);
-        foreach (array_slice($runs, AUDIT_KEEP_DETAIL_RUNS) as $old) {
-            $d = audit_run_dir($siteId, $old['id']);
-            foreach (['pages.ndjson', 'urls.json', 'queue.json', 'smalt.json', 'images.json', 'issues_base.json', 'pages_base.json', 'gsc_pages.json'] as $f) {
-                @unlink($d . '/' . $f);
-            }
-        }
+        $runs[] = ['id' => $state['id'], 'status' => 'done', 'trigger' => $state['trigger'], 'startedAt' => $state['startedAt'], 'finishedAt' => $summary['finishedAt'],
+            'score' => $summary['score'], 'pages' => $summary['pages'], 'errors' => $summary['counts']['error'], 'warnings' => $summary['counts']['warning'], 'notices' => $summary['counts']['notice'], 'partial' => $summary['partial'],
+            'label' => $summary['label'], 'mode' => $summary['mode'], 'listKey' => $state['listKey'] ?? '', 'startedBy' => $state['startedBy'] ?? ''];
+        usort($runs, fn($a, $b) => strcmp((string) $b['startedAt'], (string) $a['startedAt']) ?: strcmp((string) $b['id'], (string) $a['id']));
+        $runs = audit_prune_runs($siteId, $runs);
         module_write('audit', $siteId, 'runs', $runs);
         // Remove leftovers of failed or abandoned runs.
         $keep = array_flip(array_column($runs, 'id'));
@@ -571,6 +618,9 @@ function audit_progress(array $s): int
                 $q = (int) ($s['crawl']['queued'] ?? 0);
                 $total = min((int) $s['settings']['maxPages'], $f + max($q, 1));
                 $frac = $total > 0 ? min(1, $f / $total) : 0;
+            } elseif ($p === 'extlinks') {
+                $n = (int) ($s['ext']['planned'] ?? 0);
+                $frac = $n ? min(1, ($s['ext']['done'] ?? 0) / $n) : 0;
             } elseif ($p === 'speed') {
                 $n = count($s['speed']['sample'] ?? []);
                 $frac = $n ? ($s['speed']['done'] ?? 0) / $n : 0;
@@ -605,18 +655,41 @@ function audit_run_public(?array $s): ?array
         'stopping' => is_file($s['dir'] . '/stop.flag'),
         'counts' => ['fetched' => (int) ($s['crawl']['fetched'] ?? 0), 'queued' => (int) ($s['crawl']['queued'] ?? 0), 'known' => (int) ($s['crawl']['known'] ?? 0),
             'sitemapUrls' => (int) ($s['sitemaps']['urlCount'] ?? 0), 'sitemapFiles' => count($s['sitemaps']['files'] ?? []), 'maxPages' => (int) $s['settings']['maxPages'],
-            'psiDone' => (int) ($s['speed']['done'] ?? 0), 'psiTotal' => count($s['speed']['sample'] ?? []), 'inspectDone' => (int) ($s['inspect']['done'] ?? 0), 'inspectLeft' => count($s['inspect']['queue'] ?? [])],
-        'home' => $s['home'] ?? null,
+            'extDone' => (int) ($s['ext']['done'] ?? 0), 'extTotal' => (int) ($s['ext']['planned'] ?? 0), 'psiDone' => (int) ($s['speed']['done'] ?? 0), 'psiTotal' => count($s['speed']['sample'] ?? []), 'inspectDone' => (int) ($s['inspect']['done'] ?? 0), 'inspectLeft' => count($s['inspect']['queue'] ?? [])],
+        'home' => $s['home'] ?? null, 'mode' => $s['mode'] ?? 'site', 'label' => $s['label'] ?? '',
     ];
 }
 
+function audit_last_start(string $siteId): string
+{
+    return (string) (((array) module_read('audit', $siteId, 'last_start', []))['at'] ?? '');
+}
+
+/** Newest finished audit, full audits first (a quick check of a few URLs never replaces the website's result). */
+function audit_latest_run(array $runs): ?array
+{
+    $done = array_filter($runs, fn($r) => ($r['status'] ?? '') === 'done');
+    foreach ($done as $r) {
+        if (!audit_is_list($r)) {
+            return $r;
+        }
+    }
+    return $done ? reset($done) : null;
+}
+
 /** Next scheduled run time (ISO) or null. */
-function audit_next_due(array $settings, array $runs, ?array $cur): ?string
+function audit_next_due(array $settings, array $runs, ?array $cur, string $lastStart = ''): ?string
 {
     if (($settings['schedule'] ?? 'off') === 'off') {
         return null;
     }
-    $last = $cur['startedAt'] ?? ($runs[0]['startedAt'] ?? null);
+    // Counts from the last full audit; audits of a URL list do not move the schedule.
+    $last = $lastStart;
+    foreach (array_merge($cur ? [$cur] : [], $runs) as $r) {
+        if (!audit_is_list($r) && (string) $r['startedAt'] > $last) {
+            $last = (string) $r['startedAt'];
+        }
+    }
     if (!$last) {
         return gmdate('c');
     }
@@ -631,13 +704,8 @@ function audit_status(array $me, array $site): array
     $settings = audit_settings($siteId);
     $cur = audit_current($siteId);
     $runs = audit_runs($siteId);
-    $latest = null;
-    foreach ($runs as $r) {
-        if (($r['status'] ?? '') === 'done') {
-            $latest = audit_read_file(audit_run_dir($siteId, $r['id']) . '/summary.json', null);
-            break;
-        }
-    }
+    $lr = audit_latest_run($runs);
+    $latest = $lr ? audit_read_file(audit_run_dir($siteId, $lr['id']) . '/summary.json', null) : null;
     $prop = null;
     try {
         $prop = audit_gsc_property($site);
@@ -651,8 +719,8 @@ function audit_status(array $me, array $site): array
         'settings' => $settings, 'canRun' => user_can($me, 'sync'), 'hasApiKey' => google_api_key() !== '',
         'gsc' => ['connected' => $prop !== null, 'property' => $prop],
         'run' => $cur && $cur['status'] !== 'done' ? audit_run_public($cur) : null,
-        'latest' => $latest, 'runs' => $runs, 'nextDue' => audit_next_due($settings, $runs, $cur),
-        'domain' => audit_site_host($site),
+        'latest' => $latest, 'runs' => $runs, 'nextDue' => audit_next_due($settings, $runs, $cur, audit_last_start($siteId)),
+        'domain' => audit_site_host($site), 'keep' => ['runs' => AUDIT_KEEP_RUNS, 'detail' => AUDIT_KEEP_DETAIL_RUNS], 'listMax' => AUDIT_LIST_MAX,
     ];
 }
 
@@ -663,12 +731,11 @@ function audit_pick_run(string $siteId): ?string
 {
     $want = preg_replace('/[^a-z0-9]/i', '', (string) ($_GET['run'] ?? ''));
     $runs = audit_runs($siteId);
-    foreach ($runs as $r) {
-        if (($want === '' && ($r['status'] ?? '') === 'done') || $r['id'] === $want) {
-            return audit_run_dir($siteId, $r['id']);
-        }
+    if ($want === '') {
+        $r = audit_latest_run($runs);
+        return $r ? audit_run_dir($siteId, $r['id']) : null;
     }
-    return null;
+    return in_array($want, array_column($runs, 'id'), true) ? audit_run_dir($siteId, $want) : null;
 }
 
 function audit_require_run(string $siteId): string
@@ -710,11 +777,24 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
     if ($r2 === 'start' && $method === 'POST') {
         $needSync();
         throttle('audit-start:' . $siteId, 20, 3600);
-        $s = module_is_external($site) ? audit_ext_start($site, $me) : audit_start($site, 'manual', $me);
+        $b = body();
+        $o = ['label' => (string) ($b['label'] ?? '')];
+        $list = null;
+        if (trim((string) ($b['list'] ?? '')) !== '') {
+            $list = audit_parse_list((string) $b['list'], audit_site_host($site));
+            if (!$list['urls']) {
+                json_error(422, 'EMPTY_LIST', $list['foreign'] ? 'None of these URLs belongs to ' . audit_site_host($site) . '.' : 'No URLs were found in the list. Paste one URL or path per line.');
+            }
+            if (count($list['urls']) > AUDIT_LIST_MAX) {
+                json_error(422, 'LIST_TOO_LONG', 'The list has ' . number_format(count($list['urls'])) . ' URLs. The most in one audit is ' . number_format(AUDIT_LIST_MAX) . '.');
+            }
+            $o['urls'] = $list['urls'];
+        }
+        $s = module_is_external($site) ? audit_ext_start($site, $me, $o) : audit_start($site, 'manual', $me, $o);
         if (is_string($s)) {
             json_error(409, 'ALREADY_RUNNING', $s);
         }
-        json_out(['success' => true] + audit_status($me, $site));
+        json_out(['success' => true, 'list' => $list ? ['urls' => count($list['urls']), 'skipped' => $list['skipped'], 'foreign' => $list['foreign']] : null] + audit_status($me, $site));
     }
     if ($r2 === 'step' && $method === 'POST') {
         $needSync();
@@ -746,6 +826,45 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
     if ($r2 === 'runs' && $method === 'GET') {
         json_out(['runs' => audit_runs($siteId)]);
     }
+    if ($r2 === 'runs' && $r3 === 'delete' && $method === 'POST') {
+        $needSync();
+        $n = audit_delete_runs($siteId, (array) (body()['ids'] ?? []));
+        if (!$n) {
+            json_error(404, 'NO_RUN', 'These audits were already deleted.');
+        }
+        json_out(['success' => true, 'deleted' => $n] + audit_status($me, $site));
+    }
+    if ($r2 === 'runs' && $r3 === 'rename' && $method === 'POST') {
+        $needSync();
+        $b = body();
+        if (!audit_rename_run($siteId, (string) ($b['id'] ?? ''), mb_substr(trim((string) ($b['label'] ?? '')), 0, 80))) {
+            json_error(404, 'NO_RUN', 'This audit is no longer available.');
+        }
+        json_out(['success' => true] + audit_status($me, $site));
+    }
+    if ($r2 === 'hidden' && $method === 'PUT') {
+        $needSync();
+        with_lock('audit-settings-' . $siteId, function () use ($siteId) {
+            module_write('audit', $siteId, 'settings', audit_clean_settings(['hidden' => body()['hidden'] ?? []], audit_settings($siteId)));
+        });
+        $n = with_lock('audit-rebuild-' . $siteId, fn() => audit_rebuild_runs($siteId));
+        json_out(['success' => true, 'rebuilt' => $n] + audit_status($me, $site));
+    }
+    if ($r2 === 'extract' && $r3 === 'test' && $method === 'POST') {
+        $needSync();
+        throttle('audit-extract-test:' . $siteId, 60, 3600);
+        $b = body();
+        $in = array_values(array_filter((array) ($b['rules'] ?? []), fn($r) => trim((string) ($r['sel'] ?? '')) !== ''));
+        $bad = array_values(array_filter($in, fn($r) => audit_rule_xpath(mb_substr(trim((string) $r['sel']), 0, 300)) === null));
+        if ($bad) {
+            json_error(422, 'BAD_SELECTOR', 'This selector is not valid: ' . mb_substr((string) $bad[0]['sel'], 0, 120));
+        }
+        $rules = audit_clean_extract($in);
+        if (!$rules) {
+            json_error(422, 'NO_RULES', 'Add a selector first.');
+        }
+        json_out(['rules' => $rules] + audit_extract_test($site, (string) ($b['url'] ?? ''), $rules));
+    }
     if ($r2 === 'summary' && $method === 'GET') {
         $d = audit_pick_run($siteId);
         json_out(['summary' => $d ? audit_read_file($d . '/summary.json', null) : null]);
@@ -759,6 +878,32 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
     if ($method !== 'GET') {
         return;
     }
+    if ($r2 === 'compare') {
+        $cmp = audit_compare_runs($siteId, (string) ($_GET['a'] ?? ''), (string) ($_GET['b'] ?? ''));
+        if ($r3 === 'csv') {
+            $t = audit_changes_table($cmp);
+            audit_send_csv(audit_slug((string) ($site['domain'] ?? 'site')) . '-changes-' . substr((string) $cmp['a']['finishedAt'], 0, 10) . '-to-' . substr((string) $cmp['b']['finishedAt'], 0, 10), $t ?? [['Change', 'URL', 'Before', 'Now'], []]);
+        }
+        json_out(audit_compare_query($cmp, $_GET));
+    }
+    if ($r2 === 'links') {
+        $d = audit_require_run($siteId);
+        if ($r3 === 'sources') {
+            json_out(audit_link_sources($d, $_GET));
+        }
+        $ins = audit_read_file($d . '/insights.json', []);
+        json_out(audit_links_query($d, $_GET) + ['summary' => $ins['links'] ?? null, 'domains' => $ins['domains'] ?? []]);
+    }
+    if ($r2 === 'content') {
+        $d = audit_require_run($siteId);
+        $ins = audit_read_file($d . '/insights.json', []);
+        $ex = audit_read_file($d . '/extract.json', null);
+        json_out(['ready' => (bool) $ins, 'js' => $ins['js'] ?? null, 'trackers' => $ins['trackers'] ?? [], 'trust' => $ins['trust'] ?? [], 'phrases' => $ins['phrases'] ?? null,
+            'extract' => is_array($ex) ? ['rules' => $ex['rules'], 'total' => count($ex['rows']), 'rows' => array_slice($ex['rows'], 0, 200)] : null]);
+    }
+    if ($r2 === 'structure') {
+        json_out(['rows' => audit_structure(audit_read_file(audit_require_run($siteId) . '/pages_index.json', []))]);
+    }
     if ($r2 === 'issues') {
         $d = audit_require_run($siteId);
         $items = audit_read_file($d . '/issues.json', []);
@@ -768,7 +913,8 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
         }
         unset($it);
         $sum = audit_read_file($d . '/summary.json', []);
-        json_out(['runId' => basename($d), 'items' => $items, 'fixed' => $sum['fixed'] ?? [], 'categories' => $sum['categories'] ?? [], 'compare' => $sum['compare'] ?? null, 'prevFinishedAt' => $sum['prevFinishedAt'] ?? null]);
+        json_out(['runId' => basename($d), 'items' => $items, 'fixed' => $sum['fixed'] ?? [], 'categories' => $sum['categories'] ?? [], 'compare' => $sum['compare'] ?? null, 'prevFinishedAt' => $sum['prevFinishedAt'] ?? null,
+            'hidden' => audit_settings($siteId)['hidden'], 'hiddenCount' => (int) ($sum['hidden'] ?? 0), 'canRebuild' => is_file($d . '/issues_base.json')]);
     }
     if ($r2 === 'issue' && $r3 !== '') {
         $d = audit_require_run($siteId);
@@ -784,8 +930,8 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
         }
         $sum = audit_read_file($d . '/summary.json', []);
         $prevSet = null;
-        if (!empty($sum['prevRunId'])) {
-            foreach (audit_read_file(audit_run_dir($siteId, $sum['prevRunId']) . '/issues.json', []) as $it) {
+        if (!empty($sum['prevRunId']) && $item['status'] !== null && is_file($pf = audit_run_dir($siteId, (string) $sum['prevRunId']) . '/issues.json')) {
+            foreach (audit_read_file($pf, []) as $it) {
                 if ($it['id'] === $r3) {
                     $prevSet = array_flip(array_map(fn($i) => (string) $i[1], $it['urls']));
                 }
@@ -810,7 +956,8 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
         json_out(audit_pages_query(audit_read_file($d . '/pages_index.json', []), $_GET));
     }
     if ($r2 === 'page' && $r3 !== '') {
-        json_out(audit_page_detail($siteId, audit_require_run($siteId), (int) $r3));
+        $d = audit_require_run($siteId);
+        json_out(audit_page_detail($siteId, $d, (int) $r3) + ['extractNames' => array_column((array) (audit_read_file($d . '/extract.json', [])['rules'] ?? []), 'name')]);
     }
     if ($r2 === 'speed') {
         $d = audit_require_run($siteId);
@@ -841,7 +988,10 @@ function audit_route(array $me, array $site, string $r2, string $r3, string $met
     }
     if ($r2 === 'export') {
         $d = audit_require_run($siteId);
-        audit_export($d, $r3 ?: 'issues', $site);
+        if ($r3 === 'options') {
+            json_out(audit_export_options($siteId, $d));
+        }
+        audit_export($siteId, $d, $r3 ?: 'issues', $site);
     }
 }
 
@@ -854,13 +1004,17 @@ function audit_pages_query(array $rows, array $g): array
     $issue = (string) ($g['issue'] ?? '');
     $sev = (string) ($g['sev'] ?? '');
     $sm = (string) ($g['sitemap'] ?? '');
+    $folder = (string) ($g['folder'] ?? '');
     $facets = ['2xx' => 0, '3xx' => 0, '4xx' => 0, '5xx' => 0, 'blocked' => 0, 'failed' => 0];
     foreach ($rows as $r) {
         if (isset($facets[$r['cls']])) {
             $facets[$r['cls']]++;
         }
     }
-    $rows = array_values(array_filter($rows, function ($r) use ($q, $cls, $idx, $issue, $sev, $sm) {
+    $rows = array_values(array_filter($rows, function ($r) use ($q, $cls, $idx, $issue, $sev, $sm, $folder) {
+        if ($folder !== '' && !str_starts_with((string) parse_url($r['url'], PHP_URL_PATH), $folder)) {
+            return false;
+        }
         if ($q !== '' && !str_contains(mb_strtolower($r['url'] . ' ' . ($r['title'] ?? '')), $q)) {
             return false;
         }
@@ -885,7 +1039,7 @@ function audit_pages_query(array $rows, array $g): array
     $dir = ($g['dir'] ?? 'desc') === 'asc' ? 1 : -1;
     $key = fn($r) => match ($sort) {
         'url' => $r['url'], 'status' => $r['status'] ?? -1, 'title' => mb_strtolower((string) ($r['title'] ?? '')), 'words' => $r['words'] ?? -1, 'depth' => $r['depth'] ?? 99,
-        'inlinks' => $r['inlinks'], 'ttfb' => $r['ttfb'] ?? -1, 'bytes' => $r['bytes'] ?? -1, 'clicks' => $r['clicks'] ?? -1,
+        'ls' => $r['ls'] ?? -1, 'inlinks' => $r['inlinks'], 'ttfb' => $r['ttfb'] ?? -1, 'bytes' => $r['bytes'] ?? -1, 'clicks' => $r['clicks'] ?? -1,
         default => $r['e'] * 10000 + $r['w'] * 100 + $r['n'],
     };
     usort($rows, fn($a, $b) => $dir * ($key($a) <=> $key($b)) ?: strcmp($a['url'], $b['url']));
@@ -917,8 +1071,19 @@ function audit_page_detail(string $siteId, string $dir, int $id): array
         $fh = fopen($dir . '/pages.ndjson', 'rb');
         fseek($fh, (int) $row['off']);
         $rec = json_decode((string) fgets($fh), true);
+        if (($rec['id'] ?? null) !== $id) { // audits stored without a valid position: look the record up
+            $rec = null;
+            rewind($fh);
+            while (($line = fgets($fh)) !== false) {
+                if (preg_match('/"id":' . $id . '[,}]/', $line) && ($r = json_decode($line, true)) && ($r['id'] ?? null) === $id) {
+                    $rec = $r;
+                    break;
+                }
+            }
+        }
         rewind($fh);
-        while (($line = fgets($fh)) !== false && count($inlinks) < 50) {
+        $lk = audit_page_links($dir, $id);
+        while ($lk === null && ($line = fgets($fh)) !== false && count($inlinks) < 50) {
             if (strpos($line, '"ol":') === false) {
                 continue;
             }
@@ -949,53 +1114,7 @@ function audit_page_detail(string $siteId, string $dir, int $id): array
     if (is_array($rec)) {
         unset($rec['ol']);
     }
-    return ['page' => $row, 'record' => $rec, 'issues' => $issues, 'inlinks' => $inlinks, 'outlinks' => $outlinks, 'inspection' => $insp, 'psi' => $psi, 'detailRemoved' => $rec === null];
-}
-
-/* --------------------------------- Export --------------------------------- */
-
-/** Cell safe for spreadsheets (no formula injection). */
-function audit_csv_cell($v): string
-{
-    $s = is_bool($v) ? ($v ? 'yes' : 'no') : (string) ($v ?? '');
-    return preg_match('/^[=+\-@\t\r]/', $s) ? "'" . $s : $s;
-}
-
-function audit_export(string $dir, string $type, array $site): void
-{
-    $slug = preg_replace('/[^a-z0-9]+/i', '-', strtolower((string) ($site['domain'] ?? 'site')));
-    $date = substr((string) (audit_read_file($dir . '/summary.json', [])['finishedAt'] ?? gmdate('c')), 0, 10);
-    $rows = [];
-    if ($type === 'pages') {
-        $name = "audit-pages-{$slug}-{$date}.csv";
-        $rows[] = ['URL', 'Status', 'Indexable', 'State', 'Title', 'Title px', 'Words', 'Click depth', 'Inlinks', 'TTFB ms', 'HTML bytes', 'In sitemap', 'Canonical', 'Redirects to', 'Errors', 'Warnings', 'Notices', 'Issues'];
-        foreach (audit_read_file($dir . '/pages_index.json', []) as $r) {
-            $rows[] = [$r['url'], $r['status'] ?? ($r['cls'] === 'blocked' ? 'blocked' : 'n/a'), $r['indexable'], $r['state'], $r['title'], $r['titlePx'], $r['words'], $r['depth'], $r['inlinks'], $r['ttfb'], $r['bytes'], $r['sitemap'], $r['canonical'], $r['final'], $r['e'], $r['w'], $r['n'], implode(' ', $r['issues'])];
-        }
-    } else {
-        $only = (string) ($_GET['issue'] ?? '');
-        $name = 'audit-issues-' . ($only !== '' ? preg_replace('/[^a-z0-9_]/', '', $only) . '-' : '') . "{$slug}-{$date}.csv";
-        $rows[] = ['Issue', 'Severity', 'Category', 'URL', 'Detail', 'How to fix'];
-        foreach (audit_read_file($dir . '/issues.json', []) as $it) {
-            if ($only !== '' && $it['id'] !== $only) {
-                continue;
-            }
-            foreach ($it['urls'] as [$pid, $url, $detail]) {
-                $rows[] = [$it['title'], $it['sev'], AUDIT_CATEGORIES[$it['cat']] ?? $it['cat'], $url, $detail, $it['fix']];
-            }
-        }
-    }
-    http_response_code(200);
-    header('Content-Type: text/csv; charset=utf-8');
-    header('Content-Disposition: attachment; filename="' . $name . '"');
-    header('Cache-Control: no-store');
-    $out = fopen('php://output', 'w');
-    fwrite($out, "\xEF\xBB\xBF");
-    foreach ($rows as $r) {
-        fputcsv($out, array_map('audit_csv_cell', $r), ',', '"', '');
-    }
-    fclose($out);
-    exit;
+    return ['page' => $row, 'record' => $rec, 'issues' => $issues, 'inlinks' => $inlinks, 'outlinks' => $outlinks, 'inspection' => $insp, 'psi' => $psi, 'detailRemoved' => $rec === null, 'links' => $lk ?? null];
 }
 
 /* -------------------------------- Scheduler -------------------------------- */
@@ -1012,7 +1131,7 @@ function audit_cron_task(array $site, array &$b, array &$ctx): void
     $cur = audit_current($siteId);
     $started = false;
     if (!$cur || $cur['status'] !== 'running') {
-        $due = audit_next_due($settings, audit_runs($siteId), $cur);
+        $due = audit_next_due($settings, audit_runs($siteId), $cur, audit_last_start($siteId));
         if ($due === null || strtotime($due) > time()) {
             return;
         }

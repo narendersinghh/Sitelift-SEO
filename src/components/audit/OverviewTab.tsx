@@ -2,8 +2,9 @@ import React from 'react';
 import { BarChart3, CheckCircle2, Gauge, Globe, Info, ListChecks, Map as MapIcon, ScanSearch, TrendingUp } from 'lucide-react';
 import type { AuditRunListItem, AuditSummary } from '../../types/audit';
 import { AUDIT_SCORE_NOTE } from '../../services/auditReport';
+import { JsNotice } from './JsNotice';
 import {
-  Badge, ChangeBadge, ExtLink, LineChart, NA, Note, RatingBadge, ScoreRing, Section, SevBadge, Stat, fmtBytes, fmtCls, fmtDate, fmtMs, fmtN, plural, psiTone, scoreBar, scoreTone, sevDot, shortUrl
+  Badge, ChangeBadge, ExtLink, LineChart, NA, Note, RatingBadge, ScoreRing, Section, SevBadge, Stat, depthList, fmtBytes, fmtCls, fmtDate, fmtMs, fmtN, plural, psiTone, scoreBar, scoreTone, sevDot, shortUrl
 } from './ui';
 
 export const OverviewTab: React.FC<{
@@ -14,19 +15,30 @@ export const OverviewTab: React.FC<{
   hasApiKey: boolean;
   gscConnected: boolean;
 }> = ({ summary: s, runs, onOpenIssue, onOpenTab, hasApiKey, gscConnected }) => {
+  const list = s.mode === 'list';
   const delta = s.prevScore !== null && s.prevScore !== undefined ? s.score - s.prevScore : null;
   const trend = runs
-    .filter(r => r.score !== undefined && r.score !== null)
+    .filter(r => r.score !== undefined && r.score !== null && (r.mode || 'site') === (s.mode || 'site') && (!list || r.id === s.runId || r.label === s.label))
     .slice()
     .reverse();
   const idxSel = trend.findIndex(r => r.id === s.runId);
   const trendUpTo = idxSel >= 0 ? trend.slice(0, idxSel + 1) : trend;
   const cwv = s.cwv;
   const idx = s.indexing;
-  const maxDepthCount = Math.max(1, ...(s.stats.depth || [0]));
+  const depth = depthList(s.stats.depth);
+  const maxDepthCount = Math.max(1, ...depth);
 
   return (
     <div className="space-y-5">
+      {s.js && <JsNotice js={s.js} home={s.home} />}
+      {!!s.hidden && (
+        <Note>
+          {fmtN(s.hidden)} {s.hidden === 1 ? 'finding is' : 'findings are'} hidden by your rules and not part of the score.{' '}
+          <button type="button" className="underline font-semibold" onClick={() => onOpenTab('settings')}>
+            See the rules
+          </button>
+        </Note>
+      )}
       <div className="grid lg:grid-cols-3 gap-5">
         <section className="bg-white border border-slate-200 rounded-2xl shadow-xs p-4 sm:p-5 lg:col-span-2">
           <div className="flex flex-col sm:flex-row gap-5 sm:items-center">
@@ -95,7 +107,7 @@ export const OverviewTab: React.FC<{
               ariaLabel="Health score per audit"
             />
           ) : (
-            <p className="text-xs text-slate-500">The trend appears after the second audit. Turn on a weekly or monthly schedule in Settings to track it automatically.</p>
+            <p className="text-xs text-slate-500">The trend appears after the second audit.{s.external ? '' : ' Turn on a weekly or monthly schedule in Settings to track it automatically.'}</p>
           )}
           {s.compare && (
             <div className="grid grid-cols-2 gap-2 text-[12px]">
@@ -286,11 +298,11 @@ export const OverviewTab: React.FC<{
           )}
           {s.crawl.abort && <Note tone="error">The crawl stopped early: {s.crawl.abort}</Note>}
           {s.crawl.slow && <Note tone="warn">The website answered slowly or with errors, so the crawl slowed down to protect it.</Note>}
-          {s.stats.depth.length > 0 && (
+          {depth.length > 0 && (
             <div>
               <div className="text-[11px] uppercase font-bold tracking-wider text-slate-500 mb-1.5">Click depth from the homepage</div>
               <div className="flex items-end gap-1 h-16" role="img" aria-label="Pages per click depth">
-                {s.stats.depth.map((n, i) => (
+                {depth.map((n, i) => (
                   <div key={i} className="flex-1 min-w-0 flex flex-col items-center justify-end h-full" title={`Depth ${i}: ${n} pages`}>
                     <div className={`w-full rounded-t ${i > 4 ? 'bg-amber-400' : 'bg-[#101ec5]/70'}`} style={{ height: Math.max(2, (n / maxDepthCount) * 100) + '%' }} />
                     <div className="text-[10px] text-slate-500 mt-0.5">{i}</div>
@@ -361,7 +373,9 @@ export const OverviewTab: React.FC<{
               </p>
             </div>
           ))}
-          {s.sitemaps.length === 0 ? (
+          {list ? (
+            <Note>Sitemaps are not read when only a list of URLs is checked.</Note>
+          ) : s.sitemaps.length === 0 ? (
             <Note tone="warn">No XML sitemap found in robots.txt or at /sitemap.xml.</Note>
           ) : (
             <div className="overflow-x-auto -mx-1">
@@ -413,8 +427,7 @@ export const OverviewTab: React.FC<{
         </div>
       )}
       <p className="text-[11px] text-slate-400">
-        Audit {s.runId}, {s.trigger === 'schedule' ? 'scheduled' : 'started manually'}, {fmtDate(s.startedAt)} to {fmtDate(s.finishedAt)}. The crawler reads HTML as served; content added by
-        JavaScript after load is not seen.
+        Audit {s.runId}, {s.trigger === 'schedule' ? 'scheduled' : 'started manually'}, {fmtDate(s.startedAt)} to {fmtDate(s.finishedAt)}. The crawler reads the HTML as served.
       </p>
     </div>
   );

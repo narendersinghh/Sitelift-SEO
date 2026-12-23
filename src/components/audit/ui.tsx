@@ -19,6 +19,13 @@ export const tdCls = 'px-3 py-2 align-top';
 /* --------------------------------- Format --------------------------------- */
 
 export const NA = 'n/a';
+/** Pages per click depth. Audits stored before Dec 2026 hold an object when no page has depth 0. */
+export const depthList = (d: number[] | Record<string, number> | null | undefined): number[] => {
+  if (!d) return [];
+  if (Array.isArray(d)) return d;
+  const k = Object.keys(d).map(Number);
+  return Array.from({ length: k.length ? Math.max(...k) + 1 : 0 }, (_, i) => d[i] || 0);
+};
 export const fmtN = (n: number | null | undefined, d = 0) =>
   n === null || n === undefined || !Number.isFinite(n) ? NA : n.toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: 0 });
 export const fmtDate = (iso: string | null | undefined, withTime = true) => {

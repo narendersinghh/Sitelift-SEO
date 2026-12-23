@@ -9,7 +9,7 @@ export const AUDIT_CATEGORY_LABELS: Record<AuditCategoryId, string> = {
   sitemaps: 'Sitemaps',
   onpage: 'Titles, descriptions and headings',
   content: 'Content',
-  links: 'Internal links',
+  links: 'Links',
   international: 'hreflang',
   structured: 'Structured data',
   security: 'HTTPS and security',

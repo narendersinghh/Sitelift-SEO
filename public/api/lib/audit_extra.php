@@ -385,9 +385,9 @@ function audit_ext_used_today(string $uid): int
  * Start an audit of a research website within the limits. Returns the new state, or stops the request with
  * 429 EXTERNAL_LIMIT (too many running, or the daily cap reached) / 409 ALREADY_RUNNING.
  */
-function audit_ext_start(array $site, array $me)
+function audit_ext_start(array $site, array $me, array $o = [])
 {
-    return with_lock('audit-external', function () use ($site, $me) {
+    return with_lock('audit-external', function () use ($site, $me, $o) {
         $uid = (string) ($me['id'] ?? '');
         $cur = audit_current((string) $site['id']);
         if (!($cur && $cur['status'] === 'running')) {
@@ -398,7 +398,7 @@ function audit_ext_start(array $site, array $me)
                 json_error(429, 'EXTERNAL_LIMIT', 'You have started ' . AUDIT_EXT_DAILY_PER_USER . ' audits of other websites today, the daily limit per user. You can start more tomorrow (UTC); project audits are not limited.');
             }
         }
-        $s = audit_start($site, 'manual', $me);
+        $s = audit_start($site, 'manual', $me, $o);
         if (is_string($s)) {
             return $s;
         }
